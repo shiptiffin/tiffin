@@ -167,7 +167,7 @@ function Loading() {
 
 // ------------------------------------------------------------------ connect
 
-/** "Charges: Read" … grouped as Read: Charges, … and Write: Webhook Endpoints. */
+/** "Charges: Read" … grouped as Read: Charges, … (and Write: ..., if any). */
 function byAccess(perms: string[]) {
   const read: string[] = [];
   const write: string[] = [];

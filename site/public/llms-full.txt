@@ -1500,7 +1500,18 @@ The box adds nothing for LLMs:
   a sleeping project (`sleepAfter`) drops the connection, and a worker wakes only for queue
   deliveries. Not tested end to end yet.
 - **No inbound email** (see Email above), so inbox agents need a mail provider's inbound
-  webhook to an app route.
+  webhook, taken by a [hook](https://shiptiffin.com/docs/hooks.md).
+
+## Webhooks
+
+- **Four ways to verify:** Stripe, Standard Webhooks, GitHub and plain HMAC. A sender that
+  signs some other way (Twilio's HMAC-SHA1 over the URL, PayPal's certificate check) is
+  not supported yet.
+- **Bodies up to 1 MB,** kept 30 days. Larger events are refused with `413`.
+- **Only Stripe is reconciled.** Other senders' missed events are not fetched; most
+  resend on their own.
+- **Routing on a shared source** reads one key: `metadata.app` for Stripe, a `routeBy`
+  path for the rest.
 
 ## Servers
 
@@ -1827,8 +1838,9 @@ automatic events from deploys.
   account each choose their own products; nothing warns when both count the same one,
   or shows money no project counts. Payments imported before v0.29.2 have no products until
   imported again (Disconnect, then connect).
-- **Stripe must reach the box.** A box without a public address (a local VM) can connect,
-  but webhooks never arrive; the status says so. Payments still import at connect.
+- **Stripe should reach the box.** A box without a public address (a local VM) gets no
+  pushed events. With Events: Read on the source's key, the reconciler takes them every
+  15 minutes instead. Payments still import at connect.
 - **The consent prompt is plain.** One wording, the box's own styling; build your own and
   call `tiffinConsent.choose("yes" | "no")` for anything else.
 
@@ -5486,6 +5498,190 @@ export function ReportStatus({ id, token }: { id: string; token: string }) {
 
 ---
 
+Source: https://shiptiffin.com/docs/hooks.md
+
+# Webhooks
+
+The box takes inbound webhooks for your apps. It checks each request's signature,
+keeps the event once, answers the sender at once and delivers the event to your app as
+a signed job, retried until your app takes it. Nothing is lost while an app is down or
+mid-deploy.
+
+```
+Stripe, GitHub, Resend ... -> POST /_tiffin/hooks/<source> -> inbox (30 days)
+  -> routed to a project -> POST to the app's path (Tiffin-Signature) -> 2xx
+```
+
+## The URL
+
+Senders post to `https://<your box>/_tiffin/hooks/<source>`. Any of the box's app
+hosts works too, so `https://shop.com/_tiffin/hooks/<source>` is the same inbox. The
+edge answers this path before your app, and the bot challenge never applies to it.
+
+- `200` with `{"received": true, "id": "hook_42"}`: stored. A repeat of the same event
+  id answers `200` with `{"duplicate": true}`.
+- `400`: the signature is wrong or too old, or the body is not JSON.
+- `404`: no such source. `413`: the body is over 1 MB.
+- `503`: the source has no signing secret yet. Senders retry later, so set it and
+  nothing is lost.
+
+`tiffin hooks status` prints every source with its URL.
+
+## A project's own source
+
+Declare the hook in `tiffin.config.ts` with how its sender signs:
+
+```ts
+hooks: {
+  github: { verify: "github", path: "/api/github" },     // the X-Hub-Signature-256 header
+  resend: { verify: "standard", path: "/api/resend" },   // Standard Webhooks: Resend, Clerk, other Svix senders
+  stripe: { verify: "stripe", path: "/api/stripe" },     // the Stripe-Signature header
+  signed: { verify: "hmac", header: "X-Signature", idHeader: "X-Event-Id", path: "/api/signed" },
+}
+```
+
+The source is named `<project>.<hook>`, so the URL is
+`https://<your box>/_tiffin/hooks/shop.github`. Apply the config, add that URL in the
+sender's settings, then give the box the secret it shows you:
+
+```bash
+tiffin hooks sources set-secret shop.github --value "$(pbpaste)"
+```
+
+The secret is sealed with the box's key and never shown again. `hmac` takes the
+signature's `header`, its `encoding` (`hex` by default, or `base64`, with or without a
+`sha256=` prefix) and an optional `idHeader` for the sender's event id. Without one, a
+hash of the body is the id.
+
+`app` picks the app that gets the events (by default the project's only app, or `web`).
+Leave out `path` and events are kept in the inbox but not sent to the app. Analytics
+reads Stripe events that way.
+
+## One source for many projects
+
+One Stripe account often sells several apps, and Stripe allows only so many endpoints.
+Make one box-wide source and let each project take its share:
+
+```bash
+tiffin hooks sources create --name payments --verify stripe
+tiffin hooks sources set-secret payments --value "$(pbpaste)"   # the endpoint's whsec_...
+```
+
+Add `https://<your box>/_tiffin/hooks/payments` as the one endpoint in Stripe. Then in
+each project:
+
+```ts
+hooks: {
+  stripe: { source: "payments", path: "/api/stripe" },                     // takes metadata.app = "<project>"
+  // or: { source: "payments", match: "shop-app", products: ["prod_123"], path: "/api/stripe" }
+}
+```
+
+`match` is the routing key the project takes. It defaults to the project's name. Two
+projects can't take the same key on one source: the plan stops with `hook_taken`.
+
+A Stripe source routes by `metadata.app`. Tag the Checkout Session and the objects it
+makes, so every later event finds its project too:
+
+```ts
+await stripe.checkout.sessions.create({
+  ...,
+  metadata: { app: "shop" },
+  payment_intent_data: { metadata: { app: "shop" } },   // one-time payments
+  subscription_data: { metadata: { app: "shop" } },     // subscriptions and their invoices
+});
+```
+
+When an event carries no `metadata.app` of its own, the box follows it with the
+source's Stripe key: a charge or refund to its payment intent, an invoice to its
+subscription, a session to its payment intent, subscription and line items. `products`
+lists product or price ids that route an event when no metadata is found. Give the
+source a restricted key with **Read** on Events, PaymentIntents, Charges and Refunds,
+Invoices, Subscriptions, Checkout Sessions, Products, Balance and Customers:
+
+```bash
+tiffin hooks sources set-key payments --value "$(pbpaste)"   # rk_live_...
+```
+
+A source that isn't Stripe routes by `routeBy`, a dotted path in the event:
+`tiffin hooks sources create --name forms --verify hmac --header X-Signature --route-by data.app`.
+
+## In your app
+
+Each event arrives as a job on the `_hooks` queue, signed like any other job (see
+[queues](https://shiptiffin.com/docs/queues.md)). Answer `2xx` when done, `489` to stop retrying, anything else to
+retry with backoff. Events that run out of retries are dead-lettered.
+
+```ts
+import { verifyHook } from "@shiptiffin/sdk/hooks";
+
+export async function POST(req: Request) {
+  const hook = await verifyHook(req, process.env.TIFFIN_QUEUE_SIGNING_SECRET!);
+  if (!hook) return new Response("Bad signature", { status: 401 });
+  if (hook.type === "checkout.session.completed") await fulfil(hook.event);
+  return new Response(null, { status: 204 });
+}
+```
+
+The job's payload is:
+
+```json
+{
+  "id": "hook_42",
+  "source": "payments",
+  "provider": "stripe",
+  "eventId": "evt_1Q...",
+  "type": "checkout.session.completed",
+  "receivedAt": "2026-11-29T10:00:00Z",
+  "routing": { "key": "shop", "via": "metadata" },
+  "event": { "...": "the sender's body, as sent" }
+}
+```
+
+Delivery is at least once. `id` stays the same on every retry and replay, so use it to
+skip repeats. The box already checked the sender's signature, so your app checks only
+`Tiffin-Signature`.
+
+## Unrouted events and replay
+
+An event on a shared source that no project takes is kept as `unrouted`, with the
+reason. The box sends an alert once a day while there are any.
+
+```bash
+tiffin hooks events list payments --status unrouted
+tiffin hooks events show hook_42      # the headers kept, the body, routing and delivery
+tiffin hooks replay hook_42           # route and deliver it again, after a config change
+```
+
+Statuses are `pending`, `unrouted`, `routed`, `queued`, `delivered` and `failed`.
+Events stay in the inbox for 30 days.
+
+## Missed Stripe events
+
+Every 15 minutes the box lists the Stripe source's recent events with its key and takes
+any the endpoint missed. They show with origin `reconcile`. A key without
+**Events: Read** marks the reconciler `unavailable` in `tiffin hooks status`; the
+endpoint still works.
+
+## Commands
+
+```bash
+tiffin hooks status                                   # every source, its URL, counts, the reconciler
+tiffin hooks sources list
+tiffin hooks sources create --name <name> --verify stripe|standard|github|hmac
+tiffin hooks sources delete <name>                    # refused while a project takes from it
+tiffin hooks sources set-secret <source> --value ...
+tiffin hooks sources set-key <source> --value ...     # Stripe sources
+tiffin hooks events list <source> [--status unrouted]
+tiffin hooks events show <id>
+tiffin hooks replay <id>
+```
+
+Creating and deleting shared sources needs a key for the whole box. Agents get the same
+operations as `hooks_*` tools. Event bodies come from the sender: treat them as data.
+
+---
+
 Source: https://shiptiffin.com/docs/domains.md
 
 # Domains
@@ -6428,31 +6624,46 @@ Connect Stripe and every payment is linked to the account, or the visit, that pa
 revenue, new customers, conversion rate and revenue per visitor break down by source,
 campaign, first page and country. It needs attribution on.
 
-1. In Stripe, create a **restricted key**: Developers › API keys › Create restricted key,
-   then **Powering an integration you built** and **Choose your own**. Set these rows and
-   leave everything else at None (Stripe asks you to confirm it's you before it makes the key):
-   - **Read**: Balance, Charges and Refunds, Customers, Invoices, Subscriptions, Checkout
-     Sessions
-   - **Write**: Webhook Endpoints, Event Destinations
+Revenue reads Stripe through the project's Stripe [hook](https://shiptiffin.com/docs/hooks.md): its own source, or
+its share of a box-wide one.
 
-   Add **Products: Read** if the account sells more than one app's products (below).
-2. Paste it:
+1. Add a Stripe hook to `tiffin.config.ts` and apply. Without a `path`, events stay on
+   the box for analytics and are not sent to the app:
 
-   ```bash
-   tiffin analytics stripe connect --project shop --key rk_live_...
+   ```ts
+   hooks: { stripe: { verify: "stripe" } }    // or { source: "payments" } for a shared source
    ```
 
-That's all. The box keeps the key sealed, creates its own webhook in your Stripe account
-at `https://<the project's address>/_tiffin/stripe` (beside any webhook your app has;
-the edge answers that path before your app and checks Stripe's signature), and imports
-the last 12 months of payments, refunds and subscriptions. When the project's address
-changes, the webhook follows it (`tiffin analytics stripe repair` does it by hand);
-`tiffin analytics stripe status` shows the connection, the import and any warning.
-`tiffin analytics stripe disconnect` deletes the webhook, the key and the payments.
+   Add `https://<your box>/_tiffin/hooks/shop.stripe` as an endpoint in Stripe and set its
+   secret with `tiffin hooks sources set-secret shop.stripe`.
+2. Give the source a **restricted key**: Developers › API keys › Create restricted key,
+   then **Powering an integration you built** and **Choose your own**. Set **Read** on
+   Events, PaymentIntents, Charges and Refunds, Invoices, Subscriptions, Checkout Sessions,
+   Products, Balance and Customers, and leave everything else at None:
 
-**One Stripe account, several apps.** Every project connected to a Stripe account sees
-all of its payments. If the account sells more than this project's products, choose which
-count: **Counts › Change** on the Revenue tab, or
+   ```bash
+   tiffin hooks sources set-key shop.stripe --value "$(pbpaste)"
+   ```
+
+3. Connect:
+
+   ```bash
+   tiffin analytics stripe connect --project shop
+   ```
+
+The box then counts each Stripe event routed to the project and imports the last 12
+months of payments, refunds and subscriptions with the source's key. On a shared source
+it imports only what routes to this project. `tiffin analytics stripe status` shows the
+connection, the import and any warning. Connecting again runs a failed import again.
+`tiffin analytics stripe disconnect` deletes the payments; the hook and its key stay.
+
+Connections made before hooks created their own webhook endpoint at `/_tiffin/stripe`.
+That path now answers `410`. Connect again once the project has a Stripe hook: the old
+endpoint is deleted from Stripe and the revenue already imported stays.
+
+**One Stripe account, several apps.** A project's own Stripe source sees all of the
+account's payments. A shared source with `metadata.app` routing (see [hooks](https://shiptiffin.com/docs/hooks.md))
+splits them by app. To narrow further, choose which products count: **Counts › Change** on the Revenue tab, or
 
 ```bash
 tiffin analytics stripe products --project shop                                  # the products, their payments, which count
@@ -6463,7 +6674,7 @@ tiffin analytics stripe products set --project shop --all                       
 A payment's products come from its subscription, invoice or Checkout line items; a charge
 made outside them has none. Refunds and MRR follow the choice, and changing it takes effect
 at once: nothing is imported again. With **Products: Read** the list shows every product by
-name; without it, only products sold through Checkout.
+name.
 
 **How a payment finds its customer**, in order (each payment records which one worked):
 

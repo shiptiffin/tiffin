@@ -1,26 +1,26 @@
 # Taking payments with Stripe
 
-Tiffin has no payments module. Stripe Checkout takes the payment, a webhook records it
-in your Postgres, and your app reads that table. Nothing here needs more than a
-route handler, a SQL file and three secrets. The examples use Web `Request` and
+Tiffin has no payments module. Stripe Checkout takes the payment, the box's
+[webhook inbox](hooks.md) takes Stripe's event and hands it to your app, a route
+records it in your Postgres, and your app reads that table. Nothing here needs more
+than a route handler, a SQL file and two secrets. The examples use Web `Request` and
 `Response`, so they fit Next route handlers, Astro endpoints and Hono alike.
 
 ```
 buyer -> POST /api/checkout -> Stripe Checkout -> buyer pays
-Stripe -> POST /api/stripe/webhook -> row in `access` -> app checks `access`
+Stripe -> /_tiffin/hooks/shop.stripe -> POST /api/stripe/event -> row in `access` -> app checks `access`
 ```
 
 ## Secrets
 
 Make a restricted key in Stripe (Developers › API keys › Create restricted key) with
 only these permissions: Checkout Sessions write, Customers write, Products read,
-Prices read, PaymentIntents read, Charges read. The webhook secret (`whsec_...`)
-appears when you add the endpoint (see [Webhook](#webhook)). Make the prices in Stripe
-and note their ids.
+Prices read, PaymentIntents read, Charges read. Make the prices in Stripe and note
+their ids. The webhook's signing secret goes to the box, not to your app (see
+[Webhook](#webhook)).
 
 ```bash
 tiffin secrets set shop STRIPE_SECRET_KEY --value "$(pbpaste)"      # rk_live_... on the clipboard
-tiffin secrets set shop STRIPE_WEBHOOK_SECRET --value "$(pbpaste)"
 tiffin secrets set shop STRIPE_PRICE_PRO --value price_1Abc...      # ids are not secret
 ```
 
@@ -30,12 +30,10 @@ line without seeing the key. For a second app on the same Stripe account, move t
 values inside the box:
 
 ```bash
-tiffin secrets copy blog --from shop --names STRIPE_SECRET_KEY,STRIPE_WEBHOOK_SECRET
+tiffin secrets copy blog --from shop --names STRIPE_SECRET_KEY
 ```
 
-Each endpoint has its own `whsec_`, so a second app that gets its own webhook endpoint
-sets its own `STRIPE_WEBHOOK_SECRET` rather than copying this one. Use `rk_test_`
-keys and test prices until you go live. See [secrets in agents](agents.md#starting-a-new-project-from-what-you-have).
+Use `rk_test_` keys and test prices until you go live. See [secrets in agents](agents.md#starting-a-new-project-from-what-you-have).
 
 ```ts
 // lib/stripe.ts
@@ -43,7 +41,7 @@ import Stripe from "stripe";
 export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "<the version your stripe package pins>", maxNetworkRetries: 2 });
 ```
 
-Pin the API version so a Stripe-side default change never alters what the webhook receives.
+Pin the API version so a Stripe-side default change never alters what your app reads.
 
 ## Checkout
 
@@ -63,7 +61,9 @@ export async function POST(request: Request) {
     line_items: [{ price, quantity: 1 }],
     allow_promotion_codes: true,
     metadata: { app: "shop", plan },                          // read again in the webhook
-    ...(plan === "pro" ? { subscription_data: { metadata: { app: "shop", plan } } } : { customer_creation: "always" }),
+    ...(plan === "pro"
+      ? { subscription_data: { metadata: { app: "shop", plan } } }
+      : { customer_creation: "always", payment_intent_data: { metadata: { app: "shop", plan } } }),
     success_url: `${origin}/welcome?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${origin}/pricing`,
   });
@@ -79,59 +79,73 @@ If the buyer is already signed in with a verified email, pass `customer_email` s
 Checkout fills it in. Never trust the success page as proof of payment: it only says
 the buyer came back. The webhook grants access.
 
+`metadata.app` on the session, its payment intent and its subscription lets every later
+event (a refund, a renewal) find this app when one Stripe account serves several.
+
 ## Webhook
 
-Add the endpoint in Stripe (Developers › Webhooks) at `https://<your host>/api/stripe/webhook`
-and subscribe it to the events below. Stripe shows the `whsec_` once it exists.
-
-- Keep the route **outside `/api/auth/`**. The box reserves that path and requests under it never reach your app.
-- If your site uses trailing slashes (Astro `trailingSlash: "always"`, `trailingSlash: true` in Next), register the URL **with** the slash. A redirect to add it turns Stripe's POST into a GET and the event is lost.
-- Read the **raw body** with `request.text()` before anything parses it. The signature covers those exact bytes.
+Declare a Stripe hook in `tiffin.config.ts`. The box checks Stripe's signature, keeps
+each event once and POSTs it to your route as a signed job, retried until it answers
+`2xx`.
 
 ```ts
-// POST /api/stripe/webhook
-export async function POST(request: Request) {
-  const signature = request.headers.get("stripe-signature");
-  if (!signature) return Response.json({ error: "no_signature" }, { status: 400 });
-  let event: Stripe.Event;
-  try {
-    event = await stripe.webhooks.constructEventAsync(await request.text(), signature, process.env.STRIPE_WEBHOOK_SECRET!);
-  } catch {
-    return Response.json({ error: "bad_signature" }, { status: 400 });
-  }
+hooks: { stripe: { verify: "stripe", path: "/api/stripe/event" } }
+```
 
-  try {
-    switch (event.type) {
-      case "checkout.session.completed":
-      case "checkout.session.async_payment_succeeded": {
-        const s = event.data.object;
-        if (s.metadata?.app !== "shop") break;                // the Stripe account may serve other products
-        if (s.payment_status !== "paid" && s.payment_status !== "no_payment_required") break; // bank debits finish later
-        const email = (s.customer_details?.email ?? s.customer_email ?? "").trim().toLowerCase();
-        if (!email) break;
-        const pi = typeof s.payment_intent === "string" ? s.payment_intent : s.payment_intent?.id ?? null;
-        await sql`
-          insert into access (email, plan, stripe_session_id, stripe_payment_intent, amount, currency)
-          values (${email}, ${s.metadata.plan}, ${s.id}, ${pi}, ${s.amount_total ?? 0}, ${s.currency ?? "usd"})
-          on conflict (stripe_session_id) do nothing`;         // Stripe retries and re-sends: safe to run twice
-        break;
-      }
-      case "charge.refunded": {
-        const c = event.data.object;
-        const pi = typeof c.payment_intent === "string" ? c.payment_intent : c.payment_intent?.id;
-        if (pi && c.refunded) await sql`update access set refunded_at = now() where stripe_payment_intent = ${pi} and refunded_at is null`;
-        break;                                                // a partial refund (c.refunded false) keeps access
-      }
+Apply, then add the endpoint in Stripe (Developers › Webhooks) at
+`https://<your box>/_tiffin/hooks/shop.stripe` and subscribe it to the events below.
+`tiffin hooks status` prints the URL. Give the box the endpoint's `whsec_`:
+
+```bash
+tiffin hooks sources set-secret shop.stripe --value "$(pbpaste)"
+```
+
+Until it is set, the box answers Stripe `503` and Stripe retries, so nothing is lost.
+Several apps on one Stripe account share one endpoint instead: see
+[one source for many projects](hooks.md#one-source-for-many-projects).
+
+Keep the route **outside `/api/auth/`**. The box reserves that path and requests under it
+never reach your app.
+
+```ts
+// POST /api/stripe/event
+import type Stripe from "stripe";
+import { verifyHook } from "@shiptiffin/sdk/hooks";
+
+export async function POST(request: Request) {
+  const hook = await verifyHook<Stripe.Event>(request, process.env.TIFFIN_QUEUE_SIGNING_SECRET!);
+  if (!hook) return new Response("bad signature", { status: 401 });
+  const event = hook.event;                                   // Stripe's event, as Stripe sent it
+
+  switch (event.type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded": {
+      const s = event.data.object;
+      if (s.metadata?.app !== "shop") break;                  // the Stripe account may serve other products
+      if (s.payment_status !== "paid" && s.payment_status !== "no_payment_required") break; // bank debits finish later
+      const email = (s.customer_details?.email ?? s.customer_email ?? "").trim().toLowerCase();
+      if (!email) break;
+      const pi = typeof s.payment_intent === "string" ? s.payment_intent : s.payment_intent?.id ?? null;
+      await sql`
+        insert into access (email, plan, stripe_session_id, stripe_payment_intent, amount, currency)
+        values (${email}, ${s.metadata.plan}, ${s.id}, ${pi}, ${s.amount_total ?? 0}, ${s.currency ?? "usd"})
+        on conflict (stripe_session_id) do nothing`;           // deliveries repeat: safe to run twice
+      break;
     }
-  } catch (e) {
-    return Response.json({ error: "handler_failed" }, { status: 500 }); // Stripe retries a 500 later
+    case "charge.refunded": {
+      const c = event.data.object;
+      const pi = typeof c.payment_intent === "string" ? c.payment_intent : c.payment_intent?.id;
+      if (pi && c.refunded) await sql`update access set refunded_at = now() where stripe_payment_intent = ${pi} and refunded_at is null`;
+      break;                                                  // a partial refund (c.refunded false) keeps access
+    }
   }
-  return Response.json({ received: true });
+  return new Response(null, { status: 204 });                 // a throw above answers 500: the box retries
 }
 ```
 
-Answer `2xx` for events you ignore, `400` for a bad signature and `500` only when
-your own work failed. Do not do slow work in the handler.
+Answer `2xx` for events you ignore and `489` for one you never want again. Any other
+answer, or a crash, retries with backoff; an event that runs out of retries is
+dead-lettered and `tiffin hooks replay <id>` sends it again.
 
 **Recurring plans** need more events. Add `customer.subscription.updated`,
 `customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed`, and store the
@@ -218,7 +232,7 @@ active organization, not by email.
   `previews: "shared"`; the secrets are shared either way. Use test keys while building.
 - **Sign-in mail from a preview** reaches real users like production's ([previews](auth.md#previews)). Sign in on a preview with an address you own.
 - **Test a live price** with a 100% promotion code (a coupon that makes the total zero). Checkout then reports `payment_status: "no_payment_required"` and the webhook grants access, which the handler above allows for.
-- **Webhook on a preview:** add a second endpoint for the preview's host, or point the one endpoint at the new URL at launch. Editing an endpoint's URL keeps its signing secret, so nothing needs to be re-set. A second endpoint has its own secret.
+- **Webhook events go to production**, not to previews. The URL is the box's, so it stays the same when the app's domain changes. To try the handler first, send a test event from Stripe and read it with `tiffin hooks events show <id>`.
 
 ## What the box does not do
 

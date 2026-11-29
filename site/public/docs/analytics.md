@@ -166,31 +166,46 @@ Connect Stripe and every payment is linked to the account, or the visit, that pa
 revenue, new customers, conversion rate and revenue per visitor break down by source,
 campaign, first page and country. It needs attribution on.
 
-1. In Stripe, create a **restricted key**: Developers › API keys › Create restricted key,
-   then **Powering an integration you built** and **Choose your own**. Set these rows and
-   leave everything else at None (Stripe asks you to confirm it's you before it makes the key):
-   - **Read**: Balance, Charges and Refunds, Customers, Invoices, Subscriptions, Checkout
-     Sessions
-   - **Write**: Webhook Endpoints, Event Destinations
+Revenue reads Stripe through the project's Stripe [hook](https://shiptiffin.com/docs/hooks.md): its own source, or
+its share of a box-wide one.
 
-   Add **Products: Read** if the account sells more than one app's products (below).
-2. Paste it:
+1. Add a Stripe hook to `tiffin.config.ts` and apply. Without a `path`, events stay on
+   the box for analytics and are not sent to the app:
 
-   ```bash
-   tiffin analytics stripe connect --project shop --key rk_live_...
+   ```ts
+   hooks: { stripe: { verify: "stripe" } }    // or { source: "payments" } for a shared source
    ```
 
-That's all. The box keeps the key sealed, creates its own webhook in your Stripe account
-at `https://<the project's address>/_tiffin/stripe` (beside any webhook your app has;
-the edge answers that path before your app and checks Stripe's signature), and imports
-the last 12 months of payments, refunds and subscriptions. When the project's address
-changes, the webhook follows it (`tiffin analytics stripe repair` does it by hand);
-`tiffin analytics stripe status` shows the connection, the import and any warning.
-`tiffin analytics stripe disconnect` deletes the webhook, the key and the payments.
+   Add `https://<your box>/_tiffin/hooks/shop.stripe` as an endpoint in Stripe and set its
+   secret with `tiffin hooks sources set-secret shop.stripe`.
+2. Give the source a **restricted key**: Developers › API keys › Create restricted key,
+   then **Powering an integration you built** and **Choose your own**. Set **Read** on
+   Events, PaymentIntents, Charges and Refunds, Invoices, Subscriptions, Checkout Sessions,
+   Products, Balance and Customers, and leave everything else at None:
 
-**One Stripe account, several apps.** Every project connected to a Stripe account sees
-all of its payments. If the account sells more than this project's products, choose which
-count: **Counts › Change** on the Revenue tab, or
+   ```bash
+   tiffin hooks sources set-key shop.stripe --value "$(pbpaste)"
+   ```
+
+3. Connect:
+
+   ```bash
+   tiffin analytics stripe connect --project shop
+   ```
+
+The box then counts each Stripe event routed to the project and imports the last 12
+months of payments, refunds and subscriptions with the source's key. On a shared source
+it imports only what routes to this project. `tiffin analytics stripe status` shows the
+connection, the import and any warning. Connecting again runs a failed import again.
+`tiffin analytics stripe disconnect` deletes the payments; the hook and its key stay.
+
+Connections made before hooks created their own webhook endpoint at `/_tiffin/stripe`.
+That path now answers `410`. Connect again once the project has a Stripe hook: the old
+endpoint is deleted from Stripe and the revenue already imported stays.
+
+**One Stripe account, several apps.** A project's own Stripe source sees all of the
+account's payments. A shared source with `metadata.app` routing (see [hooks](https://shiptiffin.com/docs/hooks.md))
+splits them by app. To narrow further, choose which products count: **Counts › Change** on the Revenue tab, or
 
 ```bash
 tiffin analytics stripe products --project shop                                  # the products, their payments, which count
@@ -201,7 +216,7 @@ tiffin analytics stripe products set --project shop --all                       
 A payment's products come from its subscription, invoice or Checkout line items; a charge
 made outside them has none. Refunds and MRR follow the choice, and changing it takes effect
 at once: nothing is imported again. With **Products: Read** the list shows every product by
-name; without it, only products sold through Checkout.
+name.
 
 **How a payment finds its customer**, in order (each payment records which one worked):
 

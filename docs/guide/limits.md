@@ -385,7 +385,18 @@ The box adds nothing for LLMs:
   a sleeping project (`sleepAfter`) drops the connection, and a worker wakes only for queue
   deliveries. Not tested end to end yet.
 - **No inbound email** (see Email above), so inbox agents need a mail provider's inbound
-  webhook to an app route.
+  webhook, taken by a [hook](hooks.md).
+
+## Webhooks
+
+- **Four ways to verify:** Stripe, Standard Webhooks, GitHub and plain HMAC. A sender that
+  signs some other way (Twilio's HMAC-SHA1 over the URL, PayPal's certificate check) is
+  not supported yet.
+- **Bodies up to 1 MB,** kept 30 days. Larger events are refused with `413`.
+- **Only Stripe is reconciled.** Other senders' missed events are not fetched; most
+  resend on their own.
+- **Routing on a shared source** reads one key: `metadata.app` for Stripe, a `routeBy`
+  path for the rest.
 
 ## Servers
 
@@ -712,8 +723,9 @@ automatic events from deploys.
   account each choose their own products; nothing warns when both count the same one,
   or shows money no project counts. Payments imported before v0.29.2 have no products until
   imported again (Disconnect, then connect).
-- **Stripe must reach the box.** A box without a public address (a local VM) can connect,
-  but webhooks never arrive; the status says so. Payments still import at connect.
+- **Stripe should reach the box.** A box without a public address (a local VM) gets no
+  pushed events. With Events: Read on the source's key, the reconciler takes them every
+  15 minutes instead. Payments still import at connect.
 - **The consent prompt is plain.** One wording, the box's own styling; build your own and
   call `tiffinConsent.choose("yes" | "no")` for anything else.
 
