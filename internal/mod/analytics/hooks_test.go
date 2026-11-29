@@ -111,17 +111,18 @@ func TestRevenueFromHooks(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("hooks ingress: %d", res.StatusCode)
 	}
+	// The payment is stored first and matched to its account a moment later.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		p, _ := h.m.attr.getPayment(ctx, "shop", "ch_9")
-		if p != nil {
+		if p != nil && p.UserID != "" {
 			if p.AccountAmount != 4200 || p.Checkout != "cs_9" || p.UserID != "u_alice" {
 				t.Fatalf("payment %+v", p)
 			}
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the routed event was not recorded as revenue")
+			t.Fatalf("the routed event was not recorded as matched revenue: %+v", p)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
