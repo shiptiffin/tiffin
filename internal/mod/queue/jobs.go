@@ -172,8 +172,8 @@ type QueueConfig struct {
 
 func defaultConfig(project, name string) QueueConfig {
 	c := QueueConfig{Name: name, MaxAttempts: defaultMaxAttempts, LeaseS: defaultLeaseS}
-	if name == queueWorkflows {
-		c.MaxAttempts = 20
+	if name == queueWorkflows || name == queueHooks {
+		c.MaxAttempts = 20 // hooks: about 10 hours of retries (backoff caps at an hour)
 	}
 	return c
 }
@@ -202,7 +202,7 @@ func (e *Engine) queueConfig(ctx context.Context, q querier, project, name strin
 
 // ConfigureQueue stores a queue's settings and wakes jobs a looser limit lets run.
 func (e *Engine) ConfigureQueue(ctx context.Context, project string, c QueueConfig) (QueueConfig, error) {
-	if !nameRE.MatchString(c.Name) && c.Name != queueWorkflows && c.Name != queueCron {
+	if !nameRE.MatchString(c.Name) && c.Name != queueWorkflows && c.Name != queueCron && c.Name != queueHooks {
 		return c, invalid("queue names are 1-64 lowercase letters, digits, dots, dashes or underscores", "")
 	}
 	if err := e.validTarget(c.App, c.Path, c.URL); err != nil {
@@ -522,7 +522,7 @@ func (e *Engine) insertJob(ctx context.Context, tx pgx.Tx, nj newJob) (int64, er
 // Job is a job as people and agents see it.
 type Job struct {
 	ID           string          `json:"id" doc:"Job ID, e.g. job_42"`
-	Queue        string          `json:"queue" doc:"Queue or topic name (_workflows and _cron are the box's own)"`
+	Queue        string          `json:"queue" doc:"Queue or topic name (_workflows, _cron and _hooks are the box's own)"`
 	Kind         string          `json:"kind" enum:"job,cron,workflow" doc:"job, a cron tick, or a workflow turn"`
 	State        string          `json:"state" enum:"scheduled,queued,running,retrying,completed,dead,cancelled"`
 	Target       string          `json:"target" doc:"Where it is pushed: app:path, or a URL"`
