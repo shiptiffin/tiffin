@@ -352,17 +352,18 @@ export const mod2 = {
   analyticsSetup: (p: string) => request<AnalyticsSetup>("GET", `/v1/analytics/setup${qs({ project: p })}`),
   /** The privacy policy text for the project's analytics settings, its version and a hash that changes with it. */
   analyticsPrivacy: (p: string) => request<AnalyticsPrivacy>("GET", `/v1/analytics/privacy${qs({ project: p })}`),
-  /** Whether Stripe is connected for revenue, the webhook, the import of the last 12 months and what keeps revenue incomplete. */
+  /** Whether Stripe is connected for revenue, the hooks source its events and key come from, the import of the last 12 months and what keeps revenue incomplete. */
   stripe: (p: string) => request<StripeStatus>("GET", `/v1/analytics/stripe${qs({ project: p })}`),
-  /** Connects Stripe with a restricted key (409 while attribution is off; 422 for a key Stripe refuses, with the permissions in the hint). */
-  stripeConnect: (p: string, key: string) => request<StripeStatus>("POST", "/v1/analytics/stripe", { project: p, key }),
-  stripeRepair: (p: string) => request<StripeStatus>("POST", "/v1/analytics/stripe/repair", { project: p }),
+  /** Connects revenue to the project's Stripe hook and imports the last 12 months (again, if that failed). 409 while attribution is off or the source has no key; 422 for a key Stripe refuses. */
+  stripeConnect: (p: string) => request<StripeStatus>("POST", "/v1/analytics/stripe", { project: p }),
+  /** Stores a Stripe source's API key, encrypted (422 for a key Stripe refuses). The key is never returned. */
+  hooksSetKey: (source: string, value: string) => request<S["HooksSourceInfo"]>("PUT", `/v1/hooks/sources/${encodeURIComponent(source)}/key`, { value }),
   /** The Stripe account's products, how many imported payments each had, and which the project counts. */
   stripeProducts: (p: string) => request<StripeProducts>("GET", `/v1/analytics/stripe/products${qs({ project: p })}`),
   /** Which payments count: every one (all), or these products' (and those with no product). Re-imports nothing. */
   stripeProductsSet: (p: string, choice: { all: true } | { products: string[]; noProduct: boolean }) =>
     request<StripeProducts>("POST", "/v1/analytics/stripe/products", { project: p, ...choice }),
-  /** Deletes the webhook endpoint, the key and every payment imported from Stripe. */
+  /** Deletes every payment imported from Stripe; the project's Stripe hook stays. */
   stripeDisconnect: (p: string) => request<S["Analytics-stripe-disconnectResponse"]>("DELETE", `/v1/analytics/stripe${qs({ project: p })}`),
   revenue: (p: string, q: RevenueQuery) => request<RevenueReport>("GET", `/v1/analytics/revenue${qs({ project: p, ...q })}`),
   /** Matches the newest unmatched payments again: accounts may have signed up since. */

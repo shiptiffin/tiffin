@@ -133,9 +133,12 @@ func (s *attrStore) discounts(ctx context.Context, project string, now time.Time
 
 // refreshSubscriptions records the account's active and past-due
 // subscriptions again.
-func (m *Module) refreshSubscriptions(ctx context.Context, project string, sa *stripeAPI) error {
+func (m *Module) refreshSubscriptions(ctx context.Context, project, source string, sa *stripeAPI) error {
 	for _, status := range []string{"active", "past_due"} {
 		err := sa.list(ctx, "/v1/subscriptions", url.Values{"status": {status}, "expand[]": {"data.discounts", "data.latest_invoice"}}, func(raw json.RawMessage) error {
+			if mine, err := m.owns(ctx, project, source, "customer.subscription.updated", raw); err != nil || !mine {
+				return err
+			}
 			var s stSubscription
 			if err := json.Unmarshal(raw, &s); err != nil {
 				return err

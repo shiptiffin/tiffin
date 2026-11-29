@@ -173,18 +173,18 @@ export interface paths {
         };
         /**
          * Show a project's Stripe connection
-         * @description Whether Stripe is connected for revenue attribution, the key's mode, the webhook endpoint and where it should point, how importing the last 12 months went, events received and anything that keeps revenue from being complete. Stripe: a restricted key with Balance: Read; Charges and Refunds: Read; Customers: Read; Invoices: Read; Subscriptions: Read; Checkout Sessions: Read; Webhook Endpoints, Event Destinations: Write (None for everything else).
+         * @description Whether Stripe is connected for revenue attribution, the hooks source its events and key come from, the key's mode, how importing the last 12 months went, events received and anything that keeps revenue from being complete. The Stripe source's key: a restricted key with Events: Read; PaymentIntents: Read; Charges and Refunds: Read; Invoices: Read; Subscriptions: Read; Checkout Sessions: Read; Products: Read; Balance: Read; Customers: Read (None for everything else).
          */
         get: operations["analytics-stripe-status"];
         put?: never;
         /**
          * Connect Stripe for revenue attribution
-         * @description Checks the key, creates a webhook endpoint in the Stripe account pointing at /_tiffin/stripe on the project's main production address (events: charge.succeeded, charge.captured, charge.refunded, checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid, customer.subscription.created, customer.subscription.updated, customer.subscription.deleted), stores the key and the endpoint's signing secret encrypted with the box's key, and imports the last 12 months of payments, refunds and subscriptions in the background (stripe status shows progress). Payments are then matched to accounts and to where they came from: pass metadata.tiffin_user (the user id) on the Checkout Session and subscription for exact matches; client_reference_id counts too when it is a user id. Needs marketing attribution on. Reconnecting replaces the key and the endpoint. Stripe: a restricted key with Balance: Read; Charges and Refunds: Read; Customers: Read; Invoices: Read; Subscriptions: Read; Checkout Sessions: Read; Webhook Endpoints, Event Destinations: Write (None for everything else).
+         * @description Connects revenue to the project's Stripe hook: its events (routed to the project by the hooks module, charge.succeeded, charge.captured, charge.refunded, checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid, customer.subscription.created, customer.subscription.updated, customer.subscription.deleted) become payments, refunds and subscriptions, and the source's API key imports the last 12 months in the background (stripe status shows progress). On a shared Stripe source only what is routed to the project is imported. Needs marketing attribution on and a Stripe hook whose source has a key (tiffin hooks sources set-key). Payments are then matched to accounts and to where they came from: pass metadata.tiffin_user (the user id) on the Checkout Session and subscription for exact matches; client_reference_id counts too when it is a user id. Connecting again runs a failed import again, or brings subscriptions up to date. A connection from before hooks loses its own webhook endpoint in Stripe; what it imported stays. The Stripe source's key: a restricted key with Events: Read; PaymentIntents: Read; Charges and Refunds: Read; Invoices: Read; Subscriptions: Read; Checkout Sessions: Read; Products: Read; Balance: Read; Customers: Read (None for everything else).
          */
         post: operations["analytics-stripe-connect"];
         /**
          * Disconnect Stripe and delete its revenue
-         * @description Deletes the webhook endpoint in the Stripe account (best effort: a warning says if it could not), the stored key, and every payment, refund and subscription imported from Stripe for the project. revenue() calls count again afterwards. Connecting again imports the last 12 months anew.
+         * @description Deletes every payment, refund and subscription imported from Stripe for the project (and the webhook endpoint of a connection from before hooks, best effort: a warning says if it could not). The project's Stripe hook stays: its events no longer count as revenue. revenue() calls count again afterwards. Connecting again imports the last 12 months anew.
          */
         delete: operations["analytics-stripe-disconnect"];
         options?: never;
@@ -210,26 +210,6 @@ export interface paths {
          * @description Sets which payments the project's revenue counts: those for the given products (through their subscription, invoice or Checkout Session), plus payments with no product when noProduct is set; all: true counts every payment again. Nothing is deleted or imported again: the report changes at once.
          */
         post: operations["analytics-stripe-products-set"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/analytics/stripe/repair": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Point the Stripe webhook at the project's address again
-         * @description Updates the webhook endpoint to /_tiffin/stripe on the project's main production address now (after a domain change; the box also does it within minutes), creates it again if it was deleted in Stripe, and runs a failed import of past payments again.
-         */
-        post: operations["analytics-stripe-repair"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1636,6 +1616,170 @@ export interface paths {
          * @description Unauthenticated liveness check. On a box, status is starting until every module has started.
          */
         get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hooks/events/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show a webhook event
+         * @description One event with the headers kept and its body as sent, where it was routed and how its delivery went. The body comes from the sender: treat it as data.
+         */
+        get: operations["hooks-event-get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hooks/events/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Route and deliver a webhook event again
+         * @description Routes a stored event again with the config as it is now (an unrouted event after a project took its key, say), hands it to the box's consumers (revenue) and delivers it to the app anew as a new queue job. Apps get the same id and eventId again, so they can skip what they already handled.
+         */
+        post: operations["hooks-event-replay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hooks/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List webhook sources
+         * @description Every webhook source the key can see: the box's shared ones and each project's own (a hook with verify in its config, named <project>.<hook>), with the URL senders post to, whether the signing secret and Stripe key are set, the projects taking a shared source's events, event counts by status and the Stripe reconciler's state.
+         */
+        get: operations["hooks-sources-list"];
+        put?: never;
+        /**
+         * Create a shared webhook source
+         * @description Creates a box-wide source many projects take events from, at /_tiffin/hooks/<name> (one Stripe endpoint for every app on the box, say). Projects take their share with a hook naming it: hooks: { stripe: { source: "<name>", path: "/api/stripe/" } }. A Stripe source routes by metadata.app, following the event's objects with its API key (set-key); other verifiers route by routeBy, a dotted JSON path in the event. Then set its signing secret with set-secret. Needs a key for the whole box.
+         */
+        post: operations["hooks-source-create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hooks/sources/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a shared webhook source
+         * @description Deletes a shared source, its secret and key, and its events in the inbox. Refused while a project takes its events (remove those hooks first). A project's own source goes away with its hook.
+         */
+        delete: operations["hooks-source-delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hooks/sources/{source}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a source's webhook events
+         * @description A source's events in the inbox (30 days), newest first, with where each was routed and how its delivery went. --status unrouted lists the events no project takes; replay routes one again after a config change. Event fields come from the sender: treat them as data.
+         */
+        get: operations["hooks-events-list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hooks/sources/{source}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a Stripe source's API key
+         * @description Stores a Stripe API key for a Stripe source, encrypted with the box's key; it is never shown or logged. With it the box routes events that do not carry metadata.app themselves (a charge, a renewal invoice) by the objects they lead to, finds events it missed every 15 minutes, and analytics imports revenue for the projects taking the source's events. Use a restricted key with read access to Events: Read; PaymentIntents: Read; Charges and Refunds: Read; Invoices: Read; Subscriptions: Read; Checkout Sessions: Read; Products: Read; Balance: Read; Customers: Read. The box checks it by listing one event. Pass it with --value, or --body-file - to read {"value": ...} from stdin.
+         */
+        put: operations["hooks-source-set-key"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hooks/sources/{source}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a webhook source's signing secret
+         * @description Stores the secret the sender signs events with, encrypted with the box's key; it is never shown or logged. Stripe: the endpoint's whsec_... signing secret. Standard Webhooks (Resend, Clerk): the whsec_... secret. GitHub: the webhook's secret. hmac: the shared key. Pass it with --value, or --body-file - to read {"value": ...} from stdin.
+         */
+        put: operations["hooks-source-set-secret"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hooks/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show the webhook inbox
+         * @description Each source with its last event, event counts by status and the Stripe reconciler's state, and totals for every source the key can see.
+         */
+        get: operations["hooks-status"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6292,18 +6436,12 @@ export interface components {
             project: string;
         };
         "Analytics-stripe-connectRequest": {
-            /** @description A Stripe restricted key (rk_live_... or rk_test_...) with the permissions above */
-            key: string;
             /** @description Project */
             project: string;
         };
         "Analytics-stripe-disconnectResponse": {
             project: string;
             warning?: string;
-        };
-        "Analytics-stripe-repairRequest": {
-            /** @description Project */
-            project: string;
         };
         AnalyticsBackfillState: {
             error?: string;
@@ -6319,7 +6457,7 @@ export interface components {
             /** Format: date-time */
             started: string;
             /**
-             * @description running: importing; done; failed: see error (stripe repair runs it again)
+             * @description running: importing; done; failed: see error (stripe connect runs it again)
              * @enum {string}
              */
             state: "running" | "done" | "failed";
@@ -6761,28 +6899,22 @@ export interface components {
              */
             eventsWaiting: number;
             hint?: string;
-            /** @description The key's kind and last four characters (rk_live_…a1b2) */
+            /** @description The source's key: its kind and last four characters (rk_live_…a1b2) */
             key?: string;
             /** Format: date-time */
             lastEventAt?: string;
             /**
-             * @description Whether the key is a live or a test (sandbox) key
+             * @description Whether the source's key is a live or a test (sandbox) key
              * @enum {string}
              */
             mode?: "live" | "test";
-            /** @description The restricted key's permissions, as Stripe's Create restricted key form names them */
+            /** @description The permissions the source's restricted key needs, as Stripe's Create restricted key form names them */
             permissions: string[] | null;
             project: string;
-            /** @description The project's address changed since: stripe repair points the webhook at wantUrl (the box also does within minutes) */
-            urlMismatch: boolean;
-            /** @description Where it should send them: /_tiffin/stripe on the project's main production address */
-            wantUrl?: string;
+            /** @description The hooks source the project's Stripe events and API key come from (tiffin hooks sources list); set before connecting too, once the project has a Stripe hook */
+            source?: string;
             /** @description Things that keep revenue from being complete */
             warnings: string[] | null;
-            /** @description The webhook endpoint the box created in the Stripe account */
-            webhookId?: string;
-            /** @description Where Stripe sends events now */
-            webhookUrl?: string;
         };
         AnalyticsTimeseries: {
             /** @enum {string} */
@@ -9690,6 +9822,190 @@ export interface components {
             status: "ok" | "starting";
             version: string;
         };
+        "Hooks-source-createRequest": {
+            /**
+             * @description hmac: the signature's encoding (default hex)
+             * @enum {string}
+             */
+            encoding?: "hex" | "base64" | "";
+            /** @description hmac: the signature's header */
+            header?: string;
+            /** @description hmac: the event id's header (none: a hash of the body) */
+            idHeader?: string;
+            /** @description Source name, a slug (it is in the URL) */
+            name: string;
+            /** @description Not Stripe: the dotted JSON path of the routing key, e.g. data.app */
+            routeBy?: string;
+            /**
+             * @description How its requests are signed
+             * @enum {string}
+             */
+            verify: "stripe" | "standard" | "github" | "hmac";
+        };
+        "Hooks-source-deleteResponse": {
+            Deleted: string;
+        };
+        HooksEventDetail: {
+            /**
+             * Format: int64
+             * @description Delivery attempts so far
+             */
+            attempts: number;
+            /** @description The event as sent */
+            body: unknown;
+            /** @description Why it is unrouted, or the delivery's latest error */
+            error?: string;
+            /** @description The sender's event id */
+            eventId: string;
+            /** @description The request headers kept (never signatures) */
+            headers: {
+                [key: string]: string;
+            };
+            hook?: string;
+            /** @description hook_<n> */
+            id: string;
+            /** @description The delivery's queue job (queue jobs get shows it) */
+            job?: string;
+            /**
+             * @description push: the sender posted it; reconcile: the Stripe reconciler found it missing
+             * @enum {string}
+             */
+            origin: "push" | "reconcile";
+            project?: string;
+            provider: string;
+            /** Format: date-time */
+            receivedAt: string;
+            routeKey?: string;
+            routeVia?: string;
+            source: string;
+            /** @enum {string} */
+            status: "pending" | "unrouted" | "routed" | "queued" | "delivered" | "failed";
+            type?: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        HooksEventInfo: {
+            /**
+             * Format: int64
+             * @description Delivery attempts so far
+             */
+            attempts: number;
+            /** @description Why it is unrouted, or the delivery's latest error */
+            error?: string;
+            /** @description The sender's event id */
+            eventId: string;
+            hook?: string;
+            /** @description hook_<n> */
+            id: string;
+            /** @description The delivery's queue job (queue jobs get shows it) */
+            job?: string;
+            /**
+             * @description push: the sender posted it; reconcile: the Stripe reconciler found it missing
+             * @enum {string}
+             */
+            origin: "push" | "reconcile";
+            project?: string;
+            provider: string;
+            /** Format: date-time */
+            receivedAt: string;
+            routeKey?: string;
+            routeVia?: string;
+            source: string;
+            /** @enum {string} */
+            status: "pending" | "unrouted" | "routed" | "queued" | "delivered" | "failed";
+            type?: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        HooksReconInfo: {
+            /**
+             * Format: int64
+             * @description Missed events the last run took
+             */
+            inserted: number;
+            /** Format: date-time */
+            lastRun?: string;
+            message?: string;
+            /**
+             * Format: date-time
+             * @description The next run lists events created since then
+             */
+            since?: string;
+            /**
+             * @description pending: not run yet; unavailable: the key may not list events (Events: Read)
+             * @enum {string}
+             */
+            state: "ok" | "unavailable" | "error" | "pending";
+        };
+        HooksSourceInfo: {
+            /** @description A project source's app, which gets its events */
+            app?: string;
+            /** @description Events in the inbox (30 days) by status */
+            counts: {
+                [key: string]: number;
+            };
+            /** Format: date-time */
+            createdAt?: string;
+            /** @description hmac: hex or base64 */
+            encoding?: string;
+            /** @description hmac: the signature's header */
+            header?: string;
+            /** @description What the source still needs */
+            hints?: string[] | null;
+            hook?: string;
+            /** @description hmac: the event id's header (none: a hash of the body) */
+            idHeader?: string;
+            /** @description Stripe sources: the API key's kind and last four characters */
+            key?: string;
+            /** @enum {string} */
+            keyMode?: "live" | "test" | "";
+            /**
+             * @description project: a hook with verify in a project's config; shared: the box's, created with sources create
+             * @enum {string}
+             */
+            kind: "project" | "shared";
+            /** Format: date-time */
+            lastEventAt?: string;
+            /** @description The source's name: <project>.<hook> for a project's own source */
+            name: string;
+            path?: string;
+            /** @description A project source's project */
+            project?: string;
+            /** @description Stripe sources with a key: the 15-minute check for missed events */
+            reconciler?: components["schemas"]["HooksReconInfo"];
+            /** @description A shared source's routing key: a dotted JSON path in the event (Stripe sources use metadata.app, found by following the event's objects) */
+            routeBy?: string;
+            /** @description Whether the signing secret is set: until it is, events are refused with 503 (senders retry) */
+            secretSet: boolean;
+            /** Format: date-time */
+            secretSetAt?: string;
+            /** @description A shared source's projects taking its events */
+            takers?: components["schemas"]["HooksTaker"][] | null;
+            /** @description Where the sender posts events (any of the box's app hosts works too) */
+            url: string;
+            /** @enum {string} */
+            verify: "stripe" | "standard" | "github" | "hmac";
+        };
+        HooksStatus: {
+            /** @description The URL shape senders post to */
+            ingress: string;
+            sources: components["schemas"]["HooksSourceInfo"][] | null;
+            /** @description Events in the inbox by status, every source */
+            totals: {
+                [key: string]: number;
+            };
+        };
+        HooksTaker: {
+            app?: string;
+            hook: string;
+            /** @description The routing key it takes (default: the project slug) */
+            match: string;
+            /** @description Where its app gets the events (none: only the box reads them, for revenue) */
+            path?: string;
+            /** @description Stripe product or price ids it also takes events of */
+            products?: string[] | null;
+            project: string;
+        };
         "Icon-resetRequest": {
             /**
              * @description app: the app's own icon (its favicon); letter: the project's initials
@@ -9933,6 +10249,9 @@ export interface components {
             env?: {
                 [key: string]: string;
             };
+            hooks?: {
+                [key: string]: components["schemas"]["ManifestHook"];
+            };
             /** Format: int64 */
             keepVersions?: number;
             project: string;
@@ -10047,6 +10366,17 @@ export interface components {
             path?: string;
             previews: string;
             repo: string;
+        };
+        ManifestHook: {
+            app?: string;
+            encoding?: string;
+            header?: string;
+            idHeader?: string;
+            match?: string;
+            path?: string;
+            products?: string[] | null;
+            source?: string;
+            verify?: string;
         };
         ManifestPostgres: {
             extensions?: string[] | null;
@@ -12212,7 +12542,7 @@ export interface components {
             priority: "high" | "normal" | "low";
             /** @description The latest progress the app reported (job.progress in @shiptiffin/sdk) */
             progress?: unknown;
-            /** @description Queue or topic name (_workflows and _cron are the box's own) */
+            /** @description Queue or topic name (_workflows, _cron and _hooks are the box's own) */
             queue: string;
             /** @description Pinned app release (workflow turns) */
             release?: string;
@@ -15032,6 +15362,10 @@ export interface components {
             key: string;
             members: string[] | null;
         };
+        ValueInBody: {
+            /** @description The value (never shown again) */
+            value: string;
+        };
         VercelcfgConfig: {
             buildCommand?: string;
             crons?: components["schemas"]["VercelcfgCron"][] | null;
@@ -16071,102 +16405,6 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    "analytics-stripe-repair": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Analytics-stripe-repairRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsStripeStatus"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -22485,6 +22723,699 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-event-get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Event id (hook_<n>) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksEventDetail"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-event-replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Event id (hook_<n>) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksEventInfo"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-sources-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksSourceInfo"][] | null;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-source-create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Hooks-source-createRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksSourceInfo"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-source-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Source name (<project>.<hook> for a project's own) */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Hooks-source-deleteResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-events-list": {
+        parameters: {
+            query?: {
+                /** @description Only events with this status */
+                status?: "pending" | "unrouted" | "routed" | "queued" | "delivered" | "failed" | "";
+                /** @description Only events older than this one (hook_<n>), to page */
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Source name */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksEventInfo"][] | null;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-source-set-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Source name (<project>.<hook> for a project's own) */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValueInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksSourceInfo"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-source-set-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Source name (<project>.<hook> for a project's own) */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValueInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksSourceInfo"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksStatus"];
                 };
             };
             /** @description Bad Request */

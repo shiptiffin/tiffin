@@ -2,9 +2,6 @@ package analytics
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,8 +17,10 @@ import (
 
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/change"
+	"github.com/shiptiffin/tiffin/internal/mod/hooks"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/state"
+	"github.com/shiptiffin/tiffin/internal/stripeapi"
 	"github.com/shiptiffin/tiffin/internal/tokens"
 )
 
@@ -43,10 +42,20 @@ func newFakeStripe(t *testing.T, key string) *fakeStripe {
 	f := &fakeStripe{t: t, key: key, objects: map[string]map[string]any{}, endpoints: map[string]map[string]any{}, deny: map[string]bool{}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	old := stripeAPIBase
-	stripeAPIBase = srv.URL
-	t.Cleanup(func() { stripeAPIBase = old })
+	old := stripeapi.Base
+	stripeapi.Base = srv.URL
+	t.Cleanup(func() { stripeapi.Base = old })
+	useStripeKey(t, key)
 	return f
+}
+
+// useStripeKey has every project's Stripe events come from a shared
+// source "pay" with key (the hooks module's answer).
+func useStripeKey(t *testing.T, key string) {
+	oldKey, oldHas := stripeKeyOf, hasStripe
+	t.Cleanup(func() { stripeKeyOf, hasStripe = oldKey, oldHas })
+	stripeKeyOf = func(context.Context, string) (string, string, bool) { return key, "pay", key != "" }
+	hasStripe = func(context.Context, string) (string, bool) { return "pay", true }
 }
 
 func (f *fakeStripe) put(objs ...map[string]any) {
@@ -157,6 +166,8 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		list("checkout.session", func(o map[string]any) bool { return o["status"] == q.Get("status") })
 	case r.URL.Path == "/v1/products":
 		list("product", nil)
+	case r.URL.Path == "/v1/events":
+		list("event", nil)
 	case len(parts) == 4 && parts[0] == "checkout" && parts[3] == "line_items":
 		items, _ := f.objects[parts[2]]["line_items_data"].([]any)
 		if items == nil {
@@ -175,15 +186,6 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(404, "invalid_request_error", "Unrecognized request URL")
 	}
-}
-
-func (f *fakeStripe) endpoint() map[string]any {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, we := range f.endpoints {
-		return we
-	}
-	return nil
 }
 
 // Objects in Stripe's shapes.
@@ -293,13 +295,14 @@ func newRevHarness(t *testing.T) *revHarness {
 	revStates.Delete(m)
 	m.rev().lastSweep = time.Now().Add(time.Hour) // no background sweeps: tests sweep themselves
 	stripeInline = true
-	oldUser, oldExists, oldLive, oldRedirect := userByEmail, userExists, liveDomain, redirectTarget
+	oldUser, oldExists, oldOwns := userByEmail, userExists, stripeOwns
 	t.Cleanup(func() {
-		stripeInline, userByEmail, userExists, liveDomain, redirectTarget = false, oldUser, oldExists, oldLive, oldRedirect
+		stripeInline, userByEmail, userExists, stripeOwns = false, oldUser, oldExists, oldOwns
 	})
+	stripeOwns = func(_ context.Context, _, project, _ string, raw json.RawMessage) (bool, error) {
+		return !strings.Contains(string(raw), `"not-`+project+`"`), nil
+	}
 	userExists = func(_ context.Context, _, id string) (bool, error) { return strings.HasPrefix(id, "u_"), nil }
-	liveDomain = func(string) bool { return false }
-	redirectTarget = func(string) string { return "" }
 	userByEmail = func(_ context.Context, project, email string) (string, error) {
 		return map[string]string{"alice@example.com": "u_alice"}[email], nil
 	}
@@ -335,25 +338,12 @@ func (h *revHarness) call(method, path string, body any, into any) int {
 	return res.StatusCode
 }
 
-func signStripe(body []byte, secret string, at time.Time) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	fmt.Fprintf(mac, "%d.%s", at.Unix(), body)
-	return fmt.Sprintf("t=%d,v1=%s", at.Unix(), hex.EncodeToString(mac.Sum(nil)))
-}
-
-// webhook posts a Stripe event to /_tiffin/stripe on host.
-func (h *revHarness) webhook(host string, body []byte, sig string) (int, string) {
-	req, _ := http.NewRequest("POST", h.coll.URL+stripePath, strings.NewReader(string(body)))
-	req.Host = host
-	req.Header.Set("Stripe-Signature", sig)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
+// hook hands revenue a Stripe event the hooks module routed to project.
+func (h *revHarness) hook(project string, body []byte) {
+	h.t.Helper()
+	if err := h.m.hookEvent(context.Background(), hooks.Event{ID: "hook_1", Source: "pay", Provider: "stripe", Project: project, Body: body}); err != nil {
 		h.t.Fatal(err)
 	}
-	defer res.Body.Close()
-	b, _ := io.ReadAll(res.Body)
-	return res.StatusCode, string(b)
 }
 
 func event(id, typ string, obj map[string]any, at time.Time) []byte {
@@ -365,38 +355,6 @@ func event(id, typ string, obj map[string]any, at time.Time) []byte {
 func days(n int) time.Time { return time.Now().UTC().Add(-time.Duration(n) * 24 * time.Hour) }
 
 // ---- tests ----
-
-func TestVerifyStripe(t *testing.T) {
-	body := []byte(`{"id":"evt_1"}`)
-	now := time.Unix(1_800_000_000, 0)
-	good := signStripe(body, "whsec_a", now)
-	if err := verifyStripe(body, good, "whsec_a", now); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyStripe(body, good, "whsec_b", now); err != errBadSignature {
-		t.Fatalf("wrong secret: %v", err)
-	}
-	if err := verifyStripe([]byte(`{"id":"evt_2"}`), good, "whsec_a", now); err != errBadSignature {
-		t.Fatalf("changed body: %v", err)
-	}
-	if err := verifyStripe(body, good, "whsec_a", now.Add(6*time.Minute)); err != errStale {
-		t.Fatalf("stale: %v", err)
-	}
-	if err := verifyStripe(body, good, "whsec_a", now.Add(-6*time.Minute)); err != errStale {
-		t.Fatalf("from the future: %v", err)
-	}
-	// While a rolled secret is valid Stripe signs with each: any v1 may match.
-	_, v1, _ := strings.Cut(good, ",")
-	multi := fmt.Sprintf("t=%d,v1=%s,%s,v0=deadbeef", now.Unix(), strings.Repeat("0", 64), v1)
-	if err := verifyStripe(body, multi, "whsec_a", now); err != nil {
-		t.Fatalf("multiple signatures: %v", err)
-	}
-	for _, h := range []string{"", "v1=abc", fmt.Sprintf("t=%d", now.Unix()), "t=x,v1=abc"} {
-		if err := verifyStripe(body, h, "whsec_a", now); err != errNoSignature {
-			t.Fatalf("%q: %v", h, err)
-		}
-	}
-}
 
 func TestMonthly(t *testing.T) {
 	var s stSubscription
@@ -465,38 +423,36 @@ func TestStripeRevenue(t *testing.T) {
 		stRefundObj("re_1", "ch_1", 500, "usd", "txn_r1", days(2)), stBT("txn_r1", -500, "usd"),
 	)
 
-	// Attribution off: refused. A bad key: refused with the permissions.
+	// Attribution off: refused. No key on the Stripe source, or one Stripe
+	// refuses: refused with what to do.
 	var prob api.Problem
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "plain", "key": key}, &prob); c != 409 || !strings.Contains(prob.Hint, "Attribution") {
+	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "plain"}, &prob); c != 409 || !strings.Contains(prob.Hint, "Attribution") {
 		t.Fatalf("connect without attribution: %d %+v", c, prob)
 	}
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop", "key": "rk_test_wrongwrongwrong"}, &prob); c != 422 || !strings.Contains(prob.Hint, "Webhook Endpoints, Event Destinations: Write") {
+	useStripeKey(t, "")
+	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop"}, &prob); c != 409 || !strings.Contains(prob.Hint, "tiffin hooks sources set-key pay") {
+		t.Fatalf("no key: %d %+v", c, prob)
+	}
+	useStripeKey(t, "rk_test_wrongwrongwrong")
+	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop"}, &prob); c != 422 || !strings.Contains(prob.Hint, "Events: Read") {
 		t.Fatalf("bad key: %d %+v", c, prob)
 	}
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop", "key": "pk_test_123456789012"}, &prob); c != 422 {
-		t.Fatalf("publishable key: %d", c)
-	}
-	f.deny["/v1/webhook_endpoints"] = true
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop", "key": key}, &prob); c != 422 || !strings.Contains(prob.Detail, "webhook") {
-		t.Fatalf("key without webhook write: %d %+v", c, prob)
-	}
-	delete(f.deny, "/v1/webhook_endpoints")
+	useStripeKey(t, key)
 
 	var st StripeStatus
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop", "key": key}, &st); c != 200 {
+	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop"}, &st); c != 200 {
 		t.Fatalf("connect: %d %+v", c, st)
 	}
-	we := f.endpoint()
-	if we == nil || we["url"] != "https://shop.box.test"+stripePath || we["api_version"] != stripeVersion || len(we["enabled_events"].([]string)) != len(stripeEvents) {
-		t.Fatalf("webhook endpoint %+v", we)
-	}
-	if !st.Connected || st.Mode != "test" || st.Key != "rk_test_…1234" || st.Backfill.State != "done" || st.Backfill.Payments != 6 || st.Backfill.Refunds != 1 ||
-		st.Backfill.Subscriptions != 2 || st.AccountCurrency != "usd" || st.URLMismatch {
+	if !st.Connected || st.Source != "pay" || st.Mode != "test" || st.Key != "rk_test_…1234" || st.Backfill.State != "done" || st.Backfill.Payments != 6 ||
+		st.Backfill.Refunds != 1 || st.Backfill.Subscriptions != 2 || st.AccountCurrency != "usd" || len(st.Warnings) != 0 {
 		t.Fatalf("status %+v", st)
 	}
+	if len(f.endpoints) != 0 {
+		t.Fatal("a webhook endpoint was created: events come from the hooks module")
+	}
 	conn, _ := h.m.stripeConn(ctx, "shop")
-	if strings.Contains(string(conn.Key), key) || strings.Contains(string(conn.Secret), "whsec_") {
-		t.Fatal("the key or signing secret is stored in the clear")
+	if len(conn.Key) != 0 || conn.Source != "pay" {
+		t.Fatalf("stored %+v", conn)
 	}
 	if !revenueConnected(ctx, h.m, "shop") || !h.m.privacy(ctx, "shop").Revenue {
 		t.Fatal("privacy text does not cover payments")
@@ -585,36 +541,24 @@ func TestStripeRevenue(t *testing.T) {
 		t.Fatalf("timeseries sums to %d", sum)
 	}
 
-	// Webhooks: a new Checkout payment by alice, with her id.
+	// Events routed to the project: a new Checkout payment by alice, with her id.
 	f.put(stCh("ch_7", 3000, "usd", "cus_A", "pi_7", time.Now(), "txn_7", nil), stBT("txn_7", 3000, "usd"))
-	secret := we["secret"].(string)
 	body := event("evt_1", "checkout.session.completed", stSessionObj("cs_7", "payment", "pi_7", "", "", "u_alice", time.Now()), time.Now())
-	if c, b := h.webhook("shop.box.test", body, signStripe(body, "whsec_wrong", time.Now())); c != 400 || !strings.Contains(b, "no v1 signature") {
-		t.Fatalf("bad signature: %d %s", c, b)
+	h.hook("plain", body) // routed to another project: not shop's
+	if p, _ := h.m.attr.getPayment(ctx, "shop", "ch_7"); p != nil {
+		t.Fatal("another project's event was applied")
 	}
-	if c, _ := h.webhook("shop.box.test", body, signStripe(body, secret, time.Now().Add(-10*time.Minute))); c != 400 {
-		t.Fatalf("stale signature: %d", c)
-	}
-	if c, _ := h.webhook("plain.box.test", body, signStripe(body, secret, time.Now())); c != 404 {
-		t.Fatalf("another project's host: %d", c)
-	}
-	if _, err := h.m.attr.getPayment(ctx, "shop", "ch_7"); err != nil {
-		t.Fatal(err)
-	} else if p, _ := h.m.attr.getPayment(ctx, "shop", "ch_7"); p != nil {
-		t.Fatal("an unverified event was applied")
-	}
-	if c, b := h.webhook("shop.box.test:8443", body, signStripe(body, secret, time.Now())); c != 200 || !strings.Contains(b, "received") {
-		t.Fatalf("webhook: %d %s", c, b)
-	}
-	if c, b := h.webhook("shop.box.test", body, signStripe(body, secret, time.Now())); c != 200 || !strings.Contains(b, "duplicate") {
-		t.Fatalf("replayed event: %d %s", c, b)
-	}
+	h.hook("shop", body)
+	h.hook("shop", body) // replayed: the same event id counts once
 	if p := pay("ch_7"); p.MatchedBy != "reference" || p.Kind != kindRenewal || p.Checkout != "cs_7" || p.AccountAmount != 3000 {
 		t.Fatalf("ch_7 %+v", p)
 	}
+	if n, _, _, _ := h.m.attr.eventStats(ctx, "shop"); n != 1 {
+		t.Fatalf("%d events stored", n)
+	}
 	// charge.succeeded for the same charge later changes nothing.
 	body = event("evt_2", "charge.succeeded", map[string]any{"id": "ch_7", "object": "charge"}, time.Now())
-	h.webhook("shop.box.test", body, signStripe(body, secret, time.Now()))
+	h.hook("shop", body)
 	if p := pay("ch_7"); p.MatchedBy != "reference" || p.Checkout != "cs_7" {
 		t.Fatalf("ch_7 after charge.succeeded %+v", p)
 	}
@@ -623,7 +567,7 @@ func TestStripeRevenue(t *testing.T) {
 	f.put(stRefundObj("re_2", "ch_2", 1000, "eur", "txn_r2", time.Now()), stBT("txn_r2", -1100, "usd"))
 	f.objects["ch_2"]["amount_refunded"], f.objects["ch_2"]["refunded"] = int64(1000), true
 	body = event("evt_3", "charge.refunded", f.objects["ch_2"], time.Now())
-	h.webhook("shop.box.test", body, signStripe(body, secret, time.Now()))
+	h.hook("shop", body)
 	if p := pay("re_2"); p.AccountAmount != -1100 || p.AccountCurrency != "usd" || p.Amount != -1000 || p.UserID != "u_bob" || p.Last.UTMCampaign != "oct" {
 		t.Fatalf("re_2 %+v", p)
 	}
@@ -632,7 +576,7 @@ func TestStripeRevenue(t *testing.T) {
 	f.put(stInvoiceObj("in_8", "subscription_cycle", "sub_1", time.Now()), stInvoicePay("inpay_8", "in_8", "pi_8", time.Now()),
 		stCh("ch_8", 1500, "usd", "cus_C", "pi_8", time.Now(), "txn_8", nil), stBT("txn_8", 1500, "usd"))
 	body = event("evt_4", "invoice.paid", f.objects["in_8"], time.Now())
-	h.webhook("shop.box.test", body, signStripe(body, secret, time.Now()))
+	h.hook("shop", body)
 	if p := pay("ch_8"); p.Kind != kindRenewal || p.UserID != "u_carol" || p.Invoice != "in_8" {
 		t.Fatalf("ch_8 %+v", p)
 	}
@@ -640,7 +584,7 @@ func TestStripeRevenue(t *testing.T) {
 	// carol cancels: MRR drops.
 	sub := stSub("sub_1", "cus_C", "canceled", "usd", 1500, "month")
 	body = event("evt_5", "customer.subscription.deleted", sub, time.Now().Add(2*time.Second))
-	h.webhook("shop.box.test", body, signStripe(body, secret, time.Now()))
+	h.hook("shop", body)
 	h.call("GET", "/v1/analytics/revenue?project=shop&period=30d", nil, &rep)
 	if rep.Totals.MRR != 1100 || rep.Totals.Revenue != 17800+3000-1100+1500 {
 		t.Fatalf("after webhooks %+v", rep.Totals)
@@ -662,24 +606,10 @@ func TestStripeRevenue(t *testing.T) {
 		t.Fatalf("ch_6 after match again %+v", p)
 	}
 
-	// The project moves to another address: status says so, repair follows.
-	applyManifest(t, h.db, `{"project":"shop","apps":{"web":{"routes":["store"]}},"services":{"analytics":{"attribution":{}}}}`)
-	h.m.sites.Invalidate()
-	h.call("GET", "/v1/analytics/stripe?project=shop", nil, &st)
-	if !st.URLMismatch || st.WantURL != "https://store.box.test"+stripePath {
-		t.Fatalf("status after a move %+v", st)
-	}
-	if c := h.call("POST", "/v1/analytics/stripe/repair", map[string]string{"project": "shop"}, &st); c != 200 || st.URLMismatch || f.endpoint()["url"] != "https://store.box.test"+stripePath {
-		t.Fatalf("repair: %d %+v %v", c, st, f.endpoint())
-	}
-
-	// Disconnect: the endpoint, the key and the Stripe revenue go.
+	// Disconnect: the connection and the Stripe revenue go.
 	var dc struct{ Warning string }
 	if c := h.call("DELETE", "/v1/analytics/stripe?project=shop", nil, &dc); c != 200 || dc.Warning != "" {
 		t.Fatalf("disconnect: %d %+v", c, dc)
-	}
-	if f.endpoint() != nil {
-		t.Fatal("the webhook endpoint was not deleted")
 	}
 	if _, ok := h.m.stripeConn(ctx, "shop"); ok {
 		t.Fatal("the connection is still stored")
@@ -687,8 +617,9 @@ func TestStripeRevenue(t *testing.T) {
 	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 0 || rows["subscriptions"] != 0 || rows["stripe_events"] != 0 {
 		t.Fatalf("left after disconnect: %v", rows)
 	}
-	if c, _ := h.webhook("store.box.test", body, signStripe(body, secret, time.Now())); c != 404 {
-		t.Fatalf("webhook after disconnect: %d", c)
+	h.hook("shop", event("evt_6", "charge.succeeded", map[string]any{"id": "ch_7", "object": "charge"}, time.Now()))
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["stripe_events"] != 0 {
+		t.Fatalf("an event counted after disconnect: %v", rows)
 	}
 }
 
@@ -705,16 +636,18 @@ func (h *revHarness) revenue(key, body string) (int, string) {
 }
 
 // Turning attribution off deletes the revenue with the rest, and the next
-// sweep removes the webhook endpoint and the key.
+// sweep removes the connection. (The import skips another app's charge on
+// the shared source.)
 func TestStripeAttributionOff(t *testing.T) {
 	h := newRevHarness(t)
 	ctx := context.Background()
 	applyManifest(t, h.db, `{"project":"shop","apps":{"web":{"routes":["shop"]}},"services":{"analytics":{"attribution":{}}}}`)
 	key := "rk_" + "live_" + "fake0000000000000000000009876" // split: a made-up key, not one secret scanners should match
 	f := newFakeStripe(t, key)
-	f.put(stCh("ch_1", 2000, "usd", "", "", days(3), "txn_1", nil), stBT("txn_1", 2000, "usd"))
+	f.put(stCh("ch_1", 2000, "usd", "", "", days(3), "txn_1", nil), stBT("txn_1", 2000, "usd"),
+		stCh("ch_2", 900, "usd", "", "", days(2), "txn_2", map[string]any{"app": "not-shop"}), stBT("txn_2", 900, "usd"))
 	var st StripeStatus
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop", "key": key}, &st); c != 200 || st.Mode != "live" || st.Backfill.Payments != 1 {
+	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop"}, &st); c != 200 || st.Mode != "live" || st.Backfill.Payments != 1 {
 		t.Fatalf("connect %d %+v", c, st)
 	}
 	applyManifest(t, h.db, `{"project":"shop","apps":{"web":{"routes":["shop"]}},"services":{"analytics":{}}}`)
@@ -729,7 +662,7 @@ func TestStripeAttributionOff(t *testing.T) {
 		t.Fatal("privacy text still covers payments")
 	}
 	h.m.sweepStripe(ctx)
-	if _, ok := h.m.stripeConn(ctx, "shop"); ok || f.endpoint() != nil {
+	if _, ok := h.m.stripeConn(ctx, "shop"); ok {
 		t.Fatal("the connection outlived attribution")
 	}
 }
@@ -889,7 +822,7 @@ func TestStripeProductChoice(t *testing.T) {
 		stCh("ch_x", 300, "usd", "", "pi_x", days(2), "txn_x", nil), stBT("txn_x", 300, "usd"),
 	)
 	var st StripeStatus
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop", "key": key}, &st); c != 200 {
+	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop"}, &st); c != 200 {
 		t.Fatalf("connect %d %+v", c, st)
 	}
 	report := func() RevenueReport {
@@ -1001,7 +934,7 @@ func TestMRRDiscounts(t *testing.T) {
 		stSub("sub_plain", "cus_4", "active", "usd", 300, "month"),
 	)
 	var st StripeStatus
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop", "key": key}, &st); c != 200 {
+	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "shop"}, &st); c != 200 {
 		t.Fatalf("connect %d", c)
 	}
 	mrr := func() int64 {
@@ -1017,13 +950,8 @@ func TestMRRDiscounts(t *testing.T) {
 	}
 
 	// The half-off discount is removed: the subscription pays its list price again.
-	we := f.endpoint()
-	secret, _ := we["secret"].(string)
 	plain := withDisc(stSub("sub_half", "cus_2", "active", "usd", 1000, "month"), "in_half")
-	body := event("evt_d1", "customer.subscription.updated", plain, time.Now())
-	if c, b := h.webhook("shop.box.test", body, signStripe(body, secret, time.Now())); c != 200 {
-		t.Fatalf("webhook %d %s", c, b)
-	}
+	h.hook("shop", event("evt_d1", "customer.subscription.updated", plain, time.Now()))
 	h.m.drainStripe(context.Background())
 	if got := mrr(); got != 0+1000+800+300 {
 		t.Fatalf("MRR after the discount went %d, want 2100", got)

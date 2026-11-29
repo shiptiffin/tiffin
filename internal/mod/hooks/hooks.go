@@ -20,6 +20,7 @@ package hooks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -396,4 +397,31 @@ func HasStripe(ctx context.Context, project string) (source string, ok bool) {
 		}
 	}
 	return "", false
+}
+
+// Owns reports whether a Stripe object belongs to project on source: on
+// a shared source, whether an event of eventType about it would be routed
+// to the project (with the same lookups). Analytics' import of past
+// payments reads a whole account, which other apps may share.
+func Owns(ctx context.Context, source, project, eventType string, object json.RawMessage) (bool, error) {
+	m := mod
+	if m.p == nil || m.st == nil {
+		return false, errors.New("the webhook inbox is not running")
+	}
+	src, err := m.lookup(ctx, source)
+	if err != nil {
+		return false, err
+	}
+	if !src.Shared {
+		return src.Project == project, nil
+	}
+	body, err := json.Marshal(map[string]any{"type": eventType, "data": map[string]json.RawMessage{"object": object}})
+	if err != nil {
+		return false, err
+	}
+	rec := &record{Source: source, Body: body}
+	if _, err := m.route(ctx, rec); err != nil {
+		return false, err
+	}
+	return rec.Project == project, nil
 }

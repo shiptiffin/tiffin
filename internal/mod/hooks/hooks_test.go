@@ -403,7 +403,6 @@ func TestProjectSource(t *testing.T) {
 		t.Fatalf("form body: %d", code)
 	}
 
-
 	// A hook without a path is routed for the box alone.
 	h.apply(`{"project":"shop","apps":{"web":{}},"hooks":{"github":{"verify":"github"}}}`)
 	hdr.Set("X-GitHub-Delivery", "d-4")
@@ -501,10 +500,10 @@ func TestCheckPlan(t *testing.T) {
 		return out
 	}
 	for raw, want := range map[string]string{
-		`{"project":"beta","apps":{"web":{}},"hooks":{"pay":{"source":"pay","match":"alpha"}}}`:               `already takes`,
-		`{"project":"beta","apps":{"web":{}},"hooks":{"pay":{"source":"pay","products":["prod_a"]}}}`:         `product "prod_a"`,
-		`{"project":"beta","apps":{"web":{}},"hooks":{"a":{"source":"pay"},"b":{"source":"pay"}}}`:            `both take`,
-		`{"project":"beta","apps":{"web":{}},"hooks":{"pay":{"source":"pay"},"own":{"verify":"github"}}}`:     ``,
+		`{"project":"beta","apps":{"web":{}},"hooks":{"pay":{"source":"pay","match":"alpha"}}}`:                 `already takes`,
+		`{"project":"beta","apps":{"web":{}},"hooks":{"pay":{"source":"pay","products":["prod_a"]}}}`:           `product "prod_a"`,
+		`{"project":"beta","apps":{"web":{}},"hooks":{"a":{"source":"pay"},"b":{"source":"pay"}}}`:              `both take`,
+		`{"project":"beta","apps":{"web":{}},"hooks":{"pay":{"source":"pay"},"own":{"verify":"github"}}}`:       ``,
 		`{"project":"alpha","apps":{"web":{}},"hooks":{"pay":{"source":"pay","products":["prod_a","prod_b"]}}}`: ``,
 	} {
 		err := h.m.CheckPlan(ctx, h.p, strings.Split(raw, `"`)[3], desired(raw))

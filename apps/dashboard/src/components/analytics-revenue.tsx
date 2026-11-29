@@ -3,7 +3,7 @@ import { ArrowUpRight } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { isProblem } from "@/api/client";
 import { mod2, type RevenueCount, type RevenueQuery, type RevenueReport, type StripeProducts, type StripeStatus } from "@/api/modules";
-import { change, countryName, DeltaBadge, Panel, type Delta } from "@/components/analytics-kit";
+import { change, CodeBox, countryName, DeltaBadge, Panel, type Delta } from "@/components/analytics-kit";
 import { customPer, DAY, HOUR, periods, RangePicker, type Per } from "@/components/analytics-toolbar";
 import { SeriesTable, TimeSeries, type Series } from "@/components/charts/time-series";
 import { Confirm } from "@/components/confirm";
@@ -25,10 +25,11 @@ import type { AnalyticsSearch } from "@/routes/analytics-search";
 /**
  * Revenue: which sources bring paying customers (Analytics › Revenue).
  *
- * Needs marketing attribution on. Not connected: three steps to connect
- * Stripe with a restricted key. Connected: the import of the last 12 months
+ * Needs marketing attribution on. Not connected: three steps, a Stripe hook
+ * (the hooks module brings the project's Stripe events), its source's
+ * restricted key, then Connect. Connected: the import of the last 12 months
  * (polled while it runs), anything that keeps revenue incomplete (with
- * Repair when the webhook points at an old address), six numbers against
+ * Import again when the import failed), six numbers against
  * the days before, revenue over time, revenue by source, campaign, landing
  * page and country under the first- or last-touch model, the payments not
  * matched yet (Match again), and the connection itself (Disconnect).
@@ -192,20 +193,34 @@ function Step({ n, title, children, last }: { n: number; title: string; children
   );
 }
 
+const HOOK_SNIPPET = `// tiffin.config.ts
+hooks: {
+  // Stripe posts to this project's own source…
+  stripe: { verify: "stripe" },
+  // …or the project takes its share of the box's Stripe source:
+  // stripe: { source: "payments" },
+}`;
+
 function ConnectStripe({ project, status }: { project: string; status: StripeStatus }) {
   const qc = useQueryClient();
   const { can } = useMe();
   const [key, setKey] = useState("");
-  const { read, write } = byAccess(status.permissions ?? []);
+  const { read } = byAccess(status.permissions ?? []);
+  const source = status.source;
+  const keyed = !!status.key;
+  const done = (s: StripeStatus) => {
+    setKey("");
+    qc.setQueryData(["analytics-stripe", project], s);
+    void qc.invalidateQueries({ queryKey: ["analytics-revenue", project] });
+    void qc.invalidateQueries({ queryKey: ["analytics-privacy", project] });
+    toast({ title: `Connected Stripe to ${project}. Importing the last 12 months.` });
+  };
   const connect = useMutation({
-    mutationFn: () => mod2.stripeConnect(project, key.trim()),
-    onSuccess: (s) => {
-      setKey("");
-      qc.setQueryData(["analytics-stripe", project], s);
-      void qc.invalidateQueries({ queryKey: ["analytics-revenue", project] });
-      void qc.invalidateQueries({ queryKey: ["analytics-privacy", project] });
-      toast({ title: `Connected Stripe to ${project}. Importing the last 12 months.` });
+    mutationFn: async () => {
+      if (!keyed && source) await mod2.hooksSetKey(source, key.trim());
+      return mod2.stripeConnect(project);
     },
+    onSuccess: done,
   });
   const looksLikeKey = /^(rk|sk)_(live|test)_\S{8,}$/.test(key.trim());
   return (
@@ -216,50 +231,66 @@ function ConnectStripe({ project, status }: { project: string; status: StripeSta
         Connect Stripe
       </h2>
       <ol className="mt-7">
-        <Step n={1} title="Create a restricted key">
-          <p>
-            In Stripe, open API keys, choose Create restricted key, then Powering an integration you built and Choose your own. Set these rows, and leave
-            everything else at None.{" "}
-            <a href="https://dashboard.stripe.com/apikeys" target="_blank" rel="noreferrer" className={cn(link, "inline-flex items-center gap-0.5 whitespace-nowrap")}>
-              Open API keys
-              <ArrowUpRight aria-hidden className="size-3.5" />
-            </a>
-          </p>
-          <dl className="mt-3 grid gap-x-8 gap-y-2 rounded-[10px] border border-rule-2 bg-paper-sunk/60 px-4 py-3 text-[0.8125rem] sm:grid-cols-[auto_minmax(0,1fr)]">
-            <dt className="font-[550] text-ink">Read</dt>
-            <dd className="text-ink-2">{read.join(" · ")}</dd>
-            <dt className="font-[550] text-ink">Write</dt>
-            <dd className="text-ink-2">{write.join(" · ")}</dd>
-          </dl>
+        <Step n={1} title="Add a Stripe hook">
+          {source ? (
+            <p>
+              Stripe events come to this project from <span className="font-mono text-[0.8125rem] text-ink">{source}</span>.
+            </p>
+          ) : (
+            <>
+              <p>The box takes Stripe’s events and routes each to its project. Add a hook to the project’s config and apply it.</p>
+              <CodeBox className="mt-3" code={HOOK_SNIPPET} name="tiffin.config.ts" />
+            </>
+          )}
         </Step>
-        <Step n={2} title="Paste it here">
+        <Step n={2} title="Give it a restricted key">
+          {keyed ? (
+            <p>
+              The source reads Stripe with <span className="font-mono text-[0.8125rem] text-ink">{status.key}</span>.
+            </p>
+          ) : (
+            <>
+              <p>
+                In Stripe, open API keys, choose Create restricted key, then Powering an integration you built and Choose your own. Set these rows to Read, and leave
+                everything else at None.{" "}
+                <a href="https://dashboard.stripe.com/apikeys" target="_blank" rel="noreferrer" className={cn(link, "inline-flex items-center gap-0.5 whitespace-nowrap")}>
+                  Open API keys
+                  <ArrowUpRight aria-hidden className="size-3.5" />
+                </a>
+              </p>
+              <p className="mt-3 rounded-[10px] border border-rule-2 bg-paper-sunk/60 px-4 py-3 text-[0.8125rem] text-ink-2">{read.join(" · ")}</p>
+            </>
+          )}
+        </Step>
+        <Step n={3} title="Connect" last>
           <form
             className="mt-1 flex flex-wrap gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (looksLikeKey) connect.mutate();
+              if (source && (keyed || looksLikeKey)) connect.mutate();
             }}
           >
-            <input
-              aria-label="Stripe restricted key"
-              value={key}
-              onChange={(e) => (setKey(e.target.value), connect.reset())}
-              placeholder="rk_live_…"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              disabled={!can("apply:reversible")}
-              className="h-9 min-w-0 flex-[1_1_16rem] rounded-[8px] border border-rule-2 bg-paper-raised px-3 font-mono text-[0.8125rem] text-ink placeholder:text-ink-4 focus-visible:border-rule-3 focus-visible:outline-hidden"
-            />
-            <Button type="submit" variant="primary" size="lg" disabled={!looksLikeKey || connect.isPending}>
+            {!keyed && (
+              <input
+                aria-label="Stripe restricted key"
+                value={key}
+                onChange={(e) => (setKey(e.target.value), connect.reset())}
+                placeholder="rk_live_…"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={!can("apply:reversible") || !source}
+                className="h-9 min-w-0 flex-[1_1_16rem] rounded-[8px] border border-rule-2 bg-paper-raised px-3 font-mono text-[0.8125rem] text-ink placeholder:text-ink-4 focus-visible:border-rule-3 focus-visible:outline-hidden"
+              />
+            )}
+            <Button type="submit" variant="primary" size="lg" disabled={!source || (!keyed && !looksLikeKey) || connect.isPending}>
               {connect.isPending ? "Connecting…" : "Connect"}
             </Button>
           </form>
-          <p className="mt-2 text-[0.8125rem] text-ink-3">A test key (rk_test_…) works too. The key is kept encrypted on this box.</p>
+          <p className="mt-2 text-[0.8125rem] text-ink-3">
+            {keyed ? "" : "A test key (rk_test_…) works too. The key is kept encrypted on this box. "}The box imports the last 12 months of payments, refunds and subscriptions, then counts new ones as their events come in.
+          </p>
           {connect.isError && <ProblemNote className="mt-3" error={connect.error} title={isProblem(connect.error, "validation") ? "Stripe didn’t take that key" : "Couldn’t connect Stripe"} />}
-        </Step>
-        <Step n={3} title="Past payments come in" last>
-          The box imports the last 12 months of payments, refunds and subscriptions, and adds a webhook to your Stripe account for new ones.
         </Step>
       </ol>
     </section>
@@ -271,11 +302,11 @@ function ConnectStripe({ project, status }: { project: string; status: StripeSta
 /** The import while it runs, and anything that keeps revenue incomplete, in plain words. */
 function Health({ project, s }: { project: string; s: StripeStatus }) {
   const qc = useQueryClient();
-  const repair = useMutation({
-    mutationFn: () => mod2.stripeRepair(project),
+  const again = useMutation({
+    mutationFn: () => mod2.stripeConnect(project),
     onSuccess: (n) => {
       qc.setQueryData(["analytics-stripe", project], n);
-      toast({ title: "The webhook points at the project’s address again." });
+      toast({ title: "Importing the last 12 months again." });
     },
   });
   const b = s.backfill;
@@ -300,19 +331,19 @@ function Health({ project, s }: { project: string; s: StripeStatus }) {
               </li>
             ))}
           </ul>
-          {(s.urlMismatch || b.state === "failed") && (
-            <Button size="md" disabled={repair.isPending} onClick={() => repair.mutate()}>
-              {repair.isPending ? "Repairing…" : s.urlMismatch ? "Repair webhook" : "Import again"}
+          {b.state === "failed" && (
+            <Button size="md" disabled={again.isPending} onClick={() => again.mutate()}>
+              {again.isPending ? "Starting…" : "Import again"}
             </Button>
           )}
-          {repair.isError && <ProblemNote className="w-full" error={repair.error} />}
+          {again.isError && <ProblemNote className="w-full" error={again.error} />}
         </div>
       )}
     </div>
   );
 }
 
-/** The connection: account, webhook, import, events; Disconnect. */
+/** The connection: account, source, import, events; Disconnect. */
 function Connection({ project, s }: { project: string; s: StripeStatus }) {
   const qc = useQueryClient();
   const { can } = useMe();
@@ -328,7 +359,7 @@ function Connection({ project, s }: { project: string; s: StripeStatus }) {
         </>
       ),
     },
-    { k: "Webhook", v: <span className="font-mono text-[0.78rem] break-all text-ink-2">{s.webhookUrl}</span> },
+    { k: "Source", v: <span className="font-mono text-[0.78rem] break-all text-ink-2">{s.source}</span> },
     {
       k: "Events",
       v: (
@@ -366,7 +397,7 @@ function Connection({ project, s }: { project: string; s: StripeStatus }) {
       <div className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-[12px] border border-danger-rule px-4 py-4 sm:px-5">
         <div className="min-w-0 flex-[1_1_18rem]">
           <h3 className="text-[0.875rem] font-[550] text-ink">Disconnect Stripe</h3>
-          <p className="mt-0.5 max-w-[34rem] text-[0.8125rem] text-ink-3">Deletes the webhook in your Stripe account, the key, and every payment imported from Stripe. Connecting again imports the last 12 months anew.</p>
+          <p className="mt-0.5 max-w-[34rem] text-[0.8125rem] text-ink-3">Deletes every payment imported from Stripe. The project’s Stripe hook stays. Connecting again imports the last 12 months anew.</p>
         </div>
         {can("apply:irreversible") ? (
           <Button variant="danger-outline" onClick={() => setConfirm(true)}>
@@ -380,7 +411,7 @@ function Connection({ project, s }: { project: string; s: StripeStatus }) {
         open={confirm}
         onClose={() => setConfirm(false)}
         title={`Disconnect Stripe from ${project}?`}
-        body={`The webhook, the key and ${b.payments ? `${int(b.payments)} imported payments` : "every imported payment"} will be gone for good. Payments in Stripe itself stay.`}
+        body={`${b.payments ? `${int(b.payments)} imported payments` : "Every imported payment"} will be gone for good. Payments in Stripe itself stay.`}
         action="Disconnect"
         cancel="Keep it"
         run={() => mod2.stripeDisconnect(project)}

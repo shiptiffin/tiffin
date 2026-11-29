@@ -6,8 +6,9 @@ import { signIn } from "./helpers";
 
 // Analytics › Revenue on "hello" with the revenue API stubbed (a scratch box
 // can't reach Stripe; e2e/fixtures/revenue.ts has its answers): connecting
-// with a restricted key, the import while it runs, the report under first and
-// last touch, Match again, Repair and Disconnect. Nothing on the box changes.
+// through the project's Stripe hook with a restricted key, the import while
+// it runs, the report under first and last touch, Match again, Import again
+// and Disconnect. Nothing on the box changes.
 //   bunx playwright test revenue
 //   E2E_BASE_URL=http://localhost:5391 E2E_OWNER_TOKEN=... bunx playwright test revenue
 // SHOTS=1 also saves screenshots (1440 and 390, light and dark) to SHOTS_DIR.
@@ -35,7 +36,17 @@ async function stubRevenue(page: Page, status: () => ReturnType<typeof stripeSta
     return r.fulfill({ json: revenueReport("hello", touch) });
   });
   await page.route("**/v1/analytics/revenue/match", (r) => (calls.push("match"), r.fulfill({ json: { checked: 3, matched: 1 } })));
-  await page.route("**/v1/analytics/stripe/repair", (r) => (calls.push("repair"), r.fulfill({ json: stripeStatus("hello") })));
+  await page.route("**/v1/hooks/sources/*/key", (r) => {
+    const value = r.request().postDataJSON().value as string;
+    calls.push(`set-key ${new URL(r.request().url()).pathname.split("/")[4]}`);
+    if (value.startsWith("rk_live_wrong"))
+      return r.fulfill({
+        status: 422,
+        contentType: "application/problem+json",
+        json: { status: 422, code: "stripe_key", title: "Unprocessable", detail: "Stripe refused the key: Invalid API Key provided" },
+      });
+    return r.fulfill({ json: { name: "payments", kind: "shared", verify: "stripe", url: "https://dashboard.box.test/_tiffin/hooks/payments", secretSet: true, key: "rk_live_…5678", counts: {} } });
+  });
   // Which products count: one account selling two apps' products.
   let choice: { all: boolean; products: string[]; noProduct: boolean } = { all: true, products: [], noProduct: false };
   const products = () => ({
@@ -92,7 +103,7 @@ async function noSeriousA11y(page: Page, what: string) {
   expect(bad.map((v) => `${what}: ${v.id} ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
 }
 
-test("revenue: off without attribution, then connect Stripe with a restricted key", async ({ page, baseURL }) => {
+test("revenue: off without attribution, then connect Stripe through its hook", async ({ page, baseURL }) => {
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
   await signIn(page, baseURL!);
@@ -108,45 +119,50 @@ test("revenue: off without attribution, then connect Stripe with a restricted ke
     return status;
   });
   await page.route("**/v1/analytics/stripe", async (r) => {
-    const key = r.request().postDataJSON().key as string;
-    if (key.startsWith("rk_live_wrong")) {
-      return r.fulfill({
-        status: 422,
-        contentType: "application/problem+json",
-        json: { status: 422, code: "validation", title: "Unprocessable", detail: "Stripe refused the key: the key lacks webhook_endpoint_write", hint: "create a restricted key at https://dashboard.stripe.com/apikeys (Create restricted key) with Webhook Endpoints, Event Destinations: Write" },
-      });
-    }
+    calls.push("connect");
     status = stripeStatus("hello", { backfill: { state: "running", payments: 412, refunds: 6, subscriptions: 31, started: new Date().toISOString() } });
     return r.fulfill({ json: status });
   });
+  // No Stripe hook yet: the config to add, nothing to connect.
   await page.goto(url);
   await expect(page.getByText("Connect Stripe to see which sources bring paying customers.")).toBeVisible();
-  // The permissions come from the box, grouped as Stripe's form has them.
-  await expect(page.getByText("Balance · Charges and Refunds · Customers · Invoices · Subscriptions · Checkout Sessions")).toBeVisible();
+  await expect(page.getByText('stripe: { verify: "stripe" },')).toBeVisible();
+  const connect = page.getByRole("button", { name: "Connect", exact: true });
+  await expect(connect).toBeDisabled();
+
+  // The hook is there, its source has no key yet.
+  status = stripeStatus("hello", { connected: false, source: "payments" });
+  await page.goto(url);
+  await expect(page.getByText(/Stripe events come to this project from/)).toBeVisible();
+  // The permissions come from the box, as Stripe's form names them.
+  await expect(page.getByText("Events · PaymentIntents · Charges and Refunds · Invoices · Subscriptions · Checkout Sessions · Products · Balance · Customers")).toBeVisible();
   await expect(page.getByRole("link", { name: "Open API keys" })).toHaveAttribute("href", "https://dashboard.stripe.com/apikeys");
 
   const key = page.getByLabel("Stripe restricted key");
-  const connect = page.getByRole("button", { name: "Connect", exact: true });
   await key.fill("pk_live_123");
   await expect(connect).toBeDisabled(); // a publishable key isn't one
   await key.fill("rk_live_wrong12345678");
   await connect.click();
-  await expect(page.getByText("Stripe didn’t take that key")).toBeVisible();
-  await expect(page.getByText(/Webhook Endpoints, Event Destinations: Write/).last()).toBeVisible();
+  await expect(page.getByText("Couldn’t connect Stripe")).toBeVisible();
+  await expect(page.getByText(/Invalid API Key provided/).last()).toBeVisible();
+  expect(calls).not.toContain("connect");
 
   await key.fill("rk_live_51Qgood12345678");
   await connect.click();
   await expect(page.getByText("Importing the last 12 months from Stripe.")).toBeVisible();
   await expect(page.getByText("Importing the last 12 months from Stripe.")).toBeHidden({ timeout: 15_000 });
   await expect(page.getByRole("group", { name: /^Revenue per day/ })).toBeVisible();
+  expect(calls).toContain("set-key payments");
   expect(calls.filter((c) => c === "GET stripe").length).toBeGreaterThanOrEqual(3);
   expect(problems).toEqual([]);
 });
 
-test("revenue: the report, first and last touch, match again, repair, disconnect", async ({ page, baseURL }) => {
+test("revenue: the report, first and last touch, match again, import again, disconnect", async ({ page, baseURL }) => {
   await attributionOn(page);
-  let status = stripeStatus("hello", { urlMismatch: true, wantUrl: "https://hello.shop/_tiffin/stripe", warnings: ["the webhook points at https://hello.example.com/_tiffin/stripe, but the project is now at https://hello.shop/_tiffin/stripe: run stripe repair"] });
+  const failed = { state: "failed" as const, payments: 120, refunds: 2, subscriptions: 9, started: new Date().toISOString(), error: "charges: Stripe: rate limited" };
+  let status = stripeStatus("hello", { backfill: failed, warnings: ["importing past payments failed (charges: Stripe: rate limited): check the source key's permissions, then run stripe connect again"] });
   const calls = await stubRevenue(page, () => status);
+  await page.route("**/v1/analytics/stripe", (r) => (calls.push("connect"), (status = stripeStatus("hello")), r.fulfill({ json: status })));
   await signIn(page, baseURL!);
   await page.goto(url);
 
@@ -175,12 +191,11 @@ test("revenue: the report, first and last touch, match again, repair, disconnect
   await expect(page.getByText("Matched 1 of 3 payments.")).toBeVisible();
   await expect(page.getByText("metadata: { tiffin_user: user.id }")).toBeVisible();
 
-  // The webhook points at an old address: Repair.
-  await expect(page.getByText(/The webhook points at https:\/\/hello\.example\.com/)).toBeVisible();
-  status = stripeStatus("hello");
-  await page.getByRole("button", { name: "Repair webhook" }).click();
-  await expect(page.getByText("The webhook points at the project’s address again.")).toBeVisible();
-  expect(calls).toContain("repair");
+  // The import failed: Import again connects again.
+  await expect(page.getByText(/Importing past payments failed/)).toBeVisible();
+  await page.getByRole("button", { name: "Import again" }).click();
+  await expect(page.getByText("Importing the last 12 months again.")).toBeVisible();
+  expect(calls).toContain("connect");
 
   // Disconnect asks first.
   await page.getByRole("button", { name: "Disconnect", exact: true }).click();

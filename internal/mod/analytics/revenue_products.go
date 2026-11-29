@@ -409,7 +409,7 @@ func (m *Module) registerProductsAPI(a huma.API) {
 				return nil, api.NewProblem(404, "not_found", "Stripe is not connected to project "+in.Project)
 			}
 			if !c.Catalog {
-				if sa, err := m.stripeClient(c); err == nil {
+				if sa, err := m.stripeClient(ctx, c); err == nil {
 					if got, err := m.catalog(ctx, in.Project, sa); err == nil && got {
 						_ = m.setCatalog(ctx, in.Project)
 						c.Catalog = true

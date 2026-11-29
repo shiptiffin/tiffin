@@ -2,66 +2,38 @@ package analytics
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/shiptiffin/tiffin/internal/manifest"
+	"github.com/shiptiffin/tiffin/internal/mod/hooks"
 )
 
-// stripeTolerance is how old a signed event may be (Stripe's libraries
-// default to 5 minutes): an old signature replayed is refused.
-const stripeTolerance = 5 * time.Minute
-
-var (
-	errNoSignature  = errors.New("the Stripe-Signature header has no t= timestamp or v1= signature")
-	errBadSignature = errors.New("no v1 signature matches: wrong signing secret, or the body was changed")
-	errStale        = errors.New("the signature's timestamp is more than 5 minutes from now (a replay?)")
-)
-
-// verifyStripe checks a Stripe-Signature header: t=<unix>,v1=<hex>[,v1=...]
-// where v1 is HMAC-SHA256(secret, "<t>.<body>"). Any v1 may match (Stripe
-// signs with each secret while a rolled one is still valid).
-func verifyStripe(body []byte, header, secret string, now time.Time) error {
-	var ts string
-	var sigs []string
-	for _, part := range strings.Split(header, ",") {
-		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
-		if !ok {
-			continue
-		}
-		switch k {
-		case "t":
-			ts = v
-		case "v1":
-			sigs = append(sigs, v)
-		}
+// hookEvent takes a Stripe event the hooks module routed to a project:
+// once per event id, it is queued and the worker applies it (fetching
+// what it needs with the source's key). Events of other providers, of
+// projects without a connection or attribution, and types revenue does
+// not read are skipped.
+func (m *Module) hookEvent(ctx context.Context, e hooks.Event) error {
+	if m == nil || m.p == nil || m.attr == nil || e.Provider != manifest.VerifyStripe || e.Project == "" {
+		return nil
 	}
-	t, err := strconv.ParseInt(ts, 10, 64)
-	if err != nil || len(sigs) == 0 {
-		return errNoSignature
+	if _, ok := m.stripeConn(ctx, e.Project); !ok || !m.Settings(ctx, e.Project).Attribution {
+		return nil
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(ts))
-	mac.Write([]byte{'.'})
-	mac.Write(body)
-	want := []byte(hex.EncodeToString(mac.Sum(nil)))
-	match := false
-	for _, s := range sigs {
-		if hmac.Equal([]byte(s), want) {
-			match = true
-		}
+	var ev stEvent
+	if err := json.Unmarshal(e.Body, &ev); err != nil || ev.ID == "" || !contains(stripeEvents, ev.Type) {
+		return nil
 	}
-	if !match {
-		return errBadSignature
+	fresh, err := m.attr.addEvent(ctx, e.Project, &ev, time.Now())
+	if err != nil {
+		return err
 	}
-	if d := now.Sub(time.Unix(t, 0)); d > stripeTolerance || d < -stripeTolerance {
-		return errStale
+	if fresh {
+		m.kickStripe()
 	}
 	return nil
 }
@@ -69,68 +41,12 @@ func verifyStripe(body []byte, header, secret string, now time.Time) error {
 // stripeInline processes events and back-fills in the request (tests).
 var stripeInline = false
 
-const maxStripeBody = 1 << 20
-
-// stripeWebhook receives a project's Stripe events at /_tiffin/stripe on its
-// app hosts: it checks the signature with that project's secret, queues the
-// event once (by id) and answers at once; the worker does the rest.
-func (m *Module) stripeWebhook(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		reply(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only: Stripe sends events here"})
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxStripeBody+1))
-	if err != nil || len(body) > maxStripeBody {
-		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "body too large"})
-		return
-	}
-	ctx := r.Context()
-	site, ok := m.sites.Lookup(ctx, r.Host, stripePath)
-	if !ok {
-		m.maybeSweep()
-		reply(w, http.StatusNotFound, map[string]string{"error": "no project serves " + r.Host})
-		return
-	}
-	c, ok := m.stripeConn(ctx, site.Project)
-	if !ok {
-		m.maybeSweep()
-		reply(w, http.StatusNotFound, map[string]string{"error": "Stripe is not connected to this project"})
-		return
-	}
-	secret, err := m.p.Secrets.Unseal(c.Secret)
-	if err != nil {
-		reply(w, http.StatusInternalServerError, map[string]string{"error": "the signing secret could not be read"})
-		return
-	}
-	if err := verifyStripe(body, r.Header.Get("Stripe-Signature"), string(secret), time.Now()); err != nil {
-		reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	if !m.Settings(ctx, site.Project).Attribution {
-		m.maybeSweep()
-		reply(w, http.StatusOK, map[string]string{"ignored": "attribution is off for this project"})
-		return
-	}
-	var ev stEvent
-	if err := json.Unmarshal(body, &ev); err != nil || ev.ID == "" || ev.Type == "" {
-		reply(w, http.StatusBadRequest, map[string]string{"error": "not a Stripe event"})
-		return
-	}
-	if !contains(stripeEvents, ev.Type) {
-		reply(w, http.StatusOK, map[string]string{"ignored": ev.Type})
-		return
-	}
-	fresh, err := m.attr.addEvent(ctx, site.Project, &ev, time.Now())
-	if err != nil {
-		reply(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	if !fresh {
-		reply(w, http.StatusOK, map[string]bool{"duplicate": true})
-		return
-	}
-	m.kickStripe()
-	reply(w, http.StatusOK, map[string]bool{"received": true})
+// stripeGone answers what Stripe still sends to /_tiffin/stripe, the
+// per-project receiver before hooks: 410, with where events go now.
+// Stripe disables an endpoint that keeps failing.
+func (m *Module) stripeGone(w http.ResponseWriter, r *http.Request) {
+	reply(w, http.StatusGone, map[string]string{"error": "/_tiffin/stripe is retired: Stripe events go to /_tiffin/hooks/<source> on the box " +
+		"(see tiffin hooks sources list), and revenue reads them from the project's Stripe hook. Delete this endpoint in the Stripe Dashboard."})
 }
 
 // kickStripe has the worker look at the queue (in tests: works it now).
@@ -213,7 +129,7 @@ func (m *Module) processEvent(ctx context.Context, project string, ev *stEvent) 
 	if !ok || !m.Settings(ctx, project).Attribution {
 		return nil
 	}
-	sa, err := m.stripeClient(c)
+	sa, err := m.stripeClient(ctx, c)
 	if err != nil {
 		return err
 	}

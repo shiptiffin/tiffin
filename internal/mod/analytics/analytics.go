@@ -31,6 +31,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/mod/analytics/enrich"
 	"github.com/shiptiffin/tiffin/internal/mod/auth"
 	"github.com/shiptiffin/tiffin/internal/mod/backup"
+	"github.com/shiptiffin/tiffin/internal/mod/hooks"
 	"github.com/shiptiffin/tiffin/internal/mod/observe"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/logtail"
@@ -42,6 +43,7 @@ func init() {
 	platform.Register(m)
 	backup.Include("analytics", dataDir)
 	auth.AnalyticsSink = m.authSink
+	hooks.Subscribe("analytics", m.hookEvent) // Stripe events, for revenue
 }
 
 // Module implements the analytics module.
@@ -241,7 +243,7 @@ func (m *Module) Reconcile(ctx context.Context, p *platform.Platform, project, a
 	m.settings.set(project, set)
 	if !set.Attribution {
 		// Off (or turned off): what attribution linked to people goes, and
-		// so does a Stripe connection (its webhook and key).
+		// so does a Stripe connection.
 		if err := m.attr.deleteProject(ctx, project); err != nil {
 			return err
 		}

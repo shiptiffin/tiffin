@@ -42,7 +42,7 @@ const (
 func init() {
 	appPaths = append(appPaths, stripePath)
 	collectorRoutes = append(collectorRoutes, func(m *Module, mux *http.ServeMux) {
-		mux.HandleFunc(stripePath, m.stripeWebhook)
+		mux.HandleFunc(stripePath, m.stripeGone)
 		mux.HandleFunc("/revenue", m.serverRevenue)
 	})
 	revenueConnected = func(ctx context.Context, m *Module, project string) bool {

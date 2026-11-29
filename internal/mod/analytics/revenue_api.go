@@ -10,6 +10,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/shiptiffin/tiffin/internal/api"
+	"github.com/shiptiffin/tiffin/internal/mod/hooks"
+	"github.com/shiptiffin/tiffin/internal/stripeapi"
 	"github.com/shiptiffin/tiffin/internal/tokens"
 )
 
@@ -17,12 +19,9 @@ import (
 type StripeStatus struct {
 	Project         string        `json:"project"`
 	Connected       bool          `json:"connected"`
-	Mode            string        `json:"mode,omitempty" enum:"live,test" doc:"Whether the key is a live or a test (sandbox) key"`
-	Key             string        `json:"key,omitempty" doc:"The key's kind and last four characters (rk_live_…a1b2)"`
-	WebhookID       string        `json:"webhookId,omitempty" doc:"The webhook endpoint the box created in the Stripe account"`
-	WebhookURL      string        `json:"webhookUrl,omitempty" doc:"Where Stripe sends events now"`
-	WantURL         string        `json:"wantUrl,omitempty" doc:"Where it should send them: /_tiffin/stripe on the project's main production address"`
-	URLMismatch     bool          `json:"urlMismatch" doc:"The project's address changed since: stripe repair points the webhook at wantUrl (the box also does within minutes)"`
+	Source          string        `json:"source,omitempty" doc:"The hooks source the project's Stripe events and API key come from (tiffin hooks sources list); set before connecting too, once the project has a Stripe hook"`
+	Mode            string        `json:"mode,omitempty" enum:"live,test" doc:"Whether the source's key is a live or a test (sandbox) key"`
+	Key             string        `json:"key,omitempty" doc:"The source's key: its kind and last four characters (rk_live_…a1b2)"`
 	AccountCurrency string        `json:"accountCurrency,omitempty" doc:"The Stripe account's currency (of its balance transactions): every sum is in it"`
 	ConnectedAt     *time.Time    `json:"connectedAt,omitempty"`
 	ConnectedBy     string        `json:"connectedBy,omitempty"`
@@ -31,25 +30,49 @@ type StripeStatus struct {
 	EventsWaiting   int64         `json:"eventsWaiting" doc:"Received, not processed yet (failures are tried again every minute)"`
 	EventsFailed    int64         `json:"eventsFailed" doc:"Events given up on (Stripe refused a read: check the key's permissions)"`
 	LastEventAt     *time.Time    `json:"lastEventAt,omitempty"`
-	Permissions     []string      `json:"permissions" doc:"The restricted key's permissions, as Stripe's Create restricted key form names them"`
+	Permissions     []string      `json:"permissions" doc:"The permissions the source's restricted key needs, as Stripe's Create restricted key form names them"`
 	Warnings        []string      `json:"warnings" doc:"Things that keep revenue from being complete"`
 	Hint            string        `json:"hint,omitempty"`
 }
 
 func (m *Module) stripeStatus(ctx context.Context, project string) StripeStatus {
-	out := StripeStatus{Project: project, Permissions: stripePermissions, Warnings: []string{}}
+	out := StripeStatus{Project: project, Permissions: hooks.StripePermissions, Warnings: []string{}}
+	if src, ok := hasStripe(ctx, project); ok {
+		out.Source = src
+	}
+	key, src, keyed := stripeKeyOf(ctx, project)
+	if keyed {
+		out.Source, out.Key, out.Mode = src, stripeapi.KeyHint(key), "test"
+		if strings.Contains(key, "_live_") {
+			out.Mode = "live"
+		}
+	}
 	c, ok := m.stripeConn(ctx, project)
 	if !ok || !m.Settings(ctx, project).Attribution {
 		if ok {
 			m.maybeSweep() // attribution was turned off: it is disconnected
 		}
-		out.Hint = "connect with POST /v1/analytics/stripe {project, key}: " + permissionHint()
+		switch {
+		case out.Source == "":
+			out.Hint = "add a Stripe hook to the project (docs: /docs/guide/hooks), set its source's API key, then connect with POST /v1/analytics/stripe {project}"
+		case !keyed:
+			out.Hint = "set the API key of Stripe source " + out.Source + " (tiffin hooks sources set-key " + out.Source + "), then connect with POST /v1/analytics/stripe {project}"
+		default:
+			out.Hint = "connect with POST /v1/analytics/stripe {project}: revenue reads Stripe source " + out.Source
+		}
 		return out
 	}
-	out.Connected, out.Key, out.WebhookID, out.WebhookURL, out.AccountCurrency = true, c.KeyHint, c.EndpointID, c.URL, c.AccountCurrency
-	out.Mode = "test"
-	if c.Live {
-		out.Mode = "live"
+	out.Connected, out.AccountCurrency = true, c.AccountCurrency
+	switch {
+	case !keyed:
+		out.Source = c.Source
+		out.Warnings = append(out.Warnings, noStripeKey(ctx, project).Error())
+	case c.Source != "" && src != c.Source:
+		out.Warnings = append(out.Warnings, "the project's Stripe events now come from "+src+" (they came from "+c.Source+"): run stripe connect to import from it")
+	}
+	if c.legacy() {
+		out.Warnings = append(out.Warnings, "this connection predates hooks: its webhook endpoint at /_tiffin/stripe gets no events any more. "+
+			"Add a Stripe hook, set its source's key, then run stripe connect (what was imported stays)")
 	}
 	at := c.ConnectedAt
 	out.ConnectedAt, out.ConnectedBy = &at, c.ConnectedBy
@@ -59,18 +82,8 @@ func (m *Module) stripeStatus(ctx context.Context, project string) StripeStatus 
 	} else if m.interrupted(c) {
 		out.Backfill.State, out.Backfill.Error = "failed", "interrupted: the box restarted while importing"
 	}
-	if want, err := m.webhookURL(ctx, project); err != nil {
-		out.Warnings = append(out.Warnings, err.Error())
-	} else if out.WantURL = want; want != c.URL {
-		out.URLMismatch = true
-		out.Warnings = append(out.Warnings, "the webhook points at "+c.URL+", but the project is now at "+want+": run stripe repair")
-		m.maybeSweep()
-	}
-	if len(m.p.Reach.PublicIPs) == 0 {
-		out.Warnings = append(out.Warnings, "this box is not reachable from the internet, so Stripe cannot deliver events: only the import of past payments works")
-	}
 	if out.Backfill.State == "failed" {
-		out.Warnings = append(out.Warnings, "importing past payments failed ("+out.Backfill.Error+"): check the key's permissions, then run stripe repair")
+		out.Warnings = append(out.Warnings, "importing past payments failed ("+out.Backfill.Error+"): check the source key's permissions, then run stripe connect again")
 	}
 	var last time.Time
 	out.EventsReceived, out.EventsWaiting, out.EventsFailed, last = m.attr.eventStats(ctx, project)
@@ -482,11 +495,9 @@ func (m *Module) matchAgain(ctx context.Context, project string) (MatchResult, e
 	if err != nil {
 		return res, err
 	}
-	var sa *stripeAPI
+	var sa *stripeAPI // nil without the source's key: Stripe payments are matched by what was stored
 	if c, ok := m.stripeConn(ctx, project); ok {
-		if sa, err = m.stripeClient(c); err != nil {
-			return res, err
-		}
+		sa, _ = m.stripeClient(ctx, c)
 	}
 	emails := map[string]string{}
 	for _, p := range rows {
@@ -546,11 +557,11 @@ func (m *Module) registerRevenueAPI(a huma.API) {
 	type projectIn struct {
 		Project string `query:"project" required:"true" doc:"Project"`
 	}
-	stripeTag := "Stripe: a restricted key with " + strings.Join(stripePermissions, "; ") + " (None for everything else)."
+	stripeTag := "The Stripe source's key: a restricted key with " + strings.Join(hooks.StripePermissions, "; ") + " (None for everything else)."
 
 	huma.Register(a, api.Op("analytics-stripe-status", http.MethodGet, "/v1/analytics/stripe", "analytics stripe status", api.RiskRead,
 		"Show a project's Stripe connection",
-		"Whether Stripe is connected for revenue attribution, the key's mode, the webhook endpoint and where it should point, how importing the last 12 months went, "+
+		"Whether Stripe is connected for revenue attribution, the hooks source its events and key come from, the key's mode, how importing the last 12 months went, "+
 			"events received and anything that keeps revenue from being complete. "+stripeTag, "analytics"),
 		api.Wrap(func(ctx context.Context, in *projectIn) (*struct{ Body StripeStatus }, error) {
 			if err := m.ready(ctx, in.Project); err != nil {
@@ -561,16 +572,17 @@ func (m *Module) registerRevenueAPI(a huma.API) {
 
 	cn := api.Outbound(api.Op("analytics-stripe-connect", http.MethodPost, "/v1/analytics/stripe", "analytics stripe connect", api.RiskWrite,
 		"Connect Stripe for revenue attribution",
-		"Checks the key, creates a webhook endpoint in the Stripe account pointing at /_tiffin/stripe on the project's main production address "+
-			"(events: "+strings.Join(stripeEvents, ", ")+"), stores the key and the endpoint's signing secret encrypted with the box's key, "+
-			"and imports the last 12 months of payments, refunds and subscriptions in the background (stripe status shows progress). "+
+		"Connects revenue to the project's Stripe hook: its events (routed to the project by the hooks module, "+strings.Join(stripeEvents, ", ")+") become payments, "+
+			"refunds and subscriptions, and the source's API key imports the last 12 months in the background (stripe status shows progress). "+
+			"On a shared Stripe source only what is routed to the project is imported. "+
+			"Needs marketing attribution on and a Stripe hook whose source has a key (tiffin hooks sources set-key). "+
 			"Payments are then matched to accounts and to where they came from: pass metadata.tiffin_user (the user id) on the Checkout Session and subscription for exact matches; client_reference_id counts too when it is a user id. "+
-			"Needs marketing attribution on. Reconnecting replaces the key and the endpoint. "+stripeTag, "analytics"))
+			"Connecting again runs a failed import again, or brings subscriptions up to date. "+
+			"A connection from before hooks loses its own webhook endpoint in Stripe; what it imported stays. "+stripeTag, "analytics"))
 	cn.Errors = append(cn.Errors, 409, 422, 502)
 	huma.Register(a, cn, api.Wrap(func(ctx context.Context, in *struct {
 		Body struct {
 			Project string `json:"project" doc:"Project"`
-			Key     string `json:"key" maxLength:"255" doc:"A Stripe restricted key (rk_live_... or rk_test_...) with the permissions above"`
 		}
 	}) (*struct{ Body StripeStatus }, error) {
 		project := in.Body.Project
@@ -586,44 +598,21 @@ func (m *Module) registerRevenueAPI(a huma.API) {
 		by := "unknown"
 		if pr := api.PrincipalFrom(ctx); pr != nil {
 			by = pr.Name
-			_ = m.p.DB.Audit(ctx, pr.TokenID, "analytics.stripe_connect", project, map[string]any{"key": keyHint(in.Body.Key)})
 		}
-		if _, err := m.connectStripe(ctx, project, in.Body.Key, by); err != nil {
+		c, err := m.connectStripe(ctx, project, by)
+		if err != nil {
 			return nil, err
 		}
-		return &struct{ Body StripeStatus }{m.stripeStatus(ctx, project)}, nil
-	}))
-
-	rp := api.Outbound(api.Op("analytics-stripe-repair", http.MethodPost, "/v1/analytics/stripe/repair", "analytics stripe repair", api.RiskWrite,
-		"Point the Stripe webhook at the project's address again",
-		"Updates the webhook endpoint to /_tiffin/stripe on the project's main production address now (after a domain change; the box also does it within minutes), "+
-			"creates it again if it was deleted in Stripe, and runs a failed import of past payments again.", "analytics"))
-	rp.Errors = append(rp.Errors, 404, 409, 422, 502)
-	huma.Register(a, rp, api.Wrap(func(ctx context.Context, in *struct {
-		Body struct {
-			Project string `json:"project" doc:"Project"`
-		}
-	}) (*struct{ Body StripeStatus }, error) {
-		project := in.Body.Project
-		if err := m.ready(ctx, project); err != nil {
-			return nil, err
-		}
-		if err := api.PrincipalFrom(ctx).Require(tokens.ScopeApplyReversible, project); err != nil {
-			return nil, err
-		}
-		if err := m.attributionOn(ctx, project); err != nil {
-			return nil, err
-		}
-		if _, err := m.repairStripe(ctx, project); err != nil {
-			return nil, err
+		if pr := api.PrincipalFrom(ctx); pr != nil {
+			_ = m.p.DB.Audit(ctx, pr.TokenID, "analytics.stripe_connect", project, map[string]any{"source": c.Source})
 		}
 		return &struct{ Body StripeStatus }{m.stripeStatus(ctx, project)}, nil
 	}))
 
 	dc := api.Op("analytics-stripe-disconnect", http.MethodDelete, "/v1/analytics/stripe", "analytics stripe disconnect", api.RiskDestructive,
 		"Disconnect Stripe and delete its revenue",
-		"Deletes the webhook endpoint in the Stripe account (best effort: a warning says if it could not), the stored key, and every payment, refund and subscription "+
-			"imported from Stripe for the project. revenue() calls count again afterwards. Connecting again imports the last 12 months anew.", "analytics")
+		"Deletes every payment, refund and subscription imported from Stripe for the project (and the webhook endpoint of a connection from before hooks, best effort: a warning says if it could not). "+
+			"The project's Stripe hook stays: its events no longer count as revenue. revenue() calls count again afterwards. Connecting again imports the last 12 months anew.", "analytics")
 	dc.Errors = append(dc.Errors, 404)
 	huma.Register(a, dc, api.Wrap(func(ctx context.Context, in *projectIn) (*struct {
 		Body struct {

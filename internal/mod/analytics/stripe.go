@@ -1,33 +1,26 @@
 package analytics
 
-// A small client for the parts of the Stripe API revenue attribution reads
-// (charges, refunds, balance transactions, invoices and their payments,
-// Checkout Sessions, subscriptions, customers) and the one thing it writes:
-// its own webhook endpoint. Requests and the webhook's events are pinned to
+// The parts of the Stripe API revenue attribution reads (charges, refunds,
+// balance transactions, invoices and their payments, Checkout Sessions,
+// subscriptions, customers), through stripeapi. Requests are pinned to
 // stripeVersion, so the shapes below are the ones parsed.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/shiptiffin/tiffin/internal/stripeapi"
 )
 
-// stripeVersion is the API version requests and webhook events use
-// (docs.stripe.com/api/versioning, current as of 2026-10).
-const stripeVersion = "2026-09-30.endive"
+// stripeVersion is the API version requests use (stripeapi pins it).
+const stripeVersion = stripeapi.Version
 
-// stripeAPIBase is Stripe's API; tests point it at a fake.
-var stripeAPIBase = "https://api.stripe.com"
-
-// stripeEvents are the events the webhook endpoint subscribes to.
+// stripeEvents are the event types revenue reads, of those the hooks
+// module routes to the project (others are skipped).
 var stripeEvents = []string{
 	"charge.succeeded", "charge.captured", "charge.refunded",
 	"checkout.session.completed", "checkout.session.async_payment_succeeded",
@@ -35,117 +28,20 @@ var stripeEvents = []string{
 	"customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
 }
 
-// stripePermissions are the restricted key's permissions, named as the rows
-// of Stripe's restricted-key form (Balance covers balance transactions;
-// Charges and Refunds is one row).
-var stripePermissions = []string{
-	"Balance: Read", "Charges and Refunds: Read", "Customers: Read", "Invoices: Read", "Subscriptions: Read",
-	"Checkout Sessions: Read", "Webhook Endpoints, Event Destinations: Write",
-}
+type stripeAPI struct{ c *stripeapi.Client }
 
-type stripeAPI struct {
-	key string
-	hc  *http.Client
-}
-
-func newStripe(key string) *stripeAPI {
-	return &stripeAPI{key: key, hc: &http.Client{Timeout: 30 * time.Second}}
-}
+func newStripe(key string) *stripeAPI { return &stripeAPI{stripeapi.New(key)} }
 
 // stripeError is an error Stripe answered.
-type stripeError struct {
-	Status  int
-	Type    string `json:"type"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
-func (e *stripeError) Error() string {
-	if e.Message == "" {
-		return fmt.Sprintf("Stripe answered %d", e.Status)
-	}
-	return "Stripe: " + e.Message
-}
-
-// missing reports whether Stripe said the object does not exist.
-func (e *stripeError) missing() bool {
-	return e.Status == http.StatusNotFound || e.Code == "resource_missing"
-}
+type stripeError = stripeapi.Error
 
 func (c *stripeAPI) do(ctx context.Context, method, path string, form url.Values, out any) error {
-	var body io.Reader
-	u := stripeAPIBase + path
-	if method == http.MethodGet {
-		if len(form) > 0 {
-			u += "?" + form.Encode()
-		}
-	} else if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, err := http.NewRequestWithContext(ctx, method, u, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.key)
-	req.Header.Set("Stripe-Version", stripeVersion)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	res, err := c.hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("reach Stripe: %w", err)
-	}
-	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
-	if err != nil {
-		return fmt.Errorf("read Stripe's answer: %w", err)
-	}
-	if res.StatusCode/100 != 2 {
-		var e struct {
-			Error stripeError `json:"error"`
-		}
-		_ = json.Unmarshal(b, &e)
-		e.Error.Status = res.StatusCode
-		return &e.Error
-	}
-	if out == nil {
-		return nil
-	}
-	return json.Unmarshal(bytes.TrimSpace(b), out)
+	return c.c.Do(ctx, method, path, form, out)
 }
 
-// list pages through a list endpoint, oldest page last (Stripe lists newest
-// first), calling each for every object.
+// list pages through a list endpoint, calling each for every object.
 func (c *stripeAPI) list(ctx context.Context, path string, q url.Values, each func(json.RawMessage) error) error {
-	q2 := url.Values{}
-	for k, v := range q {
-		q2[k] = v
-	}
-	q2.Set("limit", "100")
-	for {
-		var page struct {
-			Data    []json.RawMessage `json:"data"`
-			HasMore bool              `json:"has_more"`
-		}
-		if err := c.do(ctx, http.MethodGet, path, q2, &page); err != nil {
-			return err
-		}
-		last := ""
-		for _, raw := range page.Data {
-			if err := each(raw); err != nil {
-				return err
-			}
-			var o struct {
-				ID string `json:"id"`
-			}
-			_ = json.Unmarshal(raw, &o)
-			last = o.ID
-		}
-		if !page.HasMore || last == "" {
-			return nil
-		}
-		q2.Set("starting_after", last)
-	}
+	return c.c.List(ctx, path, q, each)
 }
 
 // ---- objects (only the fields used) ----
@@ -331,13 +227,6 @@ type stEvent struct {
 	} `json:"data"`
 }
 
-type stWebhookEndpoint struct {
-	ID     string `json:"id"`
-	URL    string `json:"url"`
-	Secret string `json:"secret"`
-	Status string `json:"status"`
-}
-
 // ---- calls ----
 
 func (c *stripeAPI) charge(ctx context.Context, id string) (*stCharge, error) {
@@ -399,33 +288,6 @@ func (c *stripeAPI) invoicePayments(ctx context.Context, invoice string) ([]stIn
 		return nil
 	})
 	return out, err
-}
-
-func (c *stripeAPI) createWebhook(ctx context.Context, project, target string) (*stWebhookEndpoint, error) {
-	f := url.Values{"url": {target}, "api_version": {stripeVersion}, "description": {"Tiffin analytics: revenue for project " + project},
-		"metadata[tiffin_project]": {project}}
-	for _, e := range stripeEvents {
-		f.Add("enabled_events[]", e)
-	}
-	var we stWebhookEndpoint
-	return &we, c.do(ctx, http.MethodPost, "/v1/webhook_endpoints", f, &we)
-}
-
-func (c *stripeAPI) webhookURL(ctx context.Context, id, target string) error {
-	f := url.Values{"url": {target}, "disabled": {"false"}}
-	for _, e := range stripeEvents {
-		f.Add("enabled_events[]", e)
-	}
-	return c.do(ctx, http.MethodPost, "/v1/webhook_endpoints/"+url.PathEscape(id), f, nil)
-}
-
-func (c *stripeAPI) deleteWebhook(ctx context.Context, id string) error {
-	err := c.do(ctx, http.MethodDelete, "/v1/webhook_endpoints/"+url.PathEscape(id), nil, nil)
-	var se *stripeError
-	if errors.As(err, &se) && se.missing() {
-		return nil
-	}
-	return err
 }
 
 func since(t time.Time) url.Values {

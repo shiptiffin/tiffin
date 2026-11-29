@@ -12,25 +12,22 @@ import (
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/api"
-	"github.com/shiptiffin/tiffin/internal/change"
-	"github.com/shiptiffin/tiffin/internal/manifest"
-	"github.com/shiptiffin/tiffin/internal/mod/domains"
-	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
+	"github.com/shiptiffin/tiffin/internal/mod/hooks"
 )
+
+// Revenue reads Stripe through the hooks module: the project's Stripe
+// events come from a Stripe hook (a source of its own, or its share of a
+// shared one), routed to it there, and the source's API key reads the
+// rest (charges, balance transactions, the past 12 months).
 
 // stripeNS is the box KV namespace of the Stripe connections, one per project.
 const stripeNS = "analytics-stripe"
 
-// stripeConn is a project's Stripe connection as stored: the restricted key
-// and the webhook's signing secret sealed with the box's key.
+// stripeConn is a project's Stripe connection as stored: which hooks
+// source its events and key come from, the import and the product choice.
 type stripeConn struct {
 	Project         string        `json:"project"`
-	Key             []byte        `json:"key"`
-	KeyHint         string        `json:"keyHint"`
-	Live            bool          `json:"live"`
-	EndpointID      string        `json:"endpointId"`
-	Secret          []byte        `json:"secret"`
-	URL             string        `json:"url"`
+	Source          string        `json:"source,omitempty"`
 	AccountCurrency string        `json:"accountCurrency"`
 	ConnectedAt     time.Time     `json:"connectedAt"`
 	ConnectedBy     string        `json:"connectedBy"`
@@ -43,11 +40,24 @@ type stripeConn struct {
 	NoProduct bool     `json:"noProduct,omitempty"`
 	// Catalog: the key reads Stripe's product list (Products: Read).
 	Catalog bool `json:"catalog,omitempty"`
+
+	// Before hooks, a connection had its own key and a webhook endpoint in
+	// the Stripe account (to /_tiffin/stripe). Connecting again deletes
+	// that endpoint and these fields.
+	Key        []byte `json:"key,omitempty"`
+	KeyHint    string `json:"keyHint,omitempty"`
+	Live       bool   `json:"live,omitempty"`
+	EndpointID string `json:"endpointId,omitempty"`
+	Secret     []byte `json:"secret,omitempty"`
+	URL        string `json:"url,omitempty"`
 }
+
+// legacy: the connection predates hooks and still has its own endpoint.
+func (c *stripeConn) legacy() bool { return c.EndpointID != "" || len(c.Key) > 0 }
 
 // BackfillState is how importing the last 12 months went.
 type BackfillState struct {
-	State         string     `json:"state" enum:"running,done,failed" doc:"running: importing; done; failed: see error (stripe repair runs it again)"`
+	State         string     `json:"state" enum:"running,done,failed" doc:"running: importing; done; failed: see error (stripe connect runs it again)"`
 	Payments      int        `json:"payments" doc:"Payments imported so far"`
 	Refunds       int        `json:"refunds"`
 	Subscriptions int        `json:"subscriptions" doc:"Active and past-due subscriptions"`
@@ -76,83 +86,44 @@ func (m *Module) putStripeConn(ctx context.Context, c *stripeConn) error {
 	return m.p.DB.KVPut(ctx, stripeNS, c.Project, b)
 }
 
-func (m *Module) stripeClient(c *stripeConn) (*stripeAPI, error) {
-	if m.p.Secrets == nil {
-		return nil, errors.New("the box's secrets are not available")
-	}
-	key, err := m.p.Secrets.Unseal(c.Key)
-	if err != nil {
-		return nil, fmt.Errorf("read the stored Stripe key: %w", err)
-	}
-	return newStripe(string(key)), nil
-}
-
-// Tests replace these.
+// The hooks module's answers; tests replace them.
 var (
-	liveDomain     = domains.Live
-	redirectTarget = domains.RedirectTarget
+	stripeKeyOf = hooks.StripeKey
+	hasStripe   = hooks.HasStripe
+	stripeOwns  = hooks.Owns
 )
 
-// webhookURL is where Stripe sends a project's events: /_tiffin/stripe on
-// its main production address. Like an app's address: the live primary
-// domain, else the first live domain of its own, else its first box name,
-// of the hosts its web apps serve whole (the app named web first).
-func (m *Module) webhookURL(ctx context.Context, project string) (string, error) {
-	_, res, err := m.p.DB.Load(ctx, project)
-	if err != nil {
-		return "", err
+// stripeClient reads the project's Stripe account with its Stripe
+// source's API key.
+func (m *Module) stripeClient(ctx context.Context, c *stripeConn) (*stripeAPI, error) {
+	key, _, ok := stripeKeyOf(ctx, c.Project)
+	if !ok {
+		return nil, noStripeKey(ctx, c.Project)
 	}
-	var apps []string
-	for addr := range res {
-		if change.Kind(addr) == change.KindApp {
-			apps = append(apps, change.Name(addr))
-		}
+	return newStripe(key), nil
+}
+
+// noStripeKey says what the project needs for revenue from Stripe.
+func noStripeKey(ctx context.Context, project string) error {
+	if src, ok := hasStripe(ctx, project); ok {
+		p := api.NewProblem(409, "precondition", "Stripe source "+src+" has no API key, so revenue cannot read the account")
+		p.Hint = "tiffin hooks sources set-key " + src + " --value rk_... (" + permissionHint() + ")"
+		return p
 	}
-	sort.Slice(apps, func(i, j int) bool {
-		if (apps[i] == "web") != (apps[j] == "web") {
-			return apps[i] == "web"
-		}
-		return apps[i] < apps[j]
-	})
-	var hosts []string
-	for _, name := range apps {
-		var a manifest.App
-		if json.Unmarshal(res[change.KindApp+"/"+name].Spec, &a) != nil || a.Role == manifest.RoleWorker {
-			continue
-		}
-		for _, rt := range a.Routes {
-			if h, prefix := edgelog.RouteHost(rt, m.p.AppsDomain()); prefix == "" {
-				hosts = append(hosts, h)
-			}
-		}
+	p := api.NewProblem(409, "precondition", "project "+project+" takes no Stripe events: revenue reads them from a Stripe hook")
+	p.Hint = `add one to tiffin.config.ts, hooks: { stripe: { source: "<shared Stripe source>" } } or hooks: { stripe: { verify: "stripe" } }, apply, ` +
+		"then set the source's API key with tiffin hooks sources set-key (docs: /docs/guide/hooks)"
+	return p
+}
+
+// owns reports whether a Stripe object belongs to the project: on a
+// shared source, whether its event would be routed to the project. The
+// import reads the whole account, which other apps may share.
+func (m *Module) owns(ctx context.Context, project, source, eventType string, raw json.RawMessage) (bool, error) {
+	if source == "" || strings.HasPrefix(source, project+".") {
+		return true, nil
 	}
-	if len(hosts) == 0 {
-		return "", api.NewProblem(409, "precondition", "project "+project+" has no web app serving a whole host for Stripe to send events to")
-	}
-	pick := ""
-	for _, h := range hosts {
-		if t := redirectTarget(h); t != "" && contains(hosts, t) && liveDomain(t) {
-			pick = t
-			break
-		}
-	}
-	for _, h := range hosts {
-		if pick == "" && !m.p.IsBoxHost(h) && liveDomain(h) {
-			pick = h
-		}
-	}
-	if pick == "" {
-		for _, h := range hosts {
-			if m.p.IsBoxHost(h) {
-				pick = h
-				break
-			}
-		}
-	}
-	if pick == "" {
-		return "", api.NewProblem(409, "precondition", "none of project "+project+"'s domains is live yet: Stripe could not reach it")
-	}
-	return m.p.URL(pick) + stripePath, nil
+	return stripeOwns(ctx, source, project, eventType, raw)
 }
 
 func contains(xs []string, x string) bool {
@@ -164,47 +135,29 @@ func contains(xs []string, x string) bool {
 	return false
 }
 
-var keyRe = []string{"rk_live_", "rk_test_", "sk_live_", "sk_test_"}
-
-func keyHint(key string) string {
-	i := strings.LastIndexByte(key, '_')
-	if len(key) < 12 || i < 0 {
-		return "…"
-	}
-	return key[:i+1] + "…" + key[len(key)-4:]
-}
-
 func permissionHint() string {
-	return "create a restricted key at https://dashboard.stripe.com/apikeys (Create restricted key, then Powering an integration you built, then Choose your own) with " +
-		strings.Join(stripePermissions, "; ") + ", and None for everything else"
+	return "a restricted key from https://dashboard.stripe.com/apikeys (Create restricted key, then Powering an integration you built, then Choose your own) with " +
+		strings.Join(hooks.StripePermissions, "; ") + ", and None for everything else"
 }
 
 func stripeProblem(err error, what string) error {
 	var se *stripeError
 	if errors.As(err, &se) && (se.Status == 401 || se.Status == 403 || se.Type == "invalid_request_error") {
-		p := api.NewProblem(422, "validation", "Stripe refused the key "+what+": "+se.Message)
-		p.Hint = permissionHint()
+		p := api.NewProblem(422, "validation", "Stripe refused the source's key "+what+": "+se.Message)
+		p.Hint = "give the key " + permissionHint()
 		return p
 	}
 	return api.NewProblem(502, "internal", what+": "+err.Error())
 }
 
-// connectStripe checks key, creates the webhook endpoint, stores both
-// sealed and starts importing the last 12 months.
-func (m *Module) connectStripe(ctx context.Context, project, key, by string) (*stripeConn, error) {
-	key = strings.TrimSpace(key)
-	okPrefix := false
-	for _, p := range keyRe {
-		okPrefix = okPrefix || strings.HasPrefix(key, p)
-	}
-	if !okPrefix || len(key) > 255 {
-		p := api.NewProblem(422, "validation", "that is not a Stripe secret or restricted key (rk_live_..., rk_test_...)")
-		p.Hint = permissionHint()
-		return nil, p
-	}
-	target, err := m.webhookURL(ctx, project)
-	if err != nil {
-		return nil, err
+// connectStripe connects revenue to the project's Stripe hook: it checks
+// the source's key reads charges and imports the last 12 months (again,
+// if that failed). A connection from before hooks loses its own webhook
+// endpoint and key; what it imported stays.
+func (m *Module) connectStripe(ctx context.Context, project, by string) (*stripeConn, error) {
+	key, source, ok := stripeKeyOf(ctx, project)
+	if !ok {
+		return nil, noStripeKey(ctx, project)
 	}
 	sa := newStripe(key)
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -212,123 +165,78 @@ func (m *Module) connectStripe(ctx context.Context, project, key, by string) (*s
 	if err := sa.do(cctx, http.MethodGet, "/v1/charges", url.Values{"limit": {"1"}}, nil); err != nil {
 		return nil, stripeProblem(err, "reading charges")
 	}
-	if old, ok := m.stripeConn(ctx, project); ok { // reconnecting: the old endpoint goes
-		if oa, err := m.stripeClient(old); err == nil {
-			_ = oa.deleteWebhook(cctx, old.EndpointID)
-		}
+	c, had := m.stripeConn(ctx, project)
+	if !had {
+		c = &stripeConn{Project: project, ConnectedAt: time.Now().UTC(), ConnectedBy: by}
 	}
-	we, err := sa.createWebhook(cctx, project, target)
-	if err != nil {
-		return nil, stripeProblem(err, "creating the webhook endpoint")
+	if c.legacy() {
+		m.deleteLegacyEndpoint(cctx, c)
+		c.Key, c.KeyHint, c.Live, c.EndpointID, c.Secret, c.URL = nil, "", false, "", nil, ""
 	}
-	sealedKey, err := m.p.Secrets.Seal([]byte(key))
-	if err != nil {
-		return nil, err
+	moved := c.Source != source
+	c.Source = source
+	rerun := !had || moved || c.Backfill.State == "failed" || m.interrupted(c)
+	if rerun {
+		c.Backfill = BackfillState{State: "running", Started: time.Now().UTC()}
 	}
-	sealedSecret, err := m.p.Secrets.Seal([]byte(we.Secret))
-	if err != nil {
-		return nil, err
-	}
-	c := &stripeConn{Project: project, Key: sealedKey, KeyHint: keyHint(key), Live: strings.Contains(key, "_live_"), EndpointID: we.ID, Secret: sealedSecret,
-		URL: target, ConnectedAt: time.Now().UTC(), ConnectedBy: by, Backfill: BackfillState{State: "running", Started: time.Now().UTC()}}
 	if err := m.putStripeConn(ctx, c); err != nil {
-		_ = sa.deleteWebhook(context.WithoutCancel(ctx), we.ID)
 		return nil, err
 	}
-	m.startBackfill(project, sa)
+	if rerun {
+		m.startBackfill(project, source, sa)
+	} else if err := m.refreshSubscriptions(cctx, project, source, sa); err != nil && m.p.Log != nil {
+		// Subscriptions again (status, products, discounts): cheap, and it
+		// brings ones imported by an older version up to date.
+		m.p.Log.Warn("analytics: refresh subscriptions", "project", project, "err", err)
+	}
 	return c, nil
 }
 
-// disconnectStripe deletes the webhook endpoint (best effort), the stored
-// key and the project's Stripe revenue. warn says what could not be done.
+// deleteLegacyEndpoint deletes the webhook endpoint a connection from
+// before hooks made in the Stripe account, with its own key (best effort:
+// Stripe disables an endpoint that keeps failing anyway).
+func (m *Module) deleteLegacyEndpoint(ctx context.Context, c *stripeConn) string {
+	if c.EndpointID == "" || len(c.Key) == 0 || m.p.Secrets == nil {
+		return ""
+	}
+	key, err := m.p.Secrets.Unseal(c.Key)
+	if err != nil {
+		return "the old webhook endpoint " + c.EndpointID + " could not be deleted: delete it at https://dashboard.stripe.com/webhooks"
+	}
+	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	err = newStripe(string(key)).do(dctx, http.MethodDelete, "/v1/webhook_endpoints/"+url.PathEscape(c.EndpointID), nil, nil)
+	var se *stripeError
+	if err != nil && !(errors.As(err, &se) && se.Missing()) {
+		return "the old webhook endpoint " + c.EndpointID + " could not be deleted in Stripe (" + err.Error() + "): delete it at https://dashboard.stripe.com/webhooks"
+	}
+	return ""
+}
+
+// disconnectStripe forgets the connection and deletes the project's
+// Stripe revenue. warn says what could not be done.
 func (m *Module) disconnectStripe(ctx context.Context, project string) (warn string, err error) {
 	c, ok := m.stripeConn(ctx, project)
 	if !ok {
 		return "", api.NewProblem(404, "not_found", "Stripe is not connected to project "+project)
 	}
-	if sa, err := m.stripeClient(c); err != nil {
-		warn = err.Error()
-	} else {
-		dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		if err := sa.deleteWebhook(dctx, c.EndpointID); err != nil {
-			warn = "the webhook endpoint " + c.EndpointID + " could not be deleted in Stripe (" + err.Error() + "): delete it at https://dashboard.stripe.com/webhooks"
-		}
-		cancel()
-	}
+	warn = m.deleteLegacyEndpoint(ctx, c)
 	if err := m.p.DB.KVDelete(ctx, stripeNS, project); err != nil {
 		return warn, err
 	}
 	return warn, m.attr.deleteRevenue(ctx, project, providerStripe)
 }
 
-// repairStripe points the webhook endpoint at the project's address now
-// (creating it again if it was deleted in Stripe) and runs a failed import
-// again.
-func (m *Module) repairStripe(ctx context.Context, project string) (*stripeConn, error) {
-	c, ok := m.stripeConn(ctx, project)
-	if !ok {
-		return nil, api.NewProblem(404, "not_found", "Stripe is not connected to project "+project)
-	}
-	target, err := m.webhookURL(ctx, project)
-	if err != nil {
-		return nil, err
-	}
-	sa, err := m.stripeClient(c)
-	if err != nil {
-		return nil, err
-	}
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	err = sa.webhookURL(rctx, c.EndpointID, target)
-	var se *stripeError
-	if errors.As(err, &se) && se.missing() {
-		we, err := sa.createWebhook(rctx, project, target)
-		if err != nil {
-			return nil, stripeProblem(err, "creating the webhook endpoint")
-		}
-		if c.Secret, err = m.p.Secrets.Seal([]byte(we.Secret)); err != nil {
-			return nil, err
-		}
-		c.EndpointID = we.ID
-	} else if err != nil {
-		return nil, stripeProblem(err, "updating the webhook endpoint")
-	}
-	rerun := c.Backfill.State == "failed" || m.interrupted(c)
-	err = m.updateStripeConn(ctx, project, func(s *stripeConn) bool {
-		s.EndpointID, s.Secret, s.URL = c.EndpointID, c.Secret, target
-		if rerun {
-			s.Backfill = BackfillState{State: "running", Started: time.Now().UTC()}
-		}
-		*c = *s
-		return true
-	})
-	if err == nil && rerun {
-		m.startBackfill(project, sa)
-	} else if err == nil {
-		// Subscriptions again (status, products, discounts): cheap, and it
-		// brings ones imported by an older version up to date.
-		if serr := m.refreshSubscriptions(rctx, project, sa); serr != nil && m.p.Log != nil {
-			m.p.Log.Warn("analytics: refresh subscriptions", "project", project, "err", serr)
-		}
-	}
-	return c, err
-}
-
 // forgetStripe drops a connection whose project is gone or has attribution
-// off: the endpoint in Stripe (best effort), the key, the revenue rows.
+// off: the revenue rows, and an endpoint from before hooks.
 func (m *Module) forgetStripe(ctx context.Context, c *stripeConn) {
-	if sa, err := m.stripeClient(c); err == nil {
-		dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		_ = sa.deleteWebhook(dctx, c.EndpointID)
-		cancel()
-	}
+	m.deleteLegacyEndpoint(ctx, c)
 	_ = m.p.DB.KVDelete(ctx, stripeNS, c.Project)
 	_ = m.attr.deleteRevenue(ctx, c.Project, providerStripe)
 }
 
 // sweepStripe checks every connection: a project that is gone or turned
-// attribution off is disconnected, and a webhook whose project moved to
-// another address follows it.
+// attribution off is disconnected.
 func (m *Module) sweepStripe(ctx context.Context) {
 	all, err := m.p.DB.KVList(ctx, stripeNS)
 	if err != nil || len(all) == 0 {
@@ -345,19 +253,13 @@ func (m *Module) sweepStripe(ctx context.Context) {
 		}
 		if !contains(projects, project) || !m.Settings(ctx, project).Attribution {
 			m.forgetStripe(ctx, &c)
-			continue
-		}
-		if target, err := m.webhookURL(ctx, project); err == nil && target != c.URL {
-			if _, err := m.repairStripe(ctx, project); err != nil && m.p.Log != nil {
-				m.p.Log.Error("analytics: move the Stripe webhook", "project", project, "err", err)
-			}
 		}
 	}
 }
 
 // sweepSoon sweeps in the background now, after a short wait for the
 // change that prompted it to settle (Reconcile, a project deleted, a change
-// committed: attribution off, a project gone or moved to another address).
+// committed: attribution off, a project gone).
 func (m *Module) sweepSoon() {
 	if m.p == nil || m.p.DB == nil {
 		return
@@ -373,8 +275,8 @@ func (m *Module) sweepSoon() {
 // sweepSettle is how long sweepSoon waits (tests shorten it).
 var sweepSettle = 5 * time.Second
 
-// maybeSweep sweeps in the background at most every few minutes (the
-// receiver calls it on events it cannot place, the API on reads).
+// maybeSweep sweeps in the background at most every few minutes (the API
+// calls it on reads).
 func (m *Module) maybeSweep() {
 	st := m.rev()
 	st.mu.Lock()
@@ -393,7 +295,7 @@ func (m *Module) maybeSweep() {
 
 // ---- back-fill ----
 
-func (m *Module) startBackfill(project string, sa *stripeAPI) {
+func (m *Module) startBackfill(project, source string, sa *stripeAPI) {
 	st := m.rev()
 	prog := &BackfillState{State: "running", Started: time.Now().UTC()}
 	st.mu.Lock()
@@ -402,7 +304,7 @@ func (m *Module) startBackfill(project string, sa *stripeAPI) {
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 		defer cancel()
-		err := m.backfill(ctx, project, sa, prog)
+		err := m.backfill(ctx, project, source, sa, prog)
 		st.mu.Lock()
 		now := time.Now().UTC()
 		prog.Finished = &now
@@ -449,8 +351,9 @@ func (m *Module) backfillProgress(project string) (BackfillState, bool) {
 // backfill imports the last 12 months: subscriptions in force, then the
 // links Checkout Sessions and invoices give charges, then the charges
 // oldest first (so each customer's first payment is known before its
-// renewals), then the refunds.
-func (m *Module) backfill(ctx context.Context, project string, sa *stripeAPI, prog *BackfillState) error {
+// renewals), then the refunds. On a shared Stripe source only what is
+// routed to the project counts (owns).
+func (m *Module) backfill(ctx context.Context, project, source string, sa *stripeAPI, prog *BackfillState) error {
 	from := time.Now().AddDate(-1, 0, 0)
 	st := m.rev()
 	count := func(f func()) {
@@ -460,6 +363,9 @@ func (m *Module) backfill(ctx context.Context, project string, sa *stripeAPI, pr
 	}
 	for _, status := range []string{"active", "past_due"} {
 		err := sa.list(ctx, "/v1/subscriptions", url.Values{"status": {status}, "expand[]": {"data.discounts", "data.latest_invoice"}}, func(raw json.RawMessage) error {
+			if mine, err := m.owns(ctx, project, source, "customer.subscription.updated", raw); err != nil || !mine {
+				return err
+			}
 			var s stSubscription
 			if err := json.Unmarshal(raw, &s); err != nil {
 				return err
@@ -474,6 +380,9 @@ func (m *Module) backfill(ctx context.Context, project string, sa *stripeAPI, pr
 	byPI := map[string]hints{}      // payment intent → checkout and invoice links
 	byInvoice := map[string]hints{} // invoice → its subscription, reason, checkout
 	err := sa.list(ctx, "/v1/checkout/sessions", mergeQ(since(from), url.Values{"status": {"complete"}, "expand[]": {"data.line_items"}}), func(raw json.RawMessage) error {
+		if mine, err := m.owns(ctx, project, source, "checkout.session.completed", raw); err != nil || !mine {
+			return err
+		}
 		var s stSession
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return err
@@ -501,6 +410,9 @@ func (m *Module) backfill(ctx context.Context, project string, sa *stripeAPI, pr
 		return fmt.Errorf("checkout sessions: %w", err)
 	}
 	err = sa.list(ctx, "/v1/invoices", mergeQ(since(from), url.Values{"status": {"paid"}}), func(raw json.RawMessage) error {
+		if mine, err := m.owns(ctx, project, source, "invoice.paid", raw); err != nil || !mine {
+			return err
+		}
 		var in stInvoice
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return err
@@ -521,6 +433,11 @@ func (m *Module) backfill(ctx context.Context, project string, sa *stripeAPI, pr
 			return err
 		}
 		h, ok := byInvoice[ip.Invoice.ID]
+		if !ok && source != "" {
+			if mine, err := m.owns(ctx, project, source, "invoice_payment.paid", raw); err != nil || !mine {
+				return err
+			}
+		}
 		if !ok {
 			h = hints{Invoice: ip.Invoice.ID}
 		}
@@ -537,6 +454,9 @@ func (m *Module) backfill(ctx context.Context, project string, sa *stripeAPI, pr
 	}
 	var charges []stCharge
 	err = sa.list(ctx, "/v1/charges", mergeQ(since(from), url.Values{"expand[]": {"data.balance_transaction"}}), func(raw json.RawMessage) error {
+		if mine, err := m.owns(ctx, project, source, "charge.succeeded", raw); err != nil || !mine {
+			return err
+		}
 		var c stCharge
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return err
@@ -561,6 +481,9 @@ func (m *Module) backfill(ctx context.Context, project string, sa *stripeAPI, pr
 		}
 	}
 	err = sa.list(ctx, "/v1/refunds", mergeQ(since(from), url.Values{"expand[]": {"data.balance_transaction"}}), func(raw json.RawMessage) error {
+		if mine, err := m.owns(ctx, project, source, "refund.created", raw); err != nil || !mine {
+			return err
+		}
 		var r stRefund
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err

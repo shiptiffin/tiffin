@@ -5,29 +5,28 @@ import type { components } from "../../src/api/schema";
 type S = components["schemas"];
 
 export const PERMISSIONS = [
-  "Balance: Read",
+  "Events: Read",
+  "PaymentIntents: Read",
   "Charges and Refunds: Read",
-  "Customers: Read",
   "Invoices: Read",
   "Subscriptions: Read",
   "Checkout Sessions: Read",
-  "Webhook Endpoints, Event Destinations: Write",
+  "Products: Read",
+  "Balance: Read",
+  "Customers: Read",
 ];
 
 const day = 86_400_000;
 
 export function stripeStatus(project: string, over: Partial<S["AnalyticsStripeStatus"]> = {}, now = Date.now()): S["AnalyticsStripeStatus"] {
   if (over.connected === false)
-    return { project, connected: false, urlMismatch: false, eventsReceived: 0, eventsWaiting: 0, eventsFailed: 0, permissions: PERMISSIONS, warnings: [], backfill: { state: "done", payments: 0, refunds: 0, subscriptions: 0, started: new Date(0).toISOString() }, ...over };
+    return { project, connected: false, eventsReceived: 0, eventsWaiting: 0, eventsFailed: 0, permissions: PERMISSIONS, warnings: [], backfill: { state: "done", payments: 0, refunds: 0, subscriptions: 0, started: new Date(0).toISOString() }, ...over };
   return {
     project,
     connected: true,
     mode: "live",
     key: "rk_live_…a1b2",
-    webhookId: "we_1Q2w3E4r",
-    webhookUrl: `https://${project}.example.com/_tiffin/stripe`,
-    wantUrl: `https://${project}.example.com/_tiffin/stripe`,
-    urlMismatch: false,
+    source: "payments",
     accountCurrency: "usd",
     connectedAt: new Date(now - 21 * day).toISOString(),
     connectedBy: "Bilal",
