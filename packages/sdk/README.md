@@ -87,6 +87,7 @@ needs is already in the environment.
 | [`/queue`](#queues) | Background jobs the box pushes to your app, with retries, delays, dedupe and per-key limits |
 | [`/workflow`](#workflows) | Durable workflows: steps, sleeps, events and approvals that survive restarts and deploys |
 | [`/verify`](#verify) | Checks that a cron or queue call came from your box |
+| [`/hooks`](#webhooks) | Reads a webhook event the box verified, stored and delivered |
 | [`/auth`](#sign-in) | Sessions, roles, users by email and organization-scoped SQL on the server, for any framework |
 | [`/next/auth`](#sign-in-with-nextjs) | Sign-in for the Next.js App Router: `proxy.ts`, `verifySession()`, Server Actions |
 | [`/astro`](#sign-in-with-astro) | Sign-in for Astro: middleware that fills `Astro.locals`, `requireSession()`, `requireRole()` |
@@ -266,6 +267,23 @@ export async function POST(req: Request) {
   const call = await verifyRequest(req, process.env.TIFFIN_QUEUE_SIGNING_SECRET!);
   if (!call) return new Response("Bad signature", { status: 401 });
   await handle(call.payload); // call.id stays the same on every retry
+  return new Response(null, { status: 204 });
+}
+```
+
+## Webhooks
+
+The box takes webhooks for you (Stripe, Standard Webhooks, GitHub or any HMAC sender), checks
+their signatures, keeps each event once and delivers it to your app. Declare a hook in
+`tiffin.config.ts`, then read the event:
+
+```ts
+import { verifyHook } from "@shiptiffin/sdk/hooks";
+
+export async function POST(req: Request) {
+  const hook = await verifyHook(req, process.env.TIFFIN_QUEUE_SIGNING_SECRET!);
+  if (!hook) return new Response("Bad signature", { status: 401 });
+  if (hook.type === "checkout.session.completed") await fulfil(hook.event); // hook.id stays the same on retries
   return new Response(null, { status: 204 });
 }
 ```
