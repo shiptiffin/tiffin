@@ -320,7 +320,7 @@ func init() {
 			"The token is stored encrypted on the box and never shown again.",
 		Fields: []Field{{Name: "token", Label: "API token", Help: "Zone · DNS · Edit", Secret: true}},
 		New: func(c map[string]string) (Provider, error) {
-			return &cloudflare.Provider{APIToken: strings.TrimSpace(c["token"])}, nil
+			return &cfProvider{Provider: &cloudflare.Provider{APIToken: strings.TrimSpace(c["token"])}}, nil
 		},
 	})
 }
