@@ -106,9 +106,11 @@ func (h *ChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, nex
 
 func (h *ChallengeHandler) exempt(r *http.Request) bool {
 	p := r.URL.Path
-	// Payment providers' webhooks (/_tiffin/stripe) are servers, which can't
-	// pass a challenge; they are signed instead.
-	if strings.HasPrefix(p, "/.well-known/") || p == "/robots.txt" || strings.HasPrefix(p, "/_tiffin/stripe") || r.Method == http.MethodOptions {
+	// Webhook senders (/_tiffin/hooks, and the retired /_tiffin/stripe that
+	// tells them to move) are servers, which can't pass a challenge; their
+	// events are signed instead.
+	if strings.HasPrefix(p, "/.well-known/") || p == "/robots.txt" || strings.HasPrefix(p, "/_tiffin/hooks/") || strings.HasPrefix(p, "/_tiffin/stripe") ||
+		r.Method == http.MethodOptions {
 		return true
 	}
 	for _, x := range h.Exempt {

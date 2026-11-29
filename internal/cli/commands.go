@@ -34,6 +34,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	tmcp "github.com/shiptiffin/tiffin/internal/mcp"
 	authmod "github.com/shiptiffin/tiffin/internal/mod/auth"
+	"github.com/shiptiffin/tiffin/internal/mod/hooks"
 	"github.com/shiptiffin/tiffin/internal/mod/runtime/vercelcfg"
 	"github.com/shiptiffin/tiffin/internal/passkeys"
 	"github.com/shiptiffin/tiffin/internal/platform"
@@ -799,7 +800,8 @@ func (a *app) provisionCmd() *cobra.Command {
 	return cmd
 }
 
-// serveMux routes the box's HTTP surface: the API under /v1 and MCP at /mcp.
+// serveMux routes the box's HTTP surface: the API under /v1, MCP at /mcp
+// and the webhook inbox at /_tiffin/hooks/.
 // apiServer is the API's HTTP server. Header reads and idle keep-alive
 // connections are bounded (apps on the box reach 127.0.0.1:7070 directly,
 // not through the edge's guards); whole-request read and write deadlines
@@ -818,6 +820,7 @@ func serveMux(b *box) http.Handler {
 	mux.Handle("/v1/", b.api.Handler())
 	authmod.DashboardSignIn = b.api.DashboardOAuthCallback // the dashboard's own Google and GitHub sign-in
 	mux.Handle("/api/auth/", authmod.DashboardHandler())   // sign-in callbacks for the box's keys
+	mux.Handle(hooks.IngressPath, hooks.Handler())         // inbound webhooks on the box's own domain
 	mux.Handle("/", dashboard.Handler())
 	mux.Handle("/mcp", requireKey(b, sdk.NewStreamableHTTPHandler(func(r *http.Request) *sdk.Server {
 		if r.URL.Query().Get("tools") == tmcp.GroupAll {

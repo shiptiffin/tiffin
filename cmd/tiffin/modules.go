@@ -10,6 +10,7 @@ import (
 	_ "github.com/shiptiffin/tiffin/internal/mod/budget"
 	_ "github.com/shiptiffin/tiffin/internal/mod/domains"
 	_ "github.com/shiptiffin/tiffin/internal/mod/email"
+	_ "github.com/shiptiffin/tiffin/internal/mod/hooks"
 	_ "github.com/shiptiffin/tiffin/internal/mod/managed"
 	_ "github.com/shiptiffin/tiffin/internal/mod/monitor"
 	_ "github.com/shiptiffin/tiffin/internal/mod/observe"

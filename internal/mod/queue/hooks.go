@@ -28,8 +28,9 @@ type HookDeliverer interface {
 
 var _ HookDeliverer = (*Module)(nil)
 
-// ErrHookJobGone is HookJob's answer for a job the queue no longer has.
-var ErrHookJobGone = errors.New("the delivery job is gone")
+// HookJobGone is HookJob's state for a job the queue no longer has
+// (finished jobs are purged after a while).
+const HookJobGone = "gone"
 
 // DeliverHook enqueues one webhook event for project's app at path.
 func (m *Module) DeliverHook(ctx context.Context, _ *platform.Platform, project, app, path string, payload json.RawMessage) (string, error) {
@@ -40,8 +41,9 @@ func (m *Module) DeliverHook(ctx context.Context, _ *platform.Platform, project,
 	return e.SendHook(ctx, project, app, path, payload)
 }
 
-// HookJob reports a hook delivery's state: queued, running, retrying,
-// completed, dead or cancelled, with its attempts and latest error.
+// HookJob reports a hook delivery's state: scheduled, queued, running,
+// retrying, completed, dead, cancelled or gone (HookJobGone), with its
+// attempts and latest error.
 func (m *Module) HookJob(ctx context.Context, _ *platform.Platform, project, job string) (string, int, string, error) {
 	e := m.engine()
 	if e == nil {
@@ -94,7 +96,7 @@ func (e *Engine) HookJob(ctx context.Context, project, job string) (string, int,
 	j, err := e.GetJob(ctx, project, id)
 	var qe *Error
 	if errors.As(err, &qe) && qe.Status == 404 {
-		return "", 0, "", ErrHookJobGone
+		return HookJobGone, 0, "", nil
 	}
 	if err != nil {
 		return "", 0, "", err

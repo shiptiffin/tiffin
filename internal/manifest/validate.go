@@ -636,6 +636,12 @@ func relPath(p string) bool {
 // headerRe is an HTTP header name.
 var headerRe = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]{1,100}$`)
 
+// ValidHeader reports whether s is an HTTP header name.
+func ValidHeader(s string) bool { return headerRe.MatchString(s) }
+
+// ValidVerify reports whether s is a webhook verifier.
+func ValidVerify(s string) bool { return slices.Contains(Verifiers, s) }
+
 // hookErrors checks each hook is one kind (its own source, or a share of a
 // box-wide one) with only that kind's fields, and delivers to a real app.
 func hookErrors(m *Manifest) []FieldError {

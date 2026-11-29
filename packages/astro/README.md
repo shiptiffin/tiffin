@@ -123,7 +123,7 @@ which the box serves as a file. Point the box at it:
 apps: { web: { framework: "astro", healthcheck: "/_health" } }
 ```
 
-The path is `/_health` because the box keeps `/_tiffin/*` for itself (`/_tiffin/stripe`,
+The path is `/_health` because the box keeps `/_tiffin/*` for itself (`/_tiffin/hooks`,
 `/_tiffin/vitals`, `/_tiffin/runs`, `/_tiffin/opt-out` and more), and its request metrics skip that prefix.
 
 - `health: { database: true }` also checks that Postgres at `DATABASE_URL` answers, and returns 503

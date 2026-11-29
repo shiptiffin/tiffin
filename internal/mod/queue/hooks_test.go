@@ -3,7 +3,6 @@ package queue
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -39,8 +38,8 @@ func TestDeliverHook(t *testing.T) {
 	if err != nil || state != stateCompleted || attempts != 1 {
 		t.Fatalf("hook job: %s %d %v", state, attempts, err)
 	}
-	if _, _, _, err := e.HookJob(ctx, proj, "job_999999"); !errors.Is(err, ErrHookJobGone) {
-		t.Fatalf("missing job: %v", err)
+	if state, _, _, err := e.HookJob(ctx, proj, "job_999999"); err != nil || state != HookJobGone {
+		t.Fatalf("missing job: %s %v", state, err)
 	}
 
 	a.handle("/give-up", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(StatusNonRetrying) })

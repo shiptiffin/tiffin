@@ -424,7 +424,7 @@ func TestProtectEndToEnd(t *testing.T) {
 		if r, _ := do(t, c, "GET", shopURL+"/cart", map[string]string{"Authorization": "Bearer made-up"}, ""); r.StatusCode != 403 {
 			t.Errorf("a bearer header passed the challenge: %d", r.StatusCode)
 		}
-		// Exempt: the owner's API paths, /.well-known, robots.txt, preflights.
+		// Exempt: the owner's API paths, /.well-known, robots.txt, webhooks, preflights.
 		for _, tc := range []struct {
 			method, path string
 			hdr          map[string]string
@@ -432,6 +432,7 @@ func TestProtectEndToEnd(t *testing.T) {
 			{"GET", "/api/v1/data", nil},
 			{"GET", "/.well-known/security.txt", nil},
 			{"GET", "/robots.txt", nil},
+			{"POST", "/_tiffin/hooks/shop.github", nil},
 			{"OPTIONS", "/api/data", nil},
 		} {
 			if r, _ := do(t, c, tc.method, shopURL+tc.path, tc.hdr, ""); r.StatusCode != 200 {
