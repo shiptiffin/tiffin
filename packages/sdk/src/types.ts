@@ -438,6 +438,61 @@ export interface TopicConfig {
   subscribers?: string[];
 }
 
+/** Where a hook's events go on the app. */
+interface HookDelivery {
+  /** The app that receives the events. Default: the project's only app, else the app named "web". */
+  app?: string;
+  /**
+   * Request path events are POSTed to on the app, signed like queue jobs
+   * (check them with verifyHook from @shiptiffin/sdk/hooks). Absent: events
+   * are kept in the inbox and read by the box itself (revenue in analytics),
+   * not sent to the app.
+   */
+  path?: string;
+}
+
+/**
+ * One kind of webhook into the project: its own source (`verify`, at
+ * /_tiffin/hooks/<project>.<hook name> on the box), or the events a
+ * box-wide source routes to the project (`source`). The box checks each
+ * event's signature, keeps it in its inbox and delivers it to `path` like a
+ * queue job.
+ */
+export type HookConfig = HookDelivery &
+  (
+    | {
+        /**
+         * How the sender signs: "stripe", "standard" (Standard Webhooks:
+         * Resend, Clerk and other Svix senders), "github" or "hmac". Set the
+         * signing secret with `tiffin hooks sources set-secret <project>.<hook name>`.
+         */
+        verify: "stripe" | "standard" | "github";
+        source?: never;
+      }
+    | {
+        verify: "hmac";
+        /** The request header the sender puts its signature in, e.g. "X-Signature". */
+        header: string;
+        /** "hex" (default) or "base64". A "sha256=" in front is allowed. */
+        encoding?: "hex" | "base64";
+        /** The request header with the sender's event id. Default: none, and the body's SHA-256 is the id. */
+        idHeader?: string;
+        source?: never;
+      }
+    | {
+        /** A box-wide source (`tiffin hooks sources list`) whose events this project takes. */
+        source: string;
+        /**
+         * The routing key this project claims on the source (a Stripe
+         * source reads metadata.app). Default: the project's name.
+         */
+        match?: string;
+        /** Stripe product or price ids that also route an event here when it carries no metadata.app. */
+        products?: string[];
+        verify?: never;
+      }
+  );
+
 /** Options for one of the project's own domains. */
 export interface DomainConfig {
   /**
@@ -567,6 +622,13 @@ export interface TiffinConfig {
    * e.g. "order.created". A topic name must not also be a queue name.
    */
   topics?: Record<string, TopicConfig>;
+  /**
+   * Webhooks from other services (GitHub, Stripe, Resend...), keyed by name
+   * (same slug rules as `project`). The box checks each event's signature,
+   * keeps it (deduplicated, 30 days) and delivers it to the app's `path`
+   * like a queue job, retried with backoff.
+   */
+  hooks?: Record<Slug, HookConfig>;
   /**
    * Options for the project's own domain names (not under the box domain),
    * keyed by host name, e.g. "example.com". Which app serves a name is set by

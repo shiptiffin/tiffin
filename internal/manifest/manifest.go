@@ -76,6 +76,12 @@ type Manifest struct {
 	// lowercase letters, digits, dots or dashes, starting with a letter
 	// (e.g. "order.created"). A topic name must not also be a queue name.
 	Topics map[string]Topic `json:"topics,omitempty"`
+	// Hooks take webhooks from other services (GitHub, Stripe, Resend...)
+	// into the project, keyed by name (same slug rules as Project). The box
+	// checks each event's signature, keeps it in its inbox and delivers it
+	// to the app at Path like a queue job. A hook is its own source (Verify)
+	// or takes its share of a box-wide source (Source).
+	Hooks map[string]Hook `json:"hooks,omitempty"`
 	// Domains holds options for the project's own domain names (not under
 	// the box domain), keyed by host name ("example.com"). Which app serves
 	// a name is set by that app's Routes ("example.com", "example.com/api");
@@ -583,4 +589,54 @@ type Topic struct {
 	// to the topic is POSTed to every subscriber queue's app and path. Sorted
 	// and de-duplicated. Default: none (messages sent to the topic are dropped).
 	Subscribers []string `json:"subscribers,omitempty"`
+}
+
+// Webhook verifiers (Hook.Verify, and a box-wide source's).
+const (
+	VerifyStripe   = "stripe"   // Stripe-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.body">
+	VerifyStandard = "standard" // Standard Webhooks (Svix: Resend, Clerk...): webhook-id, webhook-timestamp, webhook-signature
+	VerifyGitHub   = "github"   // X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the body>
+	VerifyHMAC     = "hmac"     // any sender: HMAC-SHA256 of the body in a header the hook names
+)
+
+// Verifiers are the webhook verifiers, in the order docs list them.
+var Verifiers = []string{VerifyStripe, VerifyStandard, VerifyGitHub, VerifyHMAC}
+
+// Hook takes one kind of webhook into the project. Set Verify (the project
+// has its own source, at /_tiffin/hooks/<project>.<hook name> on the box)
+// or Source (the project takes the events a box-wide source routes to it).
+type Hook struct {
+	// Verify makes the hook its own source and says how its senders sign:
+	// "stripe", "standard" (Standard Webhooks: Resend, Clerk and other
+	// Svix senders), "github" or "hmac". The signing secret is set with
+	// `tiffin hooks sources set-secret <project>.<hook name>`, never here.
+	Verify string `json:"verify,omitempty"`
+	// Source is a box-wide source (`tiffin hooks sources create`) whose
+	// events this project takes: those whose routing key is Match.
+	Source string `json:"source,omitempty"`
+	// Match is the routing key the project claims on Source (a Stripe
+	// source reads metadata.app). Default: the project's name. No two
+	// projects may claim the same key on one source.
+	Match string `json:"match,omitempty"`
+	// Products are Stripe product or price ids (prod_..., price_...) that
+	// also route an event to the project when it carries no metadata.app.
+	// Stripe sources only.
+	Products []string `json:"products,omitempty"`
+	// App receives the events. Default: the project's only app, else the
+	// app named "web".
+	App string `json:"app,omitempty"`
+	// Path is where events are POSTed on the app, signed like queue jobs
+	// (Tiffin-Signature). Absent: events are kept in the inbox and read by
+	// the box itself (revenue in analytics) but not sent to the app.
+	Path string `json:"path,omitempty"`
+	// Header is the request header an "hmac" sender puts its signature in,
+	// e.g. "X-Signature". hmac only.
+	Header string `json:"header,omitempty"`
+	// Encoding is how an "hmac" signature is written: "hex" (default) or
+	// "base64". A "sha256=" in front is allowed. hmac only.
+	Encoding string `json:"encoding,omitempty"`
+	// IDHeader is the request header that carries an "hmac" sender's event
+	// id, to drop repeats. Default: none, and the body's hash is the id.
+	// hmac only.
+	IDHeader string `json:"idHeader,omitempty"`
 }

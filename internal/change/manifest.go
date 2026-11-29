@@ -115,6 +115,15 @@ func ManifestFromResources(project string, res map[string]Resource) (*manifest.M
 				m.Crons = map[string]manifest.Cron{}
 			}
 			m.Crons[name] = c
+		case KindHook:
+			var h manifest.Hook
+			if err := dec(&h); err != nil {
+				return nil, err
+			}
+			if m.Hooks == nil {
+				m.Hooks = map[string]manifest.Hook{}
+			}
+			m.Hooks[name] = h
 		case KindDomain:
 			var d manifest.Domain
 			if err := dec(&d); err != nil {

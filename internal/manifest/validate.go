@@ -203,6 +203,7 @@ func semanticErrors(m *Manifest) []FieldError {
 		}
 	}
 	errs = append(errs, queueErrors(m)...)
+	errs = append(errs, hookErrors(m)...)
 	errs = append(errs, domainErrors(m)...)
 	errs = append(errs, bucketErrors(m)...)
 	return errs
@@ -404,6 +405,7 @@ func keyErrors(doc any) []FieldError {
 		env("/apps/"+escapePointer(name)+"/env", asMap(app)["env"])
 	}
 	slug("/crons", root["crons"])
+	slug("/hooks", root["hooks"])
 	slug("/queues", root["queues"])
 	for key := range asMap(root["topics"]) {
 		if !topicRe.MatchString(key) {
@@ -629,4 +631,79 @@ func relPath(p string) bool {
 		}
 	}
 	return true
+}
+
+// headerRe is an HTTP header name.
+var headerRe = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]{1,100}$`)
+
+// hookErrors checks each hook is one kind (its own source, or a share of a
+// box-wide one) with only that kind's fields, and delivers to a real app.
+func hookErrors(m *Manifest) []FieldError {
+	var errs []FieldError
+	for _, name := range sortedKeys(m.Hooks) {
+		h := m.Hooks[name]
+		base := "/hooks/" + escapePointer(name)
+		bad := func(field, msg string) {
+			errs = append(errs, FieldError{Path: base + field, Message: fmt.Sprintf("hook %q: %s", name, msg)})
+		}
+		switch {
+		case h.Verify == "" && h.Source == "":
+			bad("", "set verify (the hook is its own source: "+strings.Join(Verifiers, ", ")+") or source (a box-wide source, from tiffin hooks sources list)")
+		case h.Verify != "" && h.Source != "":
+			bad("/source", "set verify or source, not both: verify makes the hook its own source, source takes a share of a box-wide one")
+		}
+		if h.Source != "" && (!slugRe.MatchString(h.Source) || len(h.Source) > 40) {
+			bad("/source", fmt.Sprintf("source %q is not a source name (%s)", h.Source, patternHints[slugRe.String()]))
+		}
+		if h.Source == "" {
+			if h.Match != "" {
+				bad("/match", "match picks this project's events on a box-wide source; it needs source")
+			}
+			if len(h.Products) > 0 {
+				bad("/products", "products route a box-wide Stripe source's events; they need source")
+			}
+		}
+		for i, p := range h.Products {
+			if !strings.HasPrefix(p, "prod_") && !strings.HasPrefix(p, "price_") || len(p) > 100 {
+				errs = append(errs, FieldError{Path: fmt.Sprintf("%s/products/%d", base, i), Message: fmt.Sprintf("hook %q: %q is not a Stripe product or price id (prod_..., price_...)", name, p)})
+			}
+		}
+		if len(h.Match) > 200 {
+			bad("/match", "match is at most 200 characters")
+		}
+		if h.Verify == VerifyHMAC {
+			if h.Header == "" {
+				bad("/header", "an hmac hook names the header its sender signs in, e.g. \"X-Signature\"")
+			}
+		} else {
+			for _, f := range [][2]string{{"header", h.Header}, {"encoding", h.Encoding}, {"idHeader", h.IDHeader}} {
+				if f[1] != "" {
+					bad("/"+f[0], f[0]+" is for verify \"hmac\" only; the other verifiers know their headers")
+				}
+			}
+		}
+		for _, f := range [][2]string{{"header", h.Header}, {"idHeader", h.IDHeader}} {
+			if f[1] != "" && !headerRe.MatchString(f[1]) {
+				bad("/"+f[0], fmt.Sprintf("%q is not an HTTP header name", f[1]))
+			}
+		}
+		if h.Path == "" {
+			if h.App != "" {
+				bad("/app", "app needs a path: without one, events stay in the inbox for the box itself (revenue) and no app gets them")
+			}
+			continue
+		}
+		if h.App == "" {
+			bad("/app", "set app: the project has several apps and none is named \"web\"")
+			continue
+		}
+		if _, ok := m.Apps[h.App]; !ok {
+			msg := fmt.Sprintf("hook %q delivers to app %q, which is not defined in \"apps\"", name, h.App)
+			if len(m.Apps) > 0 {
+				msg += "; defined apps: " + quoteList(sortedKeys(m.Apps))
+			}
+			errs = append(errs, FieldError{Path: base + "/app", Message: msg})
+		}
+	}
+	return errs
 }

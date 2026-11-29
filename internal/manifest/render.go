@@ -169,6 +169,34 @@ func configNode(m *Manifest) *node {
 		}
 		root.set("crons", cs)
 	}
+	if len(m.Hooks) > 0 {
+		hs := obj()
+		for _, name := range sortedKeys(m.Hooks) {
+			h := m.Hooks[name]
+			n := obj()
+			for _, f := range [][2]string{{"verify", h.Verify}, {"source", h.Source}, {"match", h.Match}} {
+				if f[1] != "" {
+					n.set(f[0], str(f[1]))
+				}
+			}
+			if len(h.Products) > 0 {
+				n.set("products", strs(h.Products))
+			}
+			if h.App != "" && h.App != defaultHookApp(m.Apps) {
+				n.set("app", str(h.App))
+			}
+			for _, f := range [][2]string{{"path", h.Path}, {"header", h.Header}, {"idHeader", h.IDHeader}} {
+				if f[1] != "" {
+					n.set(f[0], str(f[1]))
+				}
+			}
+			if h.Encoding != "" && h.Encoding != "hex" {
+				n.set("encoding", str(h.Encoding))
+			}
+			hs.set(name, n)
+		}
+		root.set("hooks", hs)
+	}
 	if len(m.Domains) > 0 {
 		ds := obj()
 		for _, name := range sortedKeys(m.Domains) {

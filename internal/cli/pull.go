@@ -320,7 +320,7 @@ func summarize(m *manifest.Manifest) string {
 	for _, x := range []struct {
 		n    int
 		name string
-	}{{len(m.Queues), "queue"}, {len(m.Topics), "topic"}, {len(m.Crons), "cron"}} {
+	}{{len(m.Queues), "queue"}, {len(m.Topics), "topic"}, {len(m.Crons), "cron"}, {len(m.Hooks), "hook"}} {
 		if x.n > 0 {
 			parts = append(parts, plural(x.n, x.name))
 		}

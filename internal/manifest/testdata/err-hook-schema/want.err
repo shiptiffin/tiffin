@@ -1,0 +1,3 @@
+/hooks/badenc/encoding: value must be one of 'hex', 'base64'
+/hooks/badprod/products/0: 'sku_1' does not match pattern '^(prod|price)_[A-Za-z0-9]+$'
+/hooks/badsrc/source: "Box.Name" must be a slug: a lowercase letter followed by up to 39 lowercase letters, digits or single dashes, not ending in a dash

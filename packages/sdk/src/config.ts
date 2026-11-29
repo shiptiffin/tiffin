@@ -8,6 +8,7 @@ export type {
   BucketConfig,
   Framework,
   GitConfig,
+  HookConfig,
   PostgresConfig,
   QueueConfig,
   ResourcesConfig,

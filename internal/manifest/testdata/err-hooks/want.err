@@ -1,0 +1,8 @@
+/hooks/apponly/app: hook "apponly": app needs a path: without one, events stay in the inbox for the box itself (revenue) and no app gets them
+/hooks/both/source: hook "both": set verify or source, not both: verify makes the hook its own source, source takes a share of a box-wide one
+/hooks/extra/header: hook "extra": header is for verify "hmac" only; the other verifiers know their headers
+/hooks/lonematch/match: hook "lonematch": match picks this project's events on a box-wide source; it needs source
+/hooks/lonematch/products: hook "lonematch": products route a box-wide Stripe source's events; they need source
+/hooks/neither: hook "neither": set verify (the hook is its own source: stripe, standard, github, hmac) or source (a box-wide source, from tiffin hooks sources list)
+/hooks/noapp/app: hook "noapp" delivers to app "nope", which is not defined in "apps"; defined apps: "api", "web"
+/hooks/nohead/header: hook "nohead": an hmac hook names the header its sender signs in, e.g. "X-Signature"

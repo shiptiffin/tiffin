@@ -21,6 +21,7 @@ const (
 	KindQueue   = "queue"
 	KindTopic   = "topic"
 	KindCron    = "cron"
+	KindHook    = "hook"
 	KindDomain  = "domain"
 	// KindSecret is a secret env var. Manifests never list secrets: their
 	// spec is the value sealed to the box's key (see platform.Secrets), set
@@ -185,6 +186,11 @@ func Resources(m *manifest.Manifest) (map[string]Resource, error) {
 			return nil, err
 		}
 	}
+	for name, h := range m.Hooks {
+		if err := add(KindHook+"/"+name, h); err != nil {
+			return nil, err
+		}
+	}
 	for name, d := range m.Domains {
 		if err := add(KindDomain+"/"+name, d); err != nil {
 			return nil, err
@@ -233,8 +239,8 @@ func Diff(current, desired map[string]Resource) []Op {
 // comes after its service and buckets (it re-creates the buckets empty) and
 // restoring it before they go. Queues come after
 // apps (they push jobs into them), topics after the queues they fan out to,
-// and crons last.
-var kindOrder = map[string]int{KindProject: 0, KindService: 1, KindBucket: 2, KindEnv: 3, KindSecret: 3, KindApp: 4, KindQueue: 5, KindTopic: 6, KindCron: 7, KindDomain: 8, KindStorageLimit: 9, KindReadOnly: 9, KindStopped: 9, KindEmptied: 3}
+// and crons and hooks (which deliver into apps) last.
+var kindOrder = map[string]int{KindProject: 0, KindService: 1, KindBucket: 2, KindEnv: 3, KindSecret: 3, KindApp: 4, KindQueue: 5, KindTopic: 6, KindCron: 7, KindHook: 7, KindDomain: 8, KindStorageLimit: 9, KindReadOnly: 9, KindStopped: 9, KindEmptied: 3}
 
 // SortOps orders ops: creates (containers first), updates, then deletes
 // (contents first).

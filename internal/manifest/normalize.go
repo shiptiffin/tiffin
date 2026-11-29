@@ -222,6 +222,21 @@ func normalize(m *Manifest, onBox map[string][]string) []string {
 		}
 		m.Queues[name] = q
 	}
+	for name, h := range m.Hooks {
+		if h.Path != "" && h.App == "" {
+			h.App = defaultHookApp(m.Apps)
+		}
+		if h.Verify == VerifyHMAC && h.Encoding == "" {
+			h.Encoding = "hex"
+		}
+		prods := slices.Clone(h.Products)
+		slices.Sort(prods)
+		if prods = slices.Compact(prods); len(prods) == 0 {
+			prods = nil
+		}
+		h.Products = prods
+		m.Hooks[name] = h
+	}
 	for name, t := range m.Topics {
 		subs := slices.Clone(t.Subscribers)
 		slices.Sort(subs)
@@ -291,4 +306,18 @@ func normalizeRoute(r string) string {
 		return host
 	}
 	return host + "/" + path
+}
+
+// defaultHookApp is the app a hook delivers to when it names none: the only
+// app, else the one named "web" ("" when neither: validation says so).
+func defaultHookApp(apps map[string]App) string {
+	if len(apps) == 1 {
+		for name := range apps {
+			return name
+		}
+	}
+	if _, ok := apps["web"]; ok {
+		return "web"
+	}
+	return ""
 }

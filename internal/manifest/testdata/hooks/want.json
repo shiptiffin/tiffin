@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "project": "shop",
+  "apps": {
+    "web": {
+      "path": ".",
+      "framework": "bun",
+      "role": "web",
+      "routes": [
+        "shop"
+      ],
+      "instances": 1,
+      "healthcheck": "/"
+    }
+  },
+  "services": {
+    "postgres": {},
+    "valkey": {
+      "maxMemoryMB": 64
+    },
+    "storage": {
+      "buckets": {
+        "files": {
+          "public": false
+        }
+      }
+    },
+    "email": {},
+    "analytics": {
+      "retentionDays": 365
+    }
+  },
+  "hooks": {
+    "github": {
+      "verify": "github",
+      "app": "web",
+      "path": "/api/github/"
+    },
+    "resend": {
+      "verify": "standard",
+      "app": "web",
+      "path": "/api/resend/"
+    },
+    "revenue": {
+      "source": "gpthotline"
+    },
+    "signed": {
+      "verify": "hmac",
+      "app": "web",
+      "path": "/api/signed/",
+      "header": "X-Signature",
+      "encoding": "hex",
+      "idHeader": "X-Event-Id"
+    },
+    "stripe": {
+      "source": "gpthotline",
+      "match": "shop-app",
+      "products": [
+        "price_2",
+        "prod_1"
+      ],
+      "app": "web",
+      "path": "/api/stripe/event/"
+    }
+  }
+}

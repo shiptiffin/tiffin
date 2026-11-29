@@ -67,6 +67,12 @@
       "propertyNames": { "$ref": "#/$defs/topicName" },
       "additionalProperties": { "$ref": "#/$defs/topic" }
     },
+    "hooks": {
+      "description": "Webhooks from other services (GitHub, Stripe, Resend, Clerk...), keyed by name. Hook names follow the same slug rules as `project`. The box checks each event's signature, keeps it in its inbox (deduplicated by the sender's event id, 30 days) and delivers it to the app's `path` like a queue job: signed with the project's signing secret and retried with backoff. A hook is its own source (`verify`, at /_tiffin/hooks/<project>.<hook name> on the box) or takes the events a box-wide source routes to the project (`source`).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/slug" },
+      "additionalProperties": { "$ref": "#/$defs/hook" }
+    },
     "domains": {
       "description": "Options for the project's own domain names (not under the box domain), keyed by host name, e.g. \"example.com\". Which app serves a name is set by that app's `routes` (\"example.com\", \"example.com/api\"); a domain needs an entry here only for its options. The box checks every such name's DNS and gets its certificate once it points at the box: see GET /v1/projects/{project}/domains for the records to add and the live status.",
       "type": "object",
@@ -407,6 +413,70 @@
           "type": "integer",
           "minimum": 5,
           "maximum": 3600
+        }
+      }
+    },
+    "hook": {
+      "description": "One kind of webhook into the project. Set `verify` (the hook is its own source) or `source` (a share of a box-wide source).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verify": {
+          "description": "Makes the hook its own source and says how its senders sign: \"stripe\" (Stripe-Signature), \"standard\" (Standard Webhooks: Resend, Clerk and other Svix senders), \"github\" (X-Hub-Signature-256) or \"hmac\" (HMAC-SHA256 of the body in `header`). The signing secret is set with `tiffin hooks sources set-secret <project>.<hook name>`, never here.",
+          "type": "string",
+          "enum": [
+            "stripe",
+            "standard",
+            "github",
+            "hmac"
+          ]
+        },
+        "source": {
+          "description": "A box-wide source (`tiffin hooks sources create`) whose events this project takes: those whose routing key is `match`.",
+          "$ref": "#/$defs/slug"
+        },
+        "match": {
+          "description": "The routing key this project claims on `source` (a Stripe source reads metadata.app). Default: the project's name. No two projects may claim the same key on one source.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "products": {
+          "description": "Stripe product or price ids that also route an event to this project when it carries no metadata.app. Stripe sources only. Sorted and de-duplicated on normalization.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(prod|price)_[A-Za-z0-9]+$",
+            "maxLength": 100
+          }
+        },
+        "app": {
+          "description": "The app that receives the events. Must be an app defined in `apps`. Default: the project's only app, else the app named \"web\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "description": "Request path events are POSTed to on the app, signed like queue jobs (Tiffin-Signature; check it with verifyRequest from @shiptiffin/sdk/verify). Must start with \"/\". Absent: events are kept in the inbox and read by the box itself (revenue in analytics), not sent to the app.",
+          "type": "string",
+          "pattern": "^/"
+        },
+        "header": {
+          "description": "verify \"hmac\" only: the request header the sender puts its signature in, e.g. \"X-Signature\".",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9!#$%&'*+.^_|~-]{1,100}$"
+        },
+        "encoding": {
+          "description": "verify \"hmac\" only: how the signature is written, \"hex\" (default) or \"base64\". A \"sha256=\" in front is allowed.",
+          "type": "string",
+          "enum": [
+            "hex",
+            "base64"
+          ]
+        },
+        "idHeader": {
+          "description": "verify \"hmac\" only: the request header with the sender's event id, to drop repeats. Default: none, and the body's SHA-256 is the id.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9!#$%&'*+.^_|~-]{1,100}$"
         }
       }
     },

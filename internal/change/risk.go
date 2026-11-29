@@ -53,6 +53,8 @@ func Classify(op Op) (Tier, string) {
 			return TierIrreversible, fmt.Sprintf("deletes the %s service and all its data", name)
 		case KindCron:
 			return TierReversible, fmt.Sprintf("removes cron %q; undo restores it", name)
+		case KindHook:
+			return TierReversible, fmt.Sprintf("removes hook %q: its events are no longer taken or delivered (a source of its own answers 404); undo restores it", name)
 		case KindQueue:
 			return TierIrreversible, fmt.Sprintf("deletes queue %q and any jobs still waiting or dead in it", name)
 		case KindTopic:
