@@ -14,7 +14,9 @@ test("templates/queues-worker/tiffin-sdk.gen.js matches the SDK source", async (
       .split("\n")
       .filter((l) => l.trim() !== "" && !l.startsWith("// "))
       .join("\n");
-  const fresh = code(await built.outputs[0].text());
+  const out = built.outputs[0];
+  if (!out) throw new Error("Bun.build produced no output");
+  const fresh = code(await out.text());
   const committed = code(await Bun.file(join(dir, "tiffin-sdk.gen.js")).text());
   if (fresh !== committed) {
     throw new Error("templates/queues-worker/tiffin-sdk.gen.js is stale: run `bun run sync-sdk` in templates/queues-worker and commit it");
