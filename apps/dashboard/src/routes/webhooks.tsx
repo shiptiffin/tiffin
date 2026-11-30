@@ -23,8 +23,12 @@ const OWN_SNIPPET = `hooks: {
   stripe: { verify: "stripe", path: "/api/stripe/event" },
 },`;
 
-const shareSnippet = (source: string) => `hooks: {
-  stripe: { source: "${source}", match: "<metadata.app tag>", path: "/api/stripe/event" },
+const shareSnippet = (source: string, project: string) => `hooks: {
+  stripe: {
+    source: "${source}",
+    match: "${project}", // the metadata.app tag your checkout sets
+    path: "/api/stripe/event",
+  },
 },`;
 
 /** A project's webhooks: its hooks, their addresses and secrets, and the events that came in through them. */
@@ -131,10 +135,7 @@ function NoHooks({ project, shared }: { project: string; shared: HookSource[] })
       <h2 id="no-hooks" className="state-sentence text-ink">
         No webhooks for {project} yet.
       </h2>
-      <p className="mt-2 max-w-[38rem] text-[0.875rem] text-ink-3">
-        A hook gives this project an address that a sender such as Stripe or GitHub posts to. The box checks each signature, keeps the event for 30 days and hands
-        it to your app as a job.
-      </p>
+      <p className="mt-2 max-w-[38rem] text-[0.875rem] text-ink-3">Add one and senders such as Stripe or GitHub can post to it.</p>
       <ol className="mt-7">
         <Step n={1} title="Add a hook to tiffin.config.ts">
           {first ? (
@@ -143,7 +144,7 @@ function NoHooks({ project, shared }: { project: string; shared: HookSource[] })
                 Take this project’s share of <span className="ident text-ink">{first.name}</span>, the {VERIFY_NAME[first.verify] ?? first.verify} source this box
                 shares. Events tagged for this project come here.
               </p>
-              <CodeBox className="mt-3" name="tiffin.config.ts" code={shareSnippet(first.name)} />
+              <CodeBox className="mt-3" name="tiffin.config.ts" code={shareSnippet(first.name, project)} />
               <p className="mt-3">Or give the project its own address:</p>
               <CodeBox className="mt-3" name="tiffin.config.ts" code={OWN_SNIPPET} />
             </>
