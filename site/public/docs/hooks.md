@@ -99,6 +99,8 @@ Invoices, Subscriptions, Checkout Sessions, Products, Balance and Customers:
 
 ```bash
 tiffin hooks sources set-key payments --value "$(pbpaste)"   # rk_live_...
+# or copy a key a project already holds, without it leaving the box:
+tiffin hooks sources set-key payments --from-project shop --from-secret STRIPE_SECRET_KEY
 ```
 
 A source that isn't Stripe routes by `routeBy`, a dotted path in the event:
@@ -169,7 +171,7 @@ tiffin hooks sources list
 tiffin hooks sources create --name <name> --verify stripe|standard|github|hmac
 tiffin hooks sources delete <name>                    # refused while a project takes from it
 tiffin hooks sources set-secret <source> --value ...
-tiffin hooks sources set-key <source> --value ...     # Stripe sources
+tiffin hooks sources set-key <source> --value ...     # Stripe sources; or --from-project P --from-secret NAME
 tiffin hooks events list <source> [--status unrouted]
 tiffin hooks events show <id>
 tiffin hooks replay <id>
