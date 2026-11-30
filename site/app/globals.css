@@ -2323,7 +2323,32 @@ code {
 
 /* ---------- homepage, 2026-10 revamp ---------- */
 
-/* Plain facts under the hero. */
+.deploy-demo-grid {
+  display: grid;
+  gap: 28px;
+  align-items: center;
+}
+@media (min-width: 900px) {
+  .deploy-demo-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 56px;
+  }
+}
+.deploy-demo video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--rule-2);
+  border-radius: 12px;
+  background: var(--paper-sunk);
+}
+.deploy-demo figcaption {
+  margin-top: 10px;
+  color: var(--ink-3);
+  font-size: 0.92rem;
+}
+
+/* Plain facts under the demo. */
 .proof {
   border-top: 1px solid var(--rule);
   padding-block: 28px;
@@ -2581,15 +2606,13 @@ code {
   height: clamp(320px, 54svh, 640px);
   max-width: 78vw;
 }
-/* On a phone the tin packs right under the headline, where it's seen; the rest follows. */
+/* Keep the actions above the tin so they are reachable before the scroll animation starts. */
 @media (max-width: 720px) {
   .bb-stage {
-    order: 2;
     padding-top: 8px;
   }
   .bb-body {
-    order: 3;
-    padding-block: 12px 40px;
+    padding-bottom: 16px;
   }
   .bb-stage .ht {
     height: auto;

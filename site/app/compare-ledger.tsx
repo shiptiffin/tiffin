@@ -2,13 +2,13 @@
 
 // The two monthly bills for the same setup, side by side: the separate
 // services (lean or typical, the reader picks) against one ShipTiffin box.
-// Every price was read on the vendor's own pricing page on 2026-10-08.
-// Re-check each one, and the date in compare.tsx, before changing a number.
-// Our side: $19 a box ($12 founding), plus about $10 for the smallest
-// Hetzner server (cx23 $6.49 + IPv4 ~$0.60 + 40 GB volume ~$2.80, net, Hetzner
-// API 2026-10-08), billed by Hetzner. Keep in step with pricing.tsx.
+// The separate vendors' prices were read on 2026-10-08. Regional server
+// estimates share their source with the pricing page.
 
 import { useId, useState, type CSSProperties } from "react";
+import { money, monthlyCents } from "@/lib/cloud/money";
+import { regionalEstimate, regions, wholeDollars, type Region } from "@/lib/regional-pricing";
+import "./regional-pricing.css";
 
 type Mode = "lean" | "typical";
 
@@ -60,17 +60,11 @@ const LINES: Line[] = [
   },
 ];
 
-const PLAN = 19;
-const FOUNDING = 12;
-const SERVER = 10;
-const OURS = PLAN + SERVER;
-
 const total = (mode: Mode) => LINES.reduce((n, l) => n + l.usd[mode], 0);
 /** Typical leaves out usage billed on top, so it is a floor. */
 const OPEN_ENDED: Record<Mode, boolean> = { lean: false, typical: true };
 
 const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
-const roundTo10 = (n: number) => Math.round(n / 10) * 10;
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
   { id: "lean", label: "Lean", hint: "free tiers where they fit" },
@@ -79,38 +73,61 @@ const MODES: { id: Mode; label: string; hint: string }[] = [
 
 export function CompareLedger() {
   const [mode, setMode] = useState<Mode>("typical");
+  const [region, setRegion] = useState<Region>("EU");
   const name = useId();
+  const regionName = useId();
+  const estimate = regionalEstimate(region);
   const theirs = total(mode);
-  const diff = theirs - OURS;
+  const differenceCents = theirs * 100 - estimate.totalCents;
+  const difference = Math.abs(differenceCents);
   const plus = OPEN_ENDED[mode];
 
   return (
     <div className="ledger" data-mode={mode}>
-      <fieldset className="ledger-mode">
-        <legend className="ledger-mode-legend">Count the separate services at</legend>
-        <div className="seg" style={{ "--n": 2 } as CSSProperties}>
-          {MODES.map((m) => (
-            <label key={m.id} className="seg-opt">
-              <input
-                type="radio"
-                name={name}
-                value={m.id}
-                checked={mode === m.id}
-                onChange={() => setMode(m.id)}
-              />
-              <span>
-                <span className="ledger-mode-label">{m.label}</span>
-                <span className="sr-only">, </span>
-                <span className="ledger-mode-hint">{m.hint}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <div className="ledger-controls">
+        <fieldset className="ledger-mode">
+          <legend className="ledger-mode-legend">Hetzner server region</legend>
+          <div className="seg" style={{ "--n": regions.length } as CSSProperties}>
+            {regions.map((option) => (
+              <label key={option} className="seg-opt">
+                <input
+                  type="radio"
+                  name={regionName}
+                  value={option}
+                  checked={region === option}
+                  onChange={() => setRegion(option)}
+                />
+                <span>{option}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="ledger-mode">
+          <legend className="ledger-mode-legend">Count the separate services at</legend>
+          <div className="seg" style={{ "--n": MODES.length } as CSSProperties}>
+            {MODES.map((m) => (
+              <label key={m.id} className="seg-opt">
+                <input
+                  type="radio"
+                  name={name}
+                  value={m.id}
+                  checked={mode === m.id}
+                  onChange={() => setMode(m.id)}
+                />
+                <span>
+                  <span className="ledger-mode-label">{m.label}</span>
+                  <span className="sr-only">, </span>
+                  <span className="ledger-mode-hint">{m.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      </div>
 
       <table className="ledger-table">
         <caption className="sr-only">
-          The same setup a month: bought separately ({mode}) and with ShipTiffin
+          Monthly costs for separate services ({mode}) and ShipTiffin with a server in the {region}
         </caption>
         <colgroup>
           <col className="ledger-col-need" />
@@ -159,7 +176,7 @@ export function CompareLedger() {
             <td className="ledger-ours">
               <span className="ledger-cell">
                 <span className="ledger-what">ShipTiffin</span>
-                <span className="ledger-usd">{usd(PLAN)}</span>
+                <span className="ledger-usd">{money(monthlyCents(false))}</span>
               </span>
             </td>
           </tr>
@@ -173,10 +190,10 @@ export function CompareLedger() {
             </td>
             <td className="ledger-ours">
               <span className="ledger-cell">
-                <span className="ledger-what">Smallest server, billed by Hetzner</span>
+                <span className="ledger-what">Hetzner {estimate.type.toUpperCase()} in the {region}</span>
                 <span className="ledger-usd">
                   <span className="ledger-approx">about </span>
-                  {usd(SERVER)}
+                  {money(estimate.serverCents)}
                 </span>
               </span>
             </td>
@@ -195,25 +212,29 @@ export function CompareLedger() {
             <td className="ledger-ours">
               <span className="ledger-big">
                 <span className="ledger-about">about </span>
-                {usd(OURS)}
+                {wholeDollars(estimate.totalCents)}
               </span>
               <span className="ledger-sub">
-                {usd(FOUNDING + SERVER)} for the first 100 customers
+                About {wholeDollars(estimate.foundingCents)} for the first 100 customers
               </span>
             </td>
           </tr>
         </tfoot>
       </table>
 
-      <p className="ledger-diff" aria-live="polite">
-        <span className="ledger-diff-amount" key={`d-${mode}`}>
-          <span className="ledger-about">about </span>
-          {usd(diff)}
-        </span>
-        <span className="ledger-diff-text">
-          less a month with ShipTiffin{plus ? ", before usage charges" : ""}. About {usd(roundTo10(diff * 12))} a
-          year, and our fee stays the same as your traffic grows.
-        </span>
+      <p className="ledger-diff" aria-live="polite" aria-atomic="true">
+        {difference === 0 ? "Both options have the same estimated monthly cost." : (
+          <>
+            <span className="ledger-diff-amount" key={`d-${mode}-${region}`}>
+              <span className="ledger-about">about </span>{wholeDollars(difference)}
+            </span>
+            <span className="ledger-diff-text">
+              {differenceCents > 0 ? "less" : "more"} a month with ShipTiffin in the {region}
+              {plus ? ", before usage charges" : ""}. Over a year that&rsquo;s about {wholeDollars(difference * 12)}
+              {" "}{differenceCents > 0 ? "saved" : "extra"}.
+            </span>
+          </>
+        )}
       </p>
 
       <details className="ledger-how">
@@ -223,8 +244,10 @@ export function CompareLedger() {
             <li key={l.need}>{l.note}</li>
           ))}
           <li>
-            ShipTiffin is ${PLAN} a month per box, or ${FOUNDING} for the first 100 customers, locked for 24 months.
-            The server is the smallest Hetzner server (2 vCPU, 4 GB) with its IPv4 address and a 40 GB data volume, about ${SERVER} a month before VAT, billed by Hetzner to you.
+            The {region} estimate uses the {estimate.type.toUpperCase()} in {estimate.size.where} ({estimate.size.cpu},{" "}
+            {estimate.size.memory}) with IPv4 and a 40 GB data volume. Hetzner&rsquo;s estimated {money(estimate.serverCents)}
+            {" "}and ShipTiffin&rsquo;s {money(monthlyCents(false))} total {money(estimate.totalCents)} a month before tax.
+            Our first 100 customers pay {money(monthlyCents(true))} for management for 24 months.
           </li>
         </ul>
       </details>

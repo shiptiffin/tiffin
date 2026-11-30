@@ -1,0 +1,37 @@
+.ledger-controls {
+  display: grid;
+  gap: 16px 24px;
+  margin-bottom: 22px;
+}
+.ledger-controls .ledger-mode {
+  margin: 0;
+}
+@media (min-width: 720px) {
+  .ledger-controls {
+    grid-template-columns: minmax(12rem, 17rem) minmax(20rem, 30rem);
+  }
+}
+.regional-prices {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.regional-prices th,
+.regional-prices td {
+  padding: 10px 0;
+  text-align: right;
+  border-bottom: 1px solid var(--rule-2);
+}
+.regional-prices thead th,
+.regional-prices small {
+  color: var(--ink-3);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.regional-prices th:first-child {
+  text-align: left;
+}
+.regional-prices small {
+  display: block;
+}

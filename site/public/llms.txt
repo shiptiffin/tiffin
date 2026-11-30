@@ -2,7 +2,7 @@
 
 > ShipTiffin runs all your apps on one Linux server you own (a box), with a database, auth, KV, file storage, email, jobs, analytics, error tracking and backups already on it. People and their coding agents run it through one CLI (`tiffin`), one MCP server and one dashboard. A managed box is $19 a month per box plus the server at Hetzner; running Tiffin yourself is free (AGPL-3.0).
 
-Setting ShipTiffin up for someone? Follow [the setup steps](https://shiptiffin.com/agent-setup.md). Some steps only the person can do (signing in, paying, Hetzner credentials, adding a passkey, creating the first API key): stop and ask them at those points.
+Setting ShipTiffin up for someone? Follow [the setup steps](https://shiptiffin.com/agent-setup.md). Some steps only the person can do (signing in, connecting Hetzner, reviewing charges and paying, adding a passkey, creating the first API key): stop and ask them at those points.
 
 Every box serves an MCP server at `https://dashboard.<box domain>/mcp` (an API key from the dashboard's Settings › API keys, sent as `Authorization: Bearer <key>`) and its API description at `https://dashboard.<box domain>/v1/openapi.json`. The `tiffin` CLI reaches a box with `TIFFIN_URL` and `TIFFIN_TOKEN`; `tiffin <command> --help` lists every command and flag. Change a box only by plan, then apply with the plan's hash.
 

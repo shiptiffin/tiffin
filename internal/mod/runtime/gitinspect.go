@@ -71,17 +71,30 @@ func inspectGit(ctx context.Context, gs *gitSource) ([]RepoRoot, error) {
 	if _, err := fetchGit(ctx, gs, dir, io.Discard); err != nil {
 		return nil, err
 	}
+	return DetectAppRoots(dir)
+}
+
+// DetectAppRoots inspects a local directory with the same framework rules as
+// the GitHub importer. Dependencies and build output aren't app candidates.
+func DetectAppRoots(dir string) ([]RepoRoot, error) {
 	var tree []ghapp.TreeEntry
-	err = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if e.IsDir() && e.Name() == ".git" {
-			return filepath.SkipDir
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if e.IsDir() {
+			if rel != "." && skippedDir(rel) {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if e.Type().IsRegular() {
-			rel, _ := filepath.Rel(dir, p)
-			tree = append(tree, ghapp.TreeEntry{Path: filepath.ToSlash(rel), Type: "blob"})
+			tree = append(tree, ghapp.TreeEntry{Path: rel, Type: "blob"})
 		}
 		return nil
 	})

@@ -1,11 +1,11 @@
 {
   "agent-onboarding": {
-    "sha": "4c386cb292ee1785",
-    "updated": "2026-10-09"
+    "sha": "ca31daa1bb237d45",
+    "updated": "2026-11-30"
   },
   "quickstart": {
-    "sha": "35d604ccbcec2041",
-    "updated": "2026-10-09"
+    "sha": "33efacc9b68408fa",
+    "updated": "2026-11-30"
   },
   "concepts": {
     "sha": "f77d50d42ddad50e",
@@ -16,8 +16,8 @@
     "updated": "2026-10-09"
   },
   "managed": {
-    "sha": "94aaa96982c71ff0",
-    "updated": "2026-11-20"
+    "sha": "82e60f69a4781750",
+    "updated": "2026-11-30"
   },
   "limits": {
     "sha": "a889c20fab62691e",

@@ -9,16 +9,19 @@ Pick one way. All three give you the same box.
 
 ### Managed (recommended)
 
-Go to [shiptiffin.com/start](https://shiptiffin.com/start). Sign in, pay, and paste a
-Hetzner Cloud API token (make a new project for ShipTiffin in the Hetzner Cloud console,
-then Security → API tokens → Generate API token, **Read & Write**). Pick a name, a size and
-a place. ShipTiffin builds the box in **your own** Hetzner account in about five minutes,
-at `<name>.shiptiffin.app`. You install nothing for this.
+1. Sign in at [shiptiffin.com/start](https://shiptiffin.com/start). In the Hetzner Cloud
+   console, make a project for ShipTiffin and generate a **Read & Write** token under
+   **Security → API tokens**. Paste it into ShipTiffin and click **Check the key**.
+2. Name your box and pick an available server size and location. Add an SSH public key or
+   choose **Continue without SSH**, then select **Continue to payment**.
+3. Review both monthly charges. ShipTiffin costs $19 per box ($12 for the first 100
+   customers, locked for 24 months). Hetzner bills the displayed regional server price
+   separately. Pay through Stripe and keep the page open. Setup starts automatically and
+   your box is ready at `<name>.shiptiffin.app` in about five minutes.
 
-It costs $19 a month per box ($12 for the first 100 customers, locked for 24 months), plus
-the server, which Hetzner bills you for: about $10 a month before VAT for the smallest.
-You get updates, monitoring, encrypted off-server backups and support.
-[How managed boxes work](managed.md).
+The managed service includes updates, monitoring, encrypted off-server backups and support.
+[See EU and US pricing](https://shiptiffin.com/pricing#servers) or
+[read how managed boxes work](managed.md).
 
 When it's ready, click **Open your dashboard**. It signs you in once. Add a passkey in the
 dashboard's Settings: after that you sign in on the box itself.
@@ -122,7 +125,10 @@ tiffin init
 ```
 
 `tiffin init` writes `tiffin.config.ts`, plus `AGENTS.md` and an agent skill so your
-coding agent knows how to work with the box. The project is named after the folder:
+coding agent knows how to work with the box. Run it in the app’s folder so it can detect
+the framework. If it cannot identify the app, use `tiffin init --framework <name>`;
+`tiffin init --help` lists the choices. Empty folders get the Next.js starter configuration.
+The project is named after the folder:
 
 ```ts
 import { defineConfig } from "@shiptiffin/sdk";

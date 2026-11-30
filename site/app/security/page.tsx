@@ -15,7 +15,7 @@ export const metadata = pageMeta({
 });
 export const dynamic = "force-static";
 
-const UPDATED = "2026-10-10";
+const UPDATED = "2026-11-30";
 
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
@@ -132,7 +132,7 @@ export default function Security() {
             [
               "Your Hetzner key",
               <Partly key="a">Only during a job</Partly>,
-              "Sealed in your browser to our setup worker, used for setup (or a resize or delete), then forgotten. We keep a 12-character fingerprint so you can tell which key it was.",
+              "Our website encrypts the key for the worker handling your setup, resize or deletion. The worker clears it when the job ends. We keep a 12-character fingerprint so you can tell which key it was.",
             ],
             [
               "Your Hetzner login, password and billing",
@@ -199,9 +199,9 @@ export default function Security() {
               </p>,
             ],
             [
-              "Sealed in your browser",
+              "Encrypted for the setup worker",
               <p key="2">
-                The key stays in your browser until you click Create. The website then seals it to the setup
+                The key stays in browser memory between the initial check and the start of setup. When setup starts, the website seals it to the setup
                 worker&rsquo;s public key (X25519 and AES-256-GCM, bound to your box). The website can&rsquo;t open it;
                 only the worker can, a separate service whose secrets the website never sees.
               </p>,

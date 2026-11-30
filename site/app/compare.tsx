@@ -3,6 +3,8 @@
 // in compare-ledger.tsx; every price there was read on the vendor's own
 // pricing page on 2026-10-08. Re-check each one, and AS_OF, before changing it.
 import { CompareLedger } from "./compare-ledger";
+import Link from "next/link";
+import { HETZNER_READ } from "@/lib/regional-pricing";
 
 const AS_OF = "October 2026";
 
@@ -56,9 +58,8 @@ export function Compare() {
               {i < SOURCES.length - 2 ? ", " : i === SOURCES.length - 2 ? " and " : "."}
             </span>
           ))}{" "}
-          US dollars before tax, for one person. The Hetzner figure is for the smallest server (2 vCPU, 4 GB) with its
-          IPv4 address and a 40 GB data volume, and changes with Hetzner&rsquo;s prices. Email isn&rsquo;t counted on
-          either side: on ShipTiffin you send through your own provider too.
+          US dollars before tax, for one person. The <Link href="/pricing#servers">regional Hetzner estimates</Link>{" "}
+          include IPv4 and a 40 GB data volume at prices checked {HETZNER_READ}. Both options use your own email provider.
         </p>
 
         <div className="juggle">

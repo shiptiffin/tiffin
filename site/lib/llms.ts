@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { regionalTotals } from "./regional-pricing";
 
 export const SITE = "https://shiptiffin.com";
 
@@ -83,7 +84,7 @@ function index(): string {
     "",
     `> ${SUMMARY}`,
     "",
-    `Setting ShipTiffin up for someone? Follow [the setup steps](${SITE}/agent-setup.md). Some steps only the person can do (signing in, paying, Hetzner credentials, adding a passkey, creating the first API key): stop and ask them at those points.`,
+    `Setting ShipTiffin up for someone? Follow [the setup steps](${SITE}/agent-setup.md). Some steps only the person can do (signing in, connecting Hetzner, reviewing charges and paying, adding a passkey, creating the first API key): stop and ask them at those points.`,
     "",
     "Every box serves an MCP server at `https://dashboard.<box domain>/mcp` (an API key from the dashboard's Settings › API keys, sent as `Authorization: Bearer <key>`) and its API description at `https://dashboard.<box domain>/v1/openapi.json`. The `tiffin` CLI reaches a box with `TIFFIN_URL` and `TIFFIN_TOKEN`; `tiffin <command> --help` lists every command and flag. Change a box only by plan, then apply with the plan's hash.",
     "",
@@ -107,14 +108,16 @@ function home(): string {
     "",
     `> ${SUMMARY}`,
     "",
+    `Our own box has 35 configured projects on 4 vCPUs and 8 GB of RAM. [Watch a sample app deploy](${SITE}/#deploy-demo).`,
+    "",
     "## If you are an agent setting this up for someone",
     "",
-    `Follow ${SITE}/agent-setup.md. Some steps only the person can do (signing in, paying, Hetzner credentials, adding a passkey, creating the first API key): stop and ask them at those points. Never ask for passwords or card details.`,
+    `Follow ${SITE}/agent-setup.md. Some steps only the person can do (signing in, connecting Hetzner, reviewing charges and paying, adding a passkey, creating the first API key): stop and ask them at those points. Never ask for passwords or card details.`,
     "",
     "## Price",
     "",
     "- Managed: $19 a month per box ($12 for the first 100 customers, locked for 24 months), monthly, 14-day money-back. No usage charges, seats or per-project fees.",
-    "- The server is billed by Hetzner to the person, at Hetzner's prices: about $10 a month before VAT for the smallest (2 vCPU, 4 GB, IPv4, 40 GB data volume).",
+    `- At the standard $19 fee, our entry-level examples total ${regionalTotals} before tax, including IPv4 and a 40 GB data volume. [See regional estimates](${SITE}/pricing#servers). Setup shows available sizes at your Hetzner account’s prices before payment.`,
     "- Self-hosted: free. The software is open source (AGPL-3.0) at https://github.com/shiptiffin/tiffin.",
     "",
     "## What is on a box",

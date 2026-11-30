@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -35,6 +36,7 @@ import (
 	tmcp "github.com/shiptiffin/tiffin/internal/mcp"
 	authmod "github.com/shiptiffin/tiffin/internal/mod/auth"
 	"github.com/shiptiffin/tiffin/internal/mod/hooks"
+	"github.com/shiptiffin/tiffin/internal/mod/runtime"
 	"github.com/shiptiffin/tiffin/internal/mod/runtime/vercelcfg"
 	"github.com/shiptiffin/tiffin/internal/passkeys"
 	"github.com/shiptiffin/tiffin/internal/platform"
@@ -279,7 +281,7 @@ export default defineConfig({
   project: %q,
   sleepAfter: "24h", // unused for a day: its apps stop, and the next request wakes them
   apps: {
-    web: { framework: "next" },
+    web: { %s },
   },
   services: {
     postgres: {},
@@ -288,7 +290,7 @@ export default defineConfig({
 `
 
 func (a *app) initCmd() *cobra.Command {
-	var project string
+	var project, framework string
 	cmd := &cobra.Command{
 		Use:   "init [dir]",
 		Short: "Write a starter tiffin.config.ts",
@@ -306,7 +308,24 @@ func (a *app) initCmd() *cobra.Command {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(path, fmt.Appendf(nil, configTemplate, project), 0o644); err != nil {
+			app, err := initApp(dir, framework)
+			if err != nil {
+				return err
+			}
+			// Check the package before writing the scaffold so a failed init can
+			// be retried after correcting package.json.
+			sdk, err := sdkpkg.Add(dir)
+			switch {
+			case errors.Is(err, sdkpkg.ErrNoPackageJSON):
+				sdk = nil
+			case err != nil:
+				return err
+			}
+			settings := fmt.Sprintf("framework: %q", app.Framework)
+			if app.Builder != "" {
+				settings += fmt.Sprintf(", builder: %q", app.Builder)
+			}
+			if err := os.WriteFile(path, fmt.Appendf(nil, configTemplate, project, settings), 0o644); err != nil {
 				return err
 			}
 			// Teach the agents that will work here how to work here: Claude Code
@@ -331,15 +350,8 @@ func (a *app) initCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// Vendor the SDK into an app that has a package.json (unless it installs it from npm).
-			sdk, err := sdkpkg.Add(dir)
-			switch {
-			case errors.Is(err, sdkpkg.ErrNoPackageJSON):
-				sdk = nil
-			case err != nil:
-				return err
-			}
 			if a.tty() {
+				fmt.Fprintln(a.io.Out, app.Why)
 				fmt.Fprintf(a.io.Out, "Wrote %s, AGENTS.md and the Tiffin agent skill for project %q.\n", path, project)
 				if claudeMD != "" {
 					fmt.Fprintf(a.io.Out, "Added @AGENTS.md to %s, so Claude Code reads AGENTS.md too.\n", claudeMD)
@@ -354,7 +366,7 @@ func (a *app) initCmd() *cobra.Command {
 				}
 				fmt.Fprintln(a.io.Out, "Next: tiffin plan")
 			} else {
-				out := map[string]any{"path": path, "project": project}
+				out := map[string]any{"path": path, "project": project, "framework": app.Framework}
 				if claudeMD != "" {
 					out["claudeMd"] = claudeMD
 				}
@@ -367,7 +379,58 @@ func (a *app) initCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", "project slug (default: the directory name)")
+	cmd.Flags().StringVar(&framework, "framework", "", "framework to use instead of detecting it ("+strings.Join(initFrameworks, ", ")+")")
 	return cmd
+}
+
+var initFrameworks = []string{"next", "hono", "bun", "static", "astro", "fastapi", "python"}
+
+func initApp(dir, framework string) (runtime.RepoRoot, error) {
+	if framework != "" {
+		if !slices.Contains(initFrameworks, framework) {
+			return runtime.RepoRoot{}, &exitError{ExitInvalid, "choose a --framework from: " + strings.Join(initFrameworks, ", ")}
+		}
+		return runtime.RepoRoot{Framework: framework, Why: "Using framework " + framework + "."}, nil
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return runtime.RepoRoot{}, err
+	}
+	roots, err := runtime.DetectAppRoots(dir)
+	if err != nil {
+		return runtime.RepoRoot{}, err
+	}
+	var folders []string
+	for _, root := range roots {
+		switch {
+		case root.Path != "":
+			if !root.Workspace {
+				folders = append(folders, root.Path)
+			}
+		case root.Workspace:
+			continue
+		case root.Unsupported != "":
+			return runtime.RepoRoot{}, &exitError{ExitInvalid, root.Why + ". To configure a custom build, choose --framework explicitly."}
+		default:
+			return root, nil
+		}
+	}
+	if len(folders) > 0 {
+		return runtime.RepoRoot{}, &exitError{ExitInvalid, "run tiffin init in an app folder: " + strings.Join(folders, ", ")}
+	}
+	// Empty or documentation-only repositories can still scaffold a Next.js
+	// starter. For an unrecognized app, ask before writing a config for it.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return runtime.RepoRoot{}, err
+	}
+	for _, entry := range entries {
+		name := strings.ToLower(entry.Name())
+		if !strings.HasPrefix(name, ".") && !strings.HasSuffix(name, ".md") && name != "license" && name != "readme" {
+			return runtime.RepoRoot{}, &exitError{ExitInvalid, "could not detect an app in this folder. Run tiffin init in the app's folder or choose --framework (" + strings.Join(initFrameworks, ", ") + ")."}
+		}
+	}
+	return runtime.RepoRoot{Framework: string(manifest.FrameworkNext), Why: "Starting a new Next.js app in this folder."}, nil
 }
 
 // importAgents makes the project's CLAUDE.md import AGENTS.md: Claude Code

@@ -2,9 +2,9 @@
 // directly. Founding price for the first 100 customers, locked for 24 months.
 // Monthly only at launch. Keep in step with the FAQ, the comparison and the terms.
 import Link from "next/link";
-
-const PRICE = "$19";
-const FOUNDING = "$12";
+import { money, monthlyCents } from "@/lib/cloud/money";
+import { HETZNER_READ, regionalEstimate, regions } from "@/lib/regional-pricing";
+import "./regional-pricing.css";
 
 /** What our fee pays for. Keep these true to what's built (docs/guide). */
 const INCLUDED = [
@@ -53,11 +53,11 @@ export function Pricing() {
           <div className="plan plan-featured price2-main">
             <h3 className="plan-name">ShipTiffin</h3>
             <p className="plan-price">
-              <span className="plan-amount">{PRICE}</span>
+              <span className="plan-amount">{money(monthlyCents(false))}</span>
               <span className="plan-per">/month per box</span>
             </p>
             <p className="plan-founding">
-              <strong>{FOUNDING}/month</strong> for our first 100 customers, locked for 24 months.
+              <strong>{money(monthlyCents(true))}/month</strong> for our first 100 customers, locked for 24 months.
             </p>
             <div className="price2-lists">
               <div>
@@ -83,20 +83,30 @@ export function Pricing() {
           </div>
 
           <div className="plan price2-server">
-            <h3 className="plan-name">Your server, from Hetzner</h3>
-            <p className="plan-price">
-              <span className="plan-amount">~$10</span>
-              <span className="plan-per">/month</span>
-            </p>
-            <p className="plan-yearly">
-              For the smallest server (2 vCPU, 4 GB of memory), with its IPv4 address and a 40 GB data volume, before
-              VAT.
-            </p>
+            <h3 className="plan-name">Your monthly total by region</h3>
+            <table className="regional-prices">
+              <caption className="sr-only">Monthly estimates in US dollars before tax, including the standard ShipTiffin fee</caption>
+              <thead>
+                <tr><th scope="col">Region</th><th scope="col">Hetzner</th><th scope="col">With ShipTiffin</th></tr>
+              </thead>
+              <tbody>
+                {regions.map((region) => {
+                  const estimate = regionalEstimate(region);
+                  return (
+                    <tr key={region}>
+                      <th scope="row">{region} <small>{estimate.type.toUpperCase()}</small></th>
+                      <td>{money(estimate.serverCents)}</td>
+                      <td><strong>{money(estimate.totalCents)}</strong></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
             <p className="price2-text">
-              Billed by Hetzner to you, in your own account, at their prices. A small server fits about 3&ndash;5
-              small apps; move to a bigger one in a click when you need more room, and pay Hetzner&rsquo;s price for
-              that size.
+              Each example includes 4 GB of memory, an IPv4 address and a 40 GB data volume. The total includes
+              our standard {money(monthlyCents(false))} fee. Prices are in US dollars before tax, estimated {HETZNER_READ}.
             </p>
+            <p className="price2-text"><Link href="/pricing#servers">See server sizes and price sources</Link></p>
           </div>
         </div>
 

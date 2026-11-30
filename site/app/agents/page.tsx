@@ -18,7 +18,7 @@ export const metadata = pageMeta({
 });
 export const dynamic = "force-static";
 
-const UPDATED = "2026-10-10";
+const UPDATED = "2026-11-30";
 
 /* The setup prompt, generated from docs/guide/agent-onboarding.md (site/lib/llms.ts). */
 const PROMPT = readFileSync(join(process.cwd(), "public", "agent-setup.md"), "utf8");
@@ -56,11 +56,11 @@ const CLI = ["export TIFFIN_URL=https://dashboard.<box domain>", "export TIFFIN_
 /* From the prompt's [Me] steps and the "What only you can do, and why" table. */
 const ONLY_YOU: [string, string][] = [
   ["Sign in at shiptiffin.com", "It is your account, and the sign-in arrives in your inbox or your Google or GitHub account."],
-  ["Pay", "A payment is yours to make."],
   [
     "Make the Hetzner project and token",
     "It needs your Hetzner login. The token goes into the ShipTiffin page (managed) or a file (self-hosted), never into the chat: it can create servers on your bill.",
   ],
+  ["Review the two monthly charges and pay", "You choose the server and authorize payment."],
   ["Add a passkey", "A passkey lives on your device and needs your fingerprint, face or security key."],
   [
     "Create the first API key",
@@ -192,12 +192,16 @@ export default function Agents() {
             <h3 className="agents-h3">Where it stops for you</h3>
             <ul className="agent-yours">
               <li>
-                <strong>Sign in and pay</strong>
-                <span>Your account, your card.</span>
+                <strong>Sign in</strong>
+                <span>Use your email, Google or GitHub account.</span>
               </li>
               <li>
                 <strong>Hetzner key</strong>
                 <span>Into our page or a file, never into the chat.</span>
+              </li>
+              <li>
+                <strong>Choose your server and pay</strong>
+                <span>Review the server price in your region and the ShipTiffin subscription.</span>
               </li>
               <li>
                 <strong>A passkey</strong>
@@ -205,7 +209,7 @@ export default function Agents() {
               </li>
               <li>
                 <strong>The agent&rsquo;s key</strong>
-                <span>You create it in the dashboard and hand it over.</span>
+                <span>You create it in the dashboard and configure it on your computer.</span>
               </li>
               <li>
                 <strong>Money</strong>

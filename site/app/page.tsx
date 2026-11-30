@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Link from "next/link";
 import { ENTITY, jsonLd, pageMeta } from "@/lib/meta";
+import { regionalServers, regionalTotals } from "@/lib/regional-pricing";
 import { AgentSetup } from "./agent-setup";
 import { Art } from "./art";
-import { CopyPrompt } from "./copy-prompt";
+import { WatchDeploy } from "./watch-deploy";
 import { HeroTin } from "./hero-tin";
 import { Compare } from "./compare";
 import { Pricing } from "./pricing";
@@ -12,7 +13,7 @@ import { Pricing } from "./pricing";
 export const metadata = pageMeta({
   title: "ShipTiffin: host all your apps on your own Hetzner server",
   description:
-    "Run all your apps on one server in your Hetzner account, with Postgres, auth, files, jobs, analytics and backups built in. $19 a month, no usage bills.",
+    "Run your apps on one server in your Hetzner account, with Postgres, auth, jobs and backups. Watch a deployment and compare managed pricing in the EU and US.",
   path: "/",
   absoluteTitle: true,
 });
@@ -90,7 +91,8 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     a: (
       <p>
         Two bills. ShipTiffin is $19 a month per box ($12 for our first 100 customers, locked for 24 months). Your
-        server is billed by Hetzner, to you, at their prices: the smallest is about $10 a month before VAT, with its IPv4 address and a 40 GB data volume. Our fee
+        server is billed directly by Hetzner. Our smallest listed configurations cost {regionalServers} before tax,
+        including IPv4 and a 40 GB data volume. Our fee
         never changes with traffic: there are no usage charges, seats or per-project fees from us. Hetzner&rsquo;s
         price includes 20 TB of traffic a month in Europe (at least 1 TB in the US); past that, Hetzner charges
         for the extra.
@@ -234,7 +236,7 @@ const ACT = [
   ["Open it up.", "One server in your own Hetzner account, already packed with what every app needs."],
   ["Everything an app needs.", "Postgres, KV, files, sign-in, email, jobs, analytics, search and domains, set up for each project when you ask."],
   ["Every project gets a limit.", "A project that gets busy is held at its limit. The others keep running, and nothing is billed by usage."],
-  ["Packed. One box, one price.", "$19 a month per box, plus about $10 for the server at Hetzner."],
+  ["Ready to deploy.", `The standard plan and server together cost ${regionalTotals} before tax.`],
 ] as const;
 
 /* Plain facts under the hero, each true today. */
@@ -272,10 +274,11 @@ const PROMPT = readFileSync(join(process.cwd(), "public", "agent-setup.md"), "ut
 
 /* What the agent stops and asks for, from the prompt's [Me] steps. */
 const YOURS = [
-  ["Sign in and pay", "It's your account and your card."],
-  ["Your Hetzner key", "You paste it into our page, never into the chat."],
+  ["Your account", "Sign in with your email, Google or GitHub."],
+  ["Your Hetzner key", "Paste it into the setup page to see available servers."],
+  ["Your server and payment", "Choose a size and location, review both bills, then pay."],
   ["A passkey", "It lives on your device."],
-  ["The agent's key", "You create it in your dashboard and hand it over."],
+  ["The agent's key", "Create it in your dashboard and configure it locally in your agent."],
 ] as const;
 
 export default function Home() {
@@ -286,7 +289,7 @@ export default function Home() {
         <div className="bb">
         <div className="wrap bb-copy bb-head">
           <h1 id="bb-title" className="bb-title">
-            All your apps. <span className="hero-mark">One box.</span> One price.
+            All your apps. <span className="hero-mark">One box.</span>
           </h1>
         </div>
         <div className="wrap bb-copy bb-body">
@@ -298,11 +301,11 @@ export default function Home() {
             <Link className="btn btn-primary" href="/start">
               Get started
             </Link>
-            <CopyPrompt />
+            <WatchDeploy />
           </div>
           <p className="bb-fine">
-            $19 a month per box, plus about $10 for the server at Hetzner. No usage bills. Open source:{" "}
-            <Link href="/open-source">run it yourself</Link> for free.
+            With the server, the standard plan costs {regionalTotals} before tax.{" "}
+            <Link href="/pricing#servers">See server sizes</Link> or <Link href="/open-source">self-host for free</Link>.
           </p>
         </div>
         <div className="bb-stage">
@@ -323,6 +326,36 @@ export default function Home() {
         <div className="bb-rail" aria-hidden="true">
           <span />
         </div>
+        </div>
+      </section>
+
+      <section id="deploy-demo" className="band" aria-labelledby="portfolio-title">
+        <div className="wrap deploy-demo-grid">
+          <div>
+            <h2 id="portfolio-title" className="h2">35 projects on one server.</h2>
+            <p className="section-sub">
+              We configured them on our own Hetzner box with 4 vCPUs and 8 GB of RAM.
+              Yours could host a storefront, an internal dashboard and a job that sends a report each morning.
+            </p>
+          </div>
+          <figure className="deploy-demo">
+            <video
+              aria-label="Watch a sample blog deployment"
+              aria-describedby="deploy-caption"
+              controls
+              playsInline
+              preload="none"
+              poster="/demo/deploy.webp"
+              width={1920}
+              height={1080}
+            >
+              <source src="/demo/deploy.mp4" type="video/mp4" />
+              <a href="/demo/deploy.mp4">Download the deployment video</a>
+            </video>
+            <figcaption id="deploy-caption">
+              A sample blog deploys in the dashboard. Watch the build log, the health check and the updated site. 32 seconds, silent.
+            </figcaption>
+          </figure>
         </div>
       </section>
 
@@ -414,7 +447,8 @@ export default function Home() {
               <li>
                 <h3>Paste a Hetzner key.</h3>
                 <p>
-                  Make a Hetzner Cloud project just for ShipTiffin, create an API key for it, and paste it in.
+                  Sign in, then paste an API key from a dedicated Hetzner Cloud project. Pick a server size and
+                  location, review the price, and pay.
                 </p>
               </li>
               <li>

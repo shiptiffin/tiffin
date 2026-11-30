@@ -159,7 +159,7 @@ export default function CompareSupabase() {
       <Section
         id="cost"
         title="What 1, 5 and 20 projects cost"
-        sub="Each project with its own database. A month in US dollars before tax. The ShipTiffin column also hosts the apps."
+        sub="Each project has its own database. Monthly costs are in US dollars before tax. The ShipTiffin examples use EU servers and include app hosting."
         tone="sunk"
       >
         <FactTable

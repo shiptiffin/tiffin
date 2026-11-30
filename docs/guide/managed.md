@@ -32,7 +32,8 @@ A box made with `tiffin up` is not managed and none of this runs on it.
    and you never reach payment.
 3. **Choose.** A name (your address is `<name>.shiptiffin.app`), a size and a place. We
    suggest `cx23` in the first EU location that has stock, then `cax11`, `cx33` and
-   `cax21`; US locations offer CPX sizes. Each comes with a 40 GB data volume.
+   `cax21`; US locations offer CPX sizes. Each comes with a 40 GB data volume. Add an SSH public key or
+   choose **Continue without SSH**, then select **Continue to payment**.
 4. **Pay.** One subscription per box, by card, in Stripe's payment form inside the same
    page. The page is never left, so the token it holds in memory is still there when the
    payment goes through, and setup starts at once. A second payment for the same box (two
@@ -61,8 +62,8 @@ and your coding agent with an API key: see
 
 ## Your Hetzner key
 
-- **Used for one job, then forgotten.** The key stays in your browser until you click
-  Create. The website then seals it to the setup worker's public key (X25519 with a fresh
+- **Used for one job, then forgotten.** The key stays in browser memory between the initial check and
+  the start of setup. When setup starts, the website seals it to the setup worker's public key (X25519 with a fresh
   key per value, AES-256-GCM, bound to your box so it opens nowhere else): the website
   itself can't open it. Only the worker can, a separate service whose secrets the website
   never sees. The worker clears it when the job ends, whether setup worked or not;

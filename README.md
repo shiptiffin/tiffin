@@ -36,15 +36,16 @@
 A few small apps usually means five services and five bills. Four small Next.js apps, each
 with a database and sign-in, plus a cache, error tracking and analytics, cost about
 **$130 a month** bought separately (Vercel Pro, Supabase Pro, Upstash, Sentry Team and
-Plausible, at their own published prices in October 2026). The same setup on one ShipTiffin
-box is about **$29**: $19 for the managed service plus about $10 for the smallest Hetzner
-server. Run it yourself and you pay only for the server.
+Plausible, at their own published prices in October 2026). At the standard $19 managed fee, the smallest listed
+ShipTiffin box comes to about **$29 a month in Europe or $60 in the US** before tax,
+including the Hetzner server. [See the regional prices](https://shiptiffin.com/pricing#servers).
+Run it yourself and you pay only for the server.
 
 You also stop juggling: one dashboard instead of five, no keys to copy between services, and
 your data in one place you control. Each project gets a hard limit on CPU, memory and its
 share of the database, so a busy app can't slow the others or grow the bill.
 
-One small app on a free tier can cost less. ShipTiffin pays off from the second app.
+Your savings depend on the region and the services you already pay for.
 
 ## Get started
 
@@ -52,15 +53,14 @@ Three ways to run it. Pick one.
 
 ### 1. Managed: ready in about 5 minutes
 
-Go to **[shiptiffin.com/start](https://shiptiffin.com/start?utm_source=github&utm_medium=readme)**, sign in, pay, and paste a
-Hetzner Cloud API key. ShipTiffin builds the box in **your own** Hetzner account; the page
-shows each step live. The key is used for that job and then forgotten, and every call made
-with it is listed in your account. When it's ready, **Open your dashboard** signs you in.
-Nothing to install.
+Sign in at **[shiptiffin.com/start](https://shiptiffin.com/start?utm_source=github&utm_medium=readme)**.
+Connect a Read & Write API token from a dedicated Hetzner project, then choose a box name,
+server size, location and SSH access. Review both monthly charges and pay through Stripe.
+Keep the page open as ShipTiffin builds the box in **your own** Hetzner account. The key is
+used for that job and then forgotten. When setup finishes, click **Open your dashboard**.
 
-- **$19 a month per box** ($12 for the first 100 customers, locked for 24 months), plus the
-  server, which Hetzner bills you for: about $10 a month before VAT for the smallest, with
-  its IPv4 address and a 40 GB data volume.
+- **$19 a month per box** ($12 for the first 100 customers, locked for 24 months).
+  Hetzner bills the selected server, IPv4 address and 40 GB data volume separately.
 - You get updates, monitoring from outside the box, encrypted off-server backups every 6
   hours (kept 30 days, with a key only you hold), a free `name.shiptiffin.app` address,
   resizing from your account and support by email.
@@ -120,7 +120,7 @@ every push deploys, and every pull request gets a preview. Or from your app's fo
 
 ```bash
 cd hello
-tiffin init                                     # tiffin.config.ts, AGENTS.md and an agent skill
+tiffin init                                     # detect the framework and write the project config
 tiffin plan                                     # every step, its risk and why
 tiffin apply --confirm <hash> -m "Set up hello"
 tiffin deploy                                   # live at https://hello.<box domain>
@@ -180,7 +180,8 @@ codex mcp add tiffin --url https://dashboard.<box domain>/mcp --bearer-token-env
 On the computer that ran `tiffin up` there is no key to make: `claude mcp add --scope user tiffin -- tiffin mcp`,
 or `codex mcp add tiffin -- tiffin mcp`.
 
-In each app's folder, `tiffin init` writes `AGENTS.md` (Codex and Claude Code both read it)
+If `tiffin init` cannot identify the framework in an app’s folder, select one with
+`tiffin init --framework <name>` (see `tiffin init --help`). It also writes `AGENTS.md` (Codex and Claude Code both read it)
 and a tiffin skill for each agent (`.claude/skills/tiffin` and `.agents/skills/tiffin`).
 Codex's sandbox blocks network by default, so approve `tiffin` commands when it asks, or
 set `network_access = true` under `[sandbox_workspace_write]` in `~/.codex/config.toml`.

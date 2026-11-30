@@ -11,7 +11,7 @@ import { Code, GuideLd, MoreGuides, Step, Toc } from "../guide-parts";
 export const dynamic = "force-static";
 
 const SLUG = "deploy-nextjs-to-hetzner";
-const UPDATED = "2026-10-10";
+const UPDATED = "2026-11-30";
 
 export const metadata = pageMeta({
   title: "Deploy Next.js to Hetzner, with Postgres, auth and HTTPS",
@@ -143,8 +143,7 @@ export default function DeployNextToHetzner() {
                 </li>
               </ul>
               <p>
-                The server is billed by Hetzner to you. The smallest size a box uses came to about $10 a month before VAT
-                on 10 October 2026, with its IPv4 address and a 40 GB data volume; see{" "}
+                Hetzner bills you directly. Compare the EU and US estimates, including IPv4 and a 40 GB data volume, in the{" "}
                 <Link href="/pricing#servers">server sizes and prices</Link>.
               </p>
             </Step>
@@ -163,8 +162,9 @@ export default function DeployNextToHetzner() {
                       Generate API token, with <strong>Read &amp; Write</strong>.
                     </li>
                     <li>
-                      Go to <Link href="/start">shiptiffin.com/start</Link>. Sign in, pay, and paste the token. Pick a
-                      name, a size and a place.
+                      Sign in at <Link href="/start">shiptiffin.com/start</Link>, paste the token and click <strong>Check the key</strong>.
+                      Choose a name, size, location and SSH access, then click <strong>Continue to payment</strong>.
+                      Review the monthly subscription and Hetzner charges, pay through Stripe and keep the page open.
                     </li>
                     <li>
                       The box is built in your Hetzner account in about five minutes, at{" "}

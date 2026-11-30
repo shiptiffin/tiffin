@@ -497,7 +497,7 @@
 }
 
 @supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
+  @media (prefers-reduced-motion: no-preference) and (min-height: 520px) {
     .bb-track {
       height: 400svh;
       view-timeline: --bb block;

@@ -62,7 +62,7 @@ export default function CompareVercel() {
           <p>
             On Vercel, each app adds to the bill: Vercel Pro plus a database project per app, plus usage. On ShipTiffin,
             every app and its Postgres, sign-in, files, KV, jobs, analytics and error tracking run on one server in your own
-            Hetzner account, for ${FEE} a month plus the server. For 20 small apps that is about ${FEE + BOXES.cx43.total}{" "}
+            Hetzner account, for ${FEE} a month plus the server. On our EU example for 20 small apps that is about ${FEE + BOXES.cx43.total}{" "}
             against about ${theirs(20)}.
           </p>
           <p>
@@ -136,7 +136,7 @@ export default function CompareVercel() {
       <Section
         id="cost"
         title="What 1, 5 and 20 small apps cost"
-        sub="A small Next.js app with its own database and sign-in, plus error tracking, a month in US dollars before tax."
+        sub="Monthly costs in US dollars before tax for small Next.js apps with a database, sign-in and error tracking. The ShipTiffin examples use EU servers."
         tone="sunk"
       >
         <FactTable

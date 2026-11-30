@@ -148,7 +148,7 @@ export default function CompareCoolify() {
       >
         <div className="compare-prose">
           <p>
-            On the smallest server, ShipTiffin is ${FEE} plus about ${BOXES.cx23.total} to Hetzner: about $
+            On an EU CX23 server, ShipTiffin is ${FEE} plus about ${BOXES.cx23.total} to Hetzner: about $
             {FEE + BOXES.cx23.total} a month. Coolify Cloud on the same server is about ${5 + BOXES.cx23.total}. Self-hosted
             Coolify is just the server, though Coolify itself needs 2 CPU cores and 2 GB of memory to run (
             <Src href={SRC.coolifyInstall}>its install docs</Src>, read {READ}).

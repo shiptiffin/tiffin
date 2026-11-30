@@ -198,6 +198,91 @@ func TestInitWritesAWorkingConfig(t *testing.T) {
 	}
 }
 
+func TestInitDetectsFramework(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, contents, framework, builder string
+	}{
+		{"html", "index.html", "<h1>Hello</h1>", "static", ""},
+		{"vite", "package.json", `{"devDependencies":{"vite":"7"},"scripts":{"build":"vite build"}}`, "static", ""},
+		{"next", "package.json", `{"dependencies":{"next":"16"}}`, "next", ""},
+		{"hono", "package.json", `{"dependencies":{"hono":"4"}}`, "hono", ""},
+		{"fastapi", "requirements.txt", "fastapi>=0.118\n", "fastapi", ""},
+		{"docker", "Dockerfile", "FROM scratch\n", "bun", "dockerfile"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.contents), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			code, out, _ := run(t, newEnv(t), "init", dir)
+			if code != ExitOK || decode(t, out)["framework"] != tc.framework {
+				t.Fatalf("init: %d %s", code, out)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "tiffin.config.ts"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := string(raw)
+			if !strings.Contains(cfg, fmt.Sprintf("framework: %q", tc.framework)) || (tc.builder != "" && !strings.Contains(cfg, fmt.Sprintf("builder: %q", tc.builder))) {
+				t.Fatalf("unexpected config: %s", cfg)
+			}
+		})
+	}
+}
+
+func TestInitRequiresAChoiceForUnknownApps(t *testing.T) {
+	for _, tc := range []struct{ path, contents, hint string }{
+		{"main.go", "package main", "--framework"},
+		{"package.json", `{"dependencies":{"@solidjs/start":"1"}}`, "SolidStart"},
+		{"apps/web/index.html", "hi", "apps/web"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, tc.path)
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(tc.contents), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env := newEnv(t)
+			code, out, _ := run(t, env, "init", dir)
+			if code != ExitInvalid || !strings.Contains(string(out), tc.hint) {
+				t.Fatalf("init: %d %s", code, out)
+			}
+			code, out, _ = run(t, env, "init", dir, "--framework", "bogus")
+			if code != ExitInvalid || !strings.Contains(string(out), "--framework") {
+				t.Fatalf("invalid framework: %d %s", code, out)
+			}
+			code, out, _ = run(t, env, "init", dir, "--framework", "bun")
+			if code != ExitOK || decode(t, out)["framework"] != "bun" {
+				t.Fatalf("init with an explicit framework: %d %s", code, out)
+			}
+		})
+	}
+}
+
+func TestInitCanRetryAfterInvalidPackage(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "package.json")
+	if err := os.WriteFile(pkg, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := newEnv(t)
+	if code, out, _ := run(t, env, "init", dir); code == ExitOK || !strings.Contains(string(out), "package.json") {
+		t.Fatalf("invalid package: %d %s", code, out)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("init left a partial scaffold: %v, %v", entries, err)
+	}
+	if err := os.WriteFile(pkg, []byte(`{"dependencies":{"hono":"4"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := run(t, env, "init", dir); code != ExitOK || decode(t, out)["framework"] != "hono" {
+		t.Fatalf("retry: %d %s", code, out)
+	}
+}
+
 // A project with its own CLAUDE.md gets one line importing AGENTS.md, once;
 // its own files are never overwritten.
 func TestInitImportsAgentsIntoClaudeMD(t *testing.T) {

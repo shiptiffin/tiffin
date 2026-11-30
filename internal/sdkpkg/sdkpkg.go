@@ -131,8 +131,15 @@ func Add(dir string) (*Added, error) {
 	} else if err != nil {
 		return nil, err
 	}
+	if !json.Valid(raw) {
+		return nil, errors.New("package.json contains invalid JSON")
+	}
 	if spec := dependency(raw, p.Name); spec != "" && !strings.HasPrefix(spec, "file:") {
 		return &Added{FromNPM: spec}, nil
+	}
+	raw, err = setDependency(raw, p.Name, p.Spec())
+	if err != nil {
+		return nil, fmt.Errorf("package.json: %w", err)
 	}
 	tgz, err := p.Tarball()
 	if err != nil {
@@ -155,9 +162,6 @@ func Add(dir string) (*Added, error) {
 		return nil, err
 	}
 	out.Files = append(out.Files, "vendor/"+p.File())
-	if raw, err = setDependency(raw, p.Name, p.Spec()); err != nil {
-		return nil, fmt.Errorf("package.json: %w", err)
-	}
 	out.Deps = append(out.Deps, p.Name+"@"+p.Spec())
 	if err := os.WriteFile(pj, raw, 0o644); err != nil {
 		return nil, err

@@ -3,14 +3,10 @@
 // the homepage's own components (../pricing.tsx, ../compare.tsx), so the two pages can't
 // drift apart. Keep every fact here in step with the homepage FAQ, docs/guide/managed.md
 // and the terms.
-//
-// Hetzner prices: read on hetzner.com on 2026-10-10 in US dollars, before VAT, with the
-// primary IPv4 address included (Hetzner's cards say "Price incl. IPv4"). The 40 GB
-// volume (about $2.80) is from Hetzner's API price list on 2026-10-08, as in
-// compare-ledger.tsx: hetzner.com doesn't print volume prices. Re-check both, and
-// HETZNER_READ, before changing a number.
 import Link from "next/link";
+import { money } from "@/lib/cloud/money";
 import { pageMeta } from "@/lib/meta";
+import { HETZNER_READ, regionalServers, regionalTotals, SERVER_SIZES, VOLUME_CENTS } from "@/lib/regional-pricing";
 import { Answer, CtaBand, Faq, FactTable, No, PageHead, Partly, Points, Section, Yes } from "../kit";
 import { Compare } from "../compare";
 import { Pricing } from "../pricing";
@@ -19,30 +15,17 @@ import "./pricing-page.css";
 export const dynamic = "force-static";
 
 export const metadata = pageMeta({
-  title: "Pricing: $19 a box, no usage bills",
+  title: "Pricing for a managed box in the EU or US",
   description:
-    "ShipTiffin is $19 a month per box, plus your Hetzner server at Hetzner's prices (about $10 for the smallest). No usage charges, seats or project fees.",
+    `A managed ShipTiffin box and its Hetzner server cost ${regionalTotals} before tax. Compare regional server sizes and the founding offer.`,
   path: "/pricing",
 });
 
-const UPDATED = "2026-10-10";
-const HETZNER_READ = "10 October 2026";
-const VOLUME = 2.8;
+const UPDATED = "2026-11-30";
 
 const HZ_EU = "https://www.hetzner.com/cloud/cost-optimized/";
 const HZ_US = "https://www.hetzner.com/cloud/regular-performance/";
-const HZ_CHANGE = "https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment/";
-
-/** The sizes /start offers (site/lib/cloud/hetzner.ts), smallest first. */
-const SIZES: { type: string; cpu: string; memory: string; disk: string; where: string; traffic: string; server: number }[] = [
-  { type: "cx23", cpu: "2 vCPU, x86", memory: "4 GB", disk: "40 GB", where: "Germany, Finland", traffic: "20 TB", server: 7.09 },
-  { type: "cax11", cpu: "2 vCPU, Arm", memory: "4 GB", disk: "40 GB", where: "Germany, Finland", traffic: "20 TB", server: 7.59 },
-  { type: "cx33", cpu: "4 vCPU, x86", memory: "8 GB", disk: "80 GB", where: "Germany, Finland", traffic: "20 TB", server: 10.59 },
-  { type: "cax21", cpu: "4 vCPU, Arm", memory: "8 GB", disk: "80 GB", where: "Germany, Finland", traffic: "20 TB", server: 13.09 },
-  { type: "cpx21", cpu: "3 vCPU, x86", memory: "4 GB", disk: "80 GB", where: "US (Virginia, Oregon)", traffic: "2 TB", server: 38.09 },
-];
-
-const usd = (n: number) => `$${n.toFixed(2)}`;
+const HZ_STORAGE = "https://www.hetzner.com/cloud/block-storage/";
 
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
@@ -50,9 +33,8 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     a: (
       <p>
         Two bills. ShipTiffin is $19 a month per box ($12 for our first 100 customers, locked for 24 months). Your
-        server is billed by Hetzner, to you, at their prices: the smallest is about $10 a month before VAT, with its
-        IPv4 address and a 40 GB data volume. Our fee never changes with traffic: there are no usage charges, seats or
-        per-project fees from us.
+        Hetzner server is billed separately. The 4 GB examples cost {regionalServers} before VAT, including an
+        IPv4 address and a 40 GB data volume. Our fee stays flat as you add traffic, seats or projects.
       </p>
     ),
   },
@@ -78,8 +60,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
           <code>cax</code>.
         </p>
         <p>
-          Our fee stays $19. Hetzner bills its current price for the new size: since 15 June 2026 its new prices apply to
-          resizes as well as new orders (<a href={HZ_CHANGE}>Hetzner&rsquo;s notice</a>). Growing the data volume is
+          Our fee stays $19. Hetzner bills its current price for the new size. Growing the data volume is
           separate: see <Link href="/docs/quickstart#hetzner">running your own server</Link>.
         </p>
       </>
@@ -154,7 +135,8 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "When is something else cheaper?",
     a: (
       <p>
-        One small app on a free tier can cost less. ShipTiffin pays off from the second app. And if you need servers in
+        One small app on a free tier can cost less. For several apps, the savings depend on your server region and
+        which subscriptions you already pay for. If you need servers in
         many regions, or an app that must stay up through a hardware fault, a bigger platform is the better fit. Our{" "}
         <Link href="/compare">comparisons</Link> go through Vercel, Coolify and Supabase one by one.
       </p>
@@ -167,7 +149,7 @@ export default function PricingPage() {
     <>
       <PageHead
         kicker="Pricing"
-        title="$19 a box. No usage bills."
+        title="$19 a box, plus your Hetzner server."
         crumbs={[["Pricing", "/pricing"]]}
         updated={UPDATED}
       >
@@ -181,8 +163,8 @@ export default function PricingPage() {
         <Answer>
           <p>
             ShipTiffin costs <strong>$19 a month per box</strong> ($12 a month for the first 100 customers, locked for 24
-            months). Your server is billed by Hetzner to you, at Hetzner&rsquo;s prices: on {HETZNER_READ} the smallest
-            size, with its IPv4 address and a 40 GB data volume, came to about $10 a month before VAT.
+            months). Including a 4 GB Hetzner server, an IPv4 address and a 40 GB data volume, the standard total is
+            {" "}{regionalTotals} before tax, based on Hetzner&rsquo;s {HETZNER_READ} prices.
           </p>
           <p>
             Our fee never changes with traffic, projects or people. Self-hosting the same software is free.
@@ -196,20 +178,20 @@ export default function PricingPage() {
         id="servers"
         kicker="Your server"
         title="Hetzner server sizes a box can use"
-        sub={`The sizes the setup page offers, at Hetzner's prices on ${HETZNER_READ}, in US dollars before VAT. When you set up, the page shows your own account's prices and what Hetzner has in stock.`}
+        sub={`Example sizes at Hetzner's prices on ${HETZNER_READ}, in US dollars before VAT. At setup you'll see your account's prices and the sizes in stock.`}
         tone="sunk"
       >
         <FactTable
           caption="Hetzner Cloud server sizes for a box, with monthly prices"
           head={["Size", "CPU and memory", "Server disk", "Where", "Traffic a month", "Server with IPv4, a month", "With the 40 GB volume"]}
-          rows={SIZES.map((s) => [
-            <code key="t">{s.type}</code>,
+          rows={Object.entries(SERVER_SIZES).map(([type, s]) => [
+            <code key="t">{type}</code>,
             `${s.cpu}, ${s.memory}`,
             s.disk,
             s.where,
             s.traffic,
-            usd(s.server),
-            `about ${usd(s.server + VOLUME)}`,
+            money(s.serverCents),
+            `about ${money(s.serverCents + VOLUME_CENTS)}`,
           ])}
           note={
             <>
@@ -221,14 +203,9 @@ export default function PricingPage() {
               <a href={HZ_US} rel="noopener">
                 Regular Performance
               </a>{" "}
-              pages, read {HETZNER_READ}. The 40 GB data volume adds about ${VOLUME.toFixed(2)} a month (Hetzner&rsquo;s API
-              price list, read 8 October 2026; its website doesn&rsquo;t list volume prices). Prices exclude VAT. Hetzner
-              changed its cloud prices in 2026: from 15 June 2026 new orders and resizes pay the new prices, and servers
-              ordered before keep theirs (
-              <a href={HZ_CHANGE} rel="noopener">
-                Hetzner&rsquo;s notice
-              </a>
-              ). The setup page offers only the sizes Hetzner has in stock at that moment.
+              pages. The 40 GB volume adds about {money(VOLUME_CENTS)} a month at the rate in Hetzner&rsquo;s{" "}
+              <a href={HZ_STORAGE} rel="noopener">block-storage calculator</a>. Estimates checked {HETZNER_READ}.
+              Setup shows your account&rsquo;s prices and available sizes.
             </>
           }
         />

@@ -46,7 +46,13 @@ describe("agent files", () => {
   test("the setup prompt marks the person's steps and says to stop there", () => {
     const prompt = files["agent-setup.md"];
     expect(prompt.startsWith("Set up ShipTiffin for me")).toBe(true);
-    expect(prompt).toContain("[Me] Pay with Stripe.");
+    const managed = prompt.split("\nA. Managed\n")[1].split("\nB. Self-hosted on Hetzner")[0];
+    const steps = managed.split("\n");
+    expect(steps[0]).toContain("sign in");
+    expect(steps[1]).toContain("Check the key");
+    expect(steps[2]).toContain("Continue to payment");
+    expect(steps[3]).toContain("[Me] Review both monthly charges");
+    expect(steps[3]).toContain("Pay with Stripe");
     expect(prompt).toContain("stop and wait");
     expect(() => setupPrompt("no markers")).toThrow();
   });
