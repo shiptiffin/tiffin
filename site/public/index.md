@@ -2,7 +2,7 @@
 
 > ShipTiffin runs all your apps on one Linux server you own (a box), with a database, auth, KV, file storage, email, jobs, analytics, error tracking and backups already on it. People and their coding agents run it through one CLI (`tiffin`), one MCP server and one dashboard. A managed box is $19 a month per box plus the server at Hetzner; running Tiffin yourself is free (AGPL-3.0).
 
-Our own box has 35 configured projects on 4 vCPUs and 8 GB of RAM. [Watch a sample app deploy](https://shiptiffin.com/#deploy-demo).
+Our own box has 35 configured projects on 4 vCPUs and 8 GB of RAM. [Read the workload and sizing guide](https://shiptiffin.com/guides/how-many-apps-on-an-8gb-vps) or [watch a sample app deploy](https://shiptiffin.com/#deploy-demo).
 
 ## If you are an agent setting this up for someone
 

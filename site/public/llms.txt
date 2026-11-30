@@ -36,7 +36,13 @@ Every box serves an MCP server at `https://dashboard.<box domain>/mcp` (an API k
 - [Copying and moving](https://shiptiffin.com/docs/moving.md): export, import and moving projects between boxes
 - [Always-on agents](https://shiptiffin.com/docs/always-on-agents.md): running an agent of your own on the box
 
+## Field guides and tutorials
+
+- [How many apps fit on an 8 GB VPS? Lessons from 35 projects](https://shiptiffin.com/guides/how-many-apps-on-an-8gb-vps): We measured 35 projects on one 8 GB Hetzner VPS. See the workload, memory and CPU use, build times, monthly cost and when to move an app to its own server.
+- [Deploy Next.js to Hetzner, with Postgres, auth and HTTPS](https://shiptiffin.com/guides/deploy-nextjs-to-hetzner): A Next.js app on your own Hetzner server: get a box (managed or free), deploy with tiffin, then add Postgres, sign-in and your own domain.
+- [Move your Next.js apps off Vercel](https://shiptiffin.com/guides/move-from-vercel): What carries over from Vercel unchanged (vercel.json, crons, env, monorepos), what to move by hand, what doesn't carry over, and a checklist.
+
 ## Optional
 
-- [All the guides above in one file](https://shiptiffin.com/llms-full.txt)
+- [All the reference docs in one file](https://shiptiffin.com/llms-full.txt)
 - [Security](https://shiptiffin.com/security): what ShipTiffin does with your Hetzner key and what it can reach, on the website

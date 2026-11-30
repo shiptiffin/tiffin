@@ -4,14 +4,14 @@
 // one only after checking it there. Transcripts show commands, and "#" lines say what
 // the docs say happens; they are not captured output.
 import Link from "next/link";
+import { DEPLOY_GUIDE } from "@/lib/guides";
 import { pageMeta } from "@/lib/meta";
 import { Answer, CtaBand, FactTable, Fit, PageHead, Terminal } from "../../kit";
 import { Code, GuideLd, MoreGuides, Step, Toc } from "../guide-parts";
 
 export const dynamic = "force-static";
 
-const SLUG = "deploy-nextjs-to-hetzner";
-const UPDATED = "2026-11-30";
+const SLUG = DEPLOY_GUIDE.slug;
 
 export const metadata = pageMeta({
   title: "Deploy Next.js to Hetzner, with Postgres, auth and HTTPS",
@@ -86,7 +86,7 @@ export async function signOutAction() {
 export default function DeployNextToHetzner() {
   return (
     <>
-      <GuideLd slug={SLUG} />
+      <GuideLd guide={DEPLOY_GUIDE} />
       <PageHead
         kicker="Guide"
         title="Deploy a Next.js app to a Hetzner server"
@@ -94,7 +94,7 @@ export default function DeployNextToHetzner() {
           ["Guides", "/guides"],
           ["Deploy Next.js to Hetzner", `/guides/${SLUG}`],
         ]}
-        updated={UPDATED}
+        updated={DEPLOY_GUIDE.updated}
       >
         <p>
           From an empty Hetzner account to a Next.js app with its own Postgres database, sign-in, logs and a domain with

@@ -34,6 +34,14 @@ function GitHubMark() {
   );
 }
 
+const mainLinks = [
+  ["Pricing", "/pricing"],
+  ["Guides", "/guides"],
+  ["Docs", "/docs"],
+  ["Compare", "/compare"],
+  ["Agents", "/agents"],
+] as const;
+
 export function Header() {
   return (
     <header className="site-header">
@@ -43,29 +51,28 @@ export function Header() {
           <span>ShipTiffin</span>
         </Link>
         <nav className="header-nav" aria-label="Main">
-          <Link href="/pricing" className="nav-link hide-sm">
-            Pricing
-          </Link>
-          <Link href="/docs" className="nav-link hide-sm">
-            Docs
-          </Link>
-          <Link href="/compare" className="nav-link hide-md">
-            Compare
-          </Link>
-          <Link href="/agents" className="nav-link hide-md">
-            Agents
-          </Link>
+          {mainLinks.map(([label, href]) => (
+            <Link key={href} href={href} className="nav-link desktop-nav-link">{label}</Link>
+          ))}
           <a
             href="https://github.com/shiptiffin/tiffin"
-            className="nav-link nav-icon hide-sm"
+            className="nav-link nav-icon desktop-nav-link"
             aria-label="ShipTiffin on GitHub"
             title="ShipTiffin on GitHub"
           >
             <GitHubMark />
           </a>
-          <a href="/account" className="nav-link">
+          <a href="/account" className="nav-link desktop-nav-link">
             Sign in
           </a>
+          <button type="button" popoverTarget="site-menu" className="nav-link menu-trigger">Menu</button>
+          <div id="site-menu" className="mobile-menu" popover="auto">
+            {mainLinks.map(([label, href]) => (
+              <a key={href} className="nav-link" href={href}>{label}</a>
+            ))}
+            <a href="https://github.com/shiptiffin/tiffin" className="nav-link">GitHub</a>
+            <a href="/account" className="nav-link">Sign in</a>
+          </div>
           <Link href="/start" className="btn btn-primary btn-sm">
             Get started
           </Link>

@@ -12,7 +12,7 @@ export function WatchDeploy() {
         void video?.play().catch(() => {});
       }}
     >
-      Watch a deploy
+      Watch a 32-second deploy
     </a>
   );
 }

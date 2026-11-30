@@ -88,6 +88,9 @@ export function Compare() {
             On a box, every app gets its database, cache, storage, mail and sign-in settings as environment variables,
             set for you. There are no keys to copy between services.
           </p>
+          <p className="deploy-guide-link">
+            <Link href="/guides/move-from-vercel">How to move a Next.js app from Vercel to Hetzner</Link>
+          </p>
         </div>
 
         <dl className="also">

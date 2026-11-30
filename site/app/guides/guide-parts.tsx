@@ -1,29 +1,11 @@
-// Small pieces the guides share: the list of guides (for the index and "more guides"),
-// a static code block for files (the kit's Terminal is for shell transcripts), a step
-// heading, and the guide's TechArticle data. Server components only. Styles in guides.css.
+// Server-rendered navigation, article metadata and reading components for /guides.
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { GUIDES } from "@/lib/guides";
 import { jsonLd } from "@/lib/meta";
 import "./guides.css";
 
 const SITE = "https://shiptiffin.com";
-
-export const GUIDES: { slug: string; title: string; description: string; updated: string }[] = [
-  {
-    slug: "deploy-nextjs-to-hetzner",
-    title: "Deploy Next.js to Hetzner, with Postgres, auth and HTTPS",
-    description:
-      "A Next.js app on your own Hetzner server: get a box (managed or free), deploy with tiffin, then add Postgres, sign-in and your own domain.",
-    updated: "2026-10-10",
-  },
-  {
-    slug: "move-from-vercel",
-    title: "Move your Next.js apps off Vercel",
-    description:
-      "What carries over from Vercel unchanged (vercel.json, crons, env, monorepos), what to move by hand, what doesn't carry over, and a checklist.",
-    updated: "2026-10-10",
-  },
-];
 
 /** A file, shown as it is. `title` is the file's name. */
 export function Code({ title, children }: { title: string; children: string }) {
@@ -84,15 +66,14 @@ export function MoreGuides({ current }: { current: string }) {
 }
 
 /** TechArticle data for a guide (the BreadcrumbList comes from PageHead's crumbs). */
-export function GuideLd({ slug }: { slug: string }) {
-  const g = GUIDES.find((x) => x.slug === slug)!;
+export function GuideLd({ guide }: { guide: (typeof GUIDES)[number] }) {
   const ld = {
     "@context": "https://schema.org",
     "@type": "TechArticle",
-    headline: g.title,
-    description: g.description,
-    url: `${SITE}/guides/${g.slug}`,
-    dateModified: g.updated,
+    headline: guide.title,
+    description: guide.description,
+    url: `${SITE}/guides/${guide.slug}`,
+    dateModified: guide.updated,
     isPartOf: { "@type": "WebSite", name: "ShipTiffin", url: SITE },
     publisher: { "@type": "Organization", name: "ShipTiffin", url: SITE },
   };

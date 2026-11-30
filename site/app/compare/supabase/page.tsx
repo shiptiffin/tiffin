@@ -2,22 +2,26 @@
 // and its docs on READ (facts.ts); ours come from docs/guide (data.md, auth.md, storage.md,
 // queues.md, limits.md). Say plainly what Supabase has that the box doesn't.
 import Link from "next/link";
+import { money } from "@/lib/cloud/money";
 import { pageMeta } from "@/lib/meta";
+import { regionalEstimate } from "@/lib/regional-pricing";
 import { Answer, CtaBand, FactTable, Faq, Fit, No, PageHead, Points, Section, Yes } from "../../kit";
-import { BOXES, FEE, FOUNDING, READ, READ_ISO, SRC, usd } from "../facts";
+import { BOXES, FEE, FOUNDING, READ, SRC, usd } from "../facts";
 import "../compare.css";
 
 export const metadata = pageMeta({
-  title: "Self-hosted Supabase alternative: Postgres, sign-in, files",
+  title: "Supabase on a VPS or ShipTiffin? Hosting and costs compared",
   absoluteTitle: true,
   description:
-    "Postgres, sign-in, files and KV for every project on a server you own: $19 a month, no per-project fee, no pausing. Plus what Supabase has that we don't.",
+    "Compare Supabase Cloud, self-hosted Supabase with Docker, and ShipTiffin on Hetzner. See EU and US costs, who handles backups, and which APIs your app can keep.",
   path: "/compare/supabase",
   type: "article",
 });
 export const dynamic = "force-static";
 
-const UPDATED = READ_ISO;
+const UPDATED = "2026-11-30";
+const eu = regionalEstimate("EU");
+const us = regionalEstimate("US");
 
 /* Supabase Pro: $25 with $10 of compute credit, which covers one Micro project; each more
    Micro project adds $10. PITR: about $100 a month per project for 7 days. Read on READ. */
@@ -45,40 +49,48 @@ export default function CompareSupabase() {
     <div className="compare-page">
       <PageHead
         kicker="ShipTiffin vs Supabase"
-        title="A self-hosted Supabase alternative"
+        title="Supabase on a VPS or ShipTiffin?"
         crumbs={[
           ["Compare", "/compare"],
           ["Supabase", "/compare/supabase"],
         ]}
         updated={UPDATED}
       >
-        <p>For people with many small projects, each needing a database, sign-in and file storage.</p>
+        <p>Three ways to run Postgres, sign-in and files for a small app, and what changes when you have several.</p>
       </PageHead>
 
       <div className="wrap compare-answer">
         <Answer>
           <p>
-            ShipTiffin gives every project its own Postgres 18 database, sign-in, S3-compatible file storage and a KV store,
-            next to its apps, on one server in your own Hetzner account. It costs ${FEE} a month however many projects you
-            run, and nothing pauses for inactivity.
+            <strong>Self-hosted Supabase.</strong> If your app uses Supabase Realtime or queries tables directly through its
+            client libraries, you can keep those interfaces on your own VPS. The official Docker stack runs one Supabase
+            project. You manage updates, backups and recovery.{" "}
+            <Src href="https://supabase.com/docs/guides/self-hosting">Supabase self-hosting guide</Src>.
           </p>
           <p>
-            Supabase has more: realtime, edge functions, APIs generated from your schema and a large ecosystem. On its cloud,
-            each Pro project adds its own compute cost, and free projects pause after a week without activity.
+            <strong>Supabase Cloud.</strong> Pro starts at ${PRO} a month with compute credit for one Micro project.
+            Five full-month Micro projects come to about ${supabase(5)} before overages. Budget separately for hosting
+            your web apps. <Src href={SRC.supabasePricing}>Supabase pricing</Src>.
+          </p>
+          <p>
+            <strong>Managed ShipTiffin.</strong> Your apps, their databases and their files share one Hetzner server.
+            The 4 GB starter examples total {money(eu.totalCents)} a month in the EU and {money(us.totalCents)} in the US
+            before tax, including IPv4, a 40 GB volume and our ${FEE} fee. Your apps query Postgres from server code.
+            Moving from the Supabase browser SDK requires changes. <Link href="/pricing#servers">Regional prices</Link>.
           </p>
         </Answer>
       </div>
 
       <Section id="differences" title="The real differences">
         <FactTable
-          caption="ShipTiffin and Supabase compared"
+          caption="Managed ShipTiffin and Supabase Cloud compared"
           highlight={1}
-          head={["", "ShipTiffin", "Supabase"]}
+          head={["", "Managed ShipTiffin", "Supabase Cloud"]}
           rows={[
             [
               "Where it runs",
               "One server in your own Hetzner account.",
-              "Supabase's cloud. It can also be self-hosted with Docker.",
+              "Supabase runs the backend in its cloud.",
             ],
             [
               "Price",
@@ -191,15 +203,25 @@ export default function CompareSupabase() {
           ]}
           note={
             <>
-              Read {READ} on <Src href={SRC.supabasePricing}>supabase.com/pricing</Src>: a Micro project has 1 GB of
-              memory on shared compute; the free plan allows 2 active projects. Server prices at Hetzner&rsquo;s prices from
-              15 June 2026 (<Src href={SRC.hetznerPrices}>Hetzner&rsquo;s price list</Src>), plus IPv4 $0.60 (
-              <Src href={SRC.hetznerIpv4}>Hetzner</Src>) and the 40 GB data volume, before VAT. The server sizes are our
-              estimate for small projects with one app each. Supabase&rsquo;s column has no app hosting; ShipTiffin&rsquo;s
-              does. With the founding price, take ${FEE - FOUNDING} off each ShipTiffin total (<Link href="/pricing">pricing</Link>).
+              Supabase prices checked 30 November 2026. A <Src href={SRC.supabasePricing}>Micro project</Src> has 1 GB of
+              memory on shared compute. Each EU server estimate includes IPv4 and a 40 GB volume. The 16 GB example
+              uses the German CX43 rate from <Src href={SRC.hetznerPrices}>Hetzner</Src>.
+              Actual server size depends on memory, traffic and builds.{" "}
+              <Link href="/guides/how-many-apps-on-an-8gb-vps">See what 35 configured projects used on our 8 GB server</Link>.
             </>
           }
         />
+        <div className="compare-prose compare-after">
+          <h3>What would the same VPS cost with Supabase?</h3>
+          <p>
+            For one self-hosted Supabase project, the same 4 GB hardware, IPv4 and 40 GB volume cost about{" "}
+            {money(eu.serverCents)} a month in the EU or {money(us.serverCents)} in the US before tax. Add offsite
+            backup storage, any separate app hosting and your time operating it. Supabase lists 4 GB RAM and two CPU
+            cores as the minimum for its stack and recommends at least 8 GB and four cores. Each independent project
+            needs its own stack, so measure the combined load before putting several on one VPS.{" "}
+            <Src href={SRC.supabaseSelfHost}>Docker requirements</Src>. <Link href="/pricing#servers">Hetzner estimates</Link>.
+          </p>
+        </div>
       </Section>
 
       <Section
@@ -319,10 +341,9 @@ export default function CompareSupabase() {
               q: "Why not self-host Supabase?",
               a: (
                 <p>
-                  You can: it is open source. Supabase&rsquo;s Docker guide asks for at least 4 GB of memory and 2 cores, runs
-                  about a dozen services, and leaves secrets, HTTPS, email and updates to you (
-                  <Src href={SRC.supabaseSelfHost}>self-hosting docs</Src>, read {READ}). ShipTiffin runs the database,
-                  sign-in, files and KV next to your apps, with updates and off-server backups done for you.
+                  Self-hosting is a good fit when your app already uses the Supabase APIs and you want to run them on
+                  your own hardware. Supabase Studio manages one project per self-hosted stack. You arrange backups,
+                  monitor the services and handle updates. <Src href={SRC.supabaseSelfHost}>Supabase Docker guide</Src>.
                 </p>
               ),
             },

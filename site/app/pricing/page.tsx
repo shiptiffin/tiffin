@@ -215,8 +215,8 @@ export default function PricingPage() {
               [
                 "Start small",
                 <p key="p">
-                  A 4 GB server fits about 3&ndash;5 small apps, with their databases. Each project can have a limit, so
-                  a busy one is held there and can&rsquo;t slow the others.
+                  A 4 GB server is a starting point for about 3&ndash;5 small apps with databases.
+                  For a larger mixed workload, see <Link href="/guides/how-many-apps-on-an-8gb-vps">how our 35 projects shared an 8 GB server</Link>.
                 </p>,
               ],
               [

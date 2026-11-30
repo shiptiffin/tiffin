@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { GUIDES, SIZING_GUIDE } from "./guides";
 import { regionalTotals } from "./regional-pricing";
 
 export const SITE = "https://shiptiffin.com";
@@ -94,8 +95,10 @@ function index(): string {
     for (const p of PAGES.filter((x) => x.section === section)) out.push(`- [${p.title}](${SITE}/docs/${p.name}.md): ${p.note}`);
     out.push("");
   }
-  out.push("## Optional", "");
-  out.push(`- [All the guides above in one file](${SITE}/llms-full.txt)`);
+  out.push("## Field guides and tutorials", "");
+  for (const g of GUIDES) out.push(`- [${g.title}](${SITE}/guides/${g.slug}): ${g.description}`);
+  out.push("", "## Optional", "");
+  out.push(`- [All the reference docs in one file](${SITE}/llms-full.txt)`);
   out.push(`- [Security](${SITE}/security): what ShipTiffin does with your Hetzner key and what it can reach, on the website`);
   out.push("");
   return out.join("\n");
@@ -108,7 +111,7 @@ function home(): string {
     "",
     `> ${SUMMARY}`,
     "",
-    `Our own box has 35 configured projects on 4 vCPUs and 8 GB of RAM. [Watch a sample app deploy](${SITE}/#deploy-demo).`,
+    `Our own box has 35 configured projects on 4 vCPUs and 8 GB of RAM. [Read the workload and sizing guide](${SITE}/guides/${SIZING_GUIDE.slug}) or [watch a sample app deploy](${SITE}/#deploy-demo).`,
     "",
     "## If you are an agent setting this up for someone",
     "",

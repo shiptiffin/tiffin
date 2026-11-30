@@ -4,14 +4,14 @@
 // Workflow DevKit) and limits.md (what doesn't carry over). Keep the vercel.json table
 // in step with apps.md; every tiffin command is copied from the docs.
 import Link from "next/link";
+import { MIGRATION_GUIDE } from "@/lib/guides";
 import { pageMeta } from "@/lib/meta";
 import { Answer, CtaBand, FactTable, Fit, No, PageHead, Terminal } from "../../kit";
 import { Code, GuideLd, MoreGuides, Step, Toc } from "../guide-parts";
 
 export const dynamic = "force-static";
 
-const SLUG = "move-from-vercel";
-const UPDATED = "2026-10-10";
+const SLUG = MIGRATION_GUIDE.slug;
 
 export const metadata = pageMeta({
   title: "Move your Next.js apps off Vercel",
@@ -40,7 +40,7 @@ const ENV = `apps: {
 export default function MoveFromVercel() {
   return (
     <>
-      <GuideLd slug={SLUG} />
+      <GuideLd guide={MIGRATION_GUIDE} />
       <PageHead
         kicker="Guide"
         title="Moving your apps off Vercel"
@@ -48,7 +48,7 @@ export default function MoveFromVercel() {
           ["Guides", "/guides"],
           ["Move off Vercel", `/guides/${SLUG}`],
         ]}
-        updated={UPDATED}
+        updated={MIGRATION_GUIDE.updated}
       >
         <p>
           A Tiffin box reads what your app already has, so most Next.js apps that deploy on Vercel deploy here unchanged.

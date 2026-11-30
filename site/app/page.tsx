@@ -231,14 +231,6 @@ const LD = [
   },
 ];
 
-/* The hero's second act, shown as you scroll (hero-tin.css). */
-const ACT = [
-  ["Open it up.", "One server in your own Hetzner account, already packed with what every app needs."],
-  ["Everything an app needs.", "Postgres, KV, files, sign-in, email, jobs, analytics, search and domains, set up for each project when you ask."],
-  ["Every project gets a limit.", "A project that gets busy is held at its limit. The others keep running, and nothing is billed by usage."],
-  ["Ready to deploy.", `The standard plan and server together cost ${regionalTotals} before tax.`],
-] as const;
-
 /* Plain facts under the hero, each true today. */
 const PROOF = [
   ["About 5 minutes", "from a Hetzner key to a working box"],
@@ -285,57 +277,43 @@ export default function Home() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(LD) }} />
-      <section className="bb-track" aria-labelledby="bb-title">
-        <div className="bb">
-        <div className="wrap bb-copy bb-head">
-          <h1 id="bb-title" className="bb-title">
-            All your apps. <span className="hero-mark">One box.</span>
-          </h1>
-        </div>
-        <div className="wrap bb-copy bb-body">
-          <p className="bb-lede">
-            Postgres, sign-in, files, email, jobs, analytics and backups, already on a server in your own Hetzner
-            account. Run every project on it, each with a hard limit.
-          </p>
-          <div className="actions bb-actions">
-            <Link className="btn btn-primary" href="/start">
-              Get started
-            </Link>
-            <WatchDeploy />
+      <section className="bb" aria-labelledby="bb-title">
+        <div className="wrap bb-inner">
+          <div className="bb-copy">
+            <h1 id="bb-title" className="bb-title">
+              Deploy your apps on one <span className="hero-mark">Hetzner</span> server.
+            </h1>
+            <p className="bb-lede">
+              Push from GitHub. Give each project its own Postgres database and resource budget.
+              ShipTiffin manages the server in your Hetzner account.
+            </p>
+            <div className="actions bb-actions">
+              <Link className="btn btn-primary" href="/start">
+                Set up a managed server
+              </Link>
+              <WatchDeploy />
+            </div>
+            <p className="bb-fine">
+              With a 4 GB server, the standard plan costs {regionalTotals} before tax.{" "}
+              <Link href="/pricing#servers">See server sizes</Link> or <Link href="/open-source">self-host for free</Link>.
+            </p>
           </div>
-          <p className="bb-fine">
-            With the server, the standard plan costs {regionalTotals} before tax.{" "}
-            <Link href="/pricing#servers">See server sizes</Link> or <Link href="/open-source">self-host for free</Link>.
-          </p>
-        </div>
-        <div className="bb-stage">
-          <HeroTin />
-        </div>
-        {/* Act two, scrolled: the tin opens, its tiers become projects with limits, and it packs again. */}
-        <ol className="bb-captions" aria-label="What's inside, as you scroll">
-          {ACT.map(([title, text], i) => (
-            <li key={title} className={`bb-cap bb-cap-${i + 1}`}>
-              <p className="bb-cap-step">
-                {i + 1} of {ACT.length}
-              </p>
-              <h2 className="bb-cap-title">{title}</h2>
-              <p className="bb-cap-text">{text}</p>
-            </li>
-          ))}
-        </ol>
-        <div className="bb-rail" aria-hidden="true">
-          <span />
-        </div>
+          <div className="bb-stage">
+            <HeroTin />
+          </div>
         </div>
       </section>
 
       <section id="deploy-demo" className="band" aria-labelledby="portfolio-title">
         <div className="wrap deploy-demo-grid">
           <div>
-            <h2 id="portfolio-title" className="h2">35 projects on one server.</h2>
+            <h2 id="portfolio-title" className="h2">35 projects on one 8 GB server.</h2>
             <p className="section-sub">
-              We configured them on our own Hetzner box with 4 vCPUs and 8 GB of RAM.
-              Yours could host a storefront, an internal dashboard and a job that sends a report each morning.
+              We configured 35 projects on our own 4-vCPU Hetzner server. At the time we measured it,
+              23 containers were running alongside sites served as static files.
+            </p>
+            <p className="deploy-guide-link">
+              <Link href="/guides/how-many-apps-on-an-8gb-vps">See what fit on our 8 GB server</Link>
             </p>
           </div>
           <figure className="deploy-demo">
@@ -353,7 +331,8 @@ export default function Home() {
               <a href="/demo/deploy.mp4">Download the deployment video</a>
             </video>
             <figcaption id="deploy-caption">
-              A sample blog deploys in the dashboard. Watch the build log, the health check and the updated site. 32 seconds, silent.
+              A sample blog deploys in the dashboard. Watch the build log, the health check and the updated site. 32 seconds, silent.{" "}
+              <Link href="/guides/deploy-nextjs-to-hetzner">Deploy your first Next.js app.</Link>
             </figcaption>
           </figure>
         </div>

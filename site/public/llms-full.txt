@@ -1620,6 +1620,9 @@ The box adds nothing for LLMs:
 
 ## Limits per project and per box
 
+For a measured example, see [how 35 projects shared an 8 GB server](https://shiptiffin.com/guides/how-many-apps-on-an-8gb-vps),
+including memory use, build times and when to give an app its own box.
+
 | | Default | Change it |
 |---|---|---|
 | Project memory and CPU | Shares the box; protected up to a fair share | `resources` (`memoryMB`, `cpus`, `maxSharePercent`) |

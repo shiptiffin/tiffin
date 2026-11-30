@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { pageMeta } from "@/lib/meta";
 import { Answer, CtaBand, FactTable, Faq, Fit, PageHead, Points, Section } from "../../kit";
-import { BOXES, FEE, FOUNDING, READ, READ_ISO, SRC, usd } from "../facts";
+import { BOXES, FEE, FOUNDING, READ, SRC, usd } from "../facts";
 import "../compare.css";
 
 export const metadata = pageMeta({
@@ -17,7 +17,7 @@ export const metadata = pageMeta({
 });
 export const dynamic = "force-static";
 
-const UPDATED = READ_ISO;
+const UPDATED = "2026-11-30";
 
 /* Vercel Pro (one developer seat), Supabase Pro (first Micro project included, each more
    +$10 of compute), Sentry Team (billed yearly). All read on READ. */
@@ -60,14 +60,15 @@ export default function CompareVercel() {
       <div className="wrap compare-answer">
         <Answer>
           <p>
-            On Vercel, each app adds to the bill: Vercel Pro plus a database project per app, plus usage. On ShipTiffin,
-            every app and its Postgres, sign-in, files, KV, jobs, analytics and error tracking run on one server in your own
-            Hetzner account, for ${FEE} a month plus the server. On our EU example for 20 small apps that is about ${FEE + BOXES.cx43.total}{" "}
-            against about ${theirs(20)}.
+            Vercel Pro charges for seats and usage. Several apps can share one account. A separate database per app or
+            a paid error tracker adds to the bill. On ShipTiffin your apps, their databases and error tracking share
+            one server in your Hetzner account for ${FEE} a month plus hardware. Our example with 20 small apps comes
+            to about ${FEE + BOXES.cx43.total} on an EU box, or ${theirs(20)} with one Vercel Pro seat, 20 Supabase
+            Micro projects and Sentry Team.
           </p>
           <p>
-            You give up Vercel&rsquo;s global network and its scaling across many servers. The box reads your vercel.json,
-            so most apps move without changes.
+            Vercel serves requests through a global network. ShipTiffin runs each app in the region you choose.
+            To try it with one project, <Link href="/guides/move-from-vercel">follow the Vercel migration guide</Link>.
           </p>
         </Answer>
       </div>
@@ -175,9 +176,9 @@ export default function CompareVercel() {
               Read {READ}: <Src href={SRC.vercelPricing}>Vercel</Src> (Pro, one developer seat, $20 included credit;
               Hobby is for non-commercial use only), <Src href={SRC.supabasePricing}>Supabase</Src> (Pro $25 with $10
               of compute credit, which covers one Micro project; each more Micro project adds $10),{" "}
-              <Src href={SRC.sentryPricing}>Sentry</Src> (Team $26 a month billed yearly). Server prices at Hetzner&rsquo;s
-              prices from 15 June 2026 (<Src href={SRC.hetznerPrices}>Hetzner&rsquo;s price list</Src>), plus IPv4 $0.60 (
-              <Src href={SRC.hetznerIpv4}>Hetzner</Src>) and the 40 GB data volume, before VAT. The server sizes are our
+              <Src href={SRC.sentryPricing}>Sentry</Src> (Team $26 a month billed yearly). The EU server estimates
+              include IPv4 and a 40 GB data volume. The 16 GB example uses the German CX43 rate from{" "}
+              <Src href={SRC.hetznerPrices}>Hetzner</Src>. The server sizes are our
               estimate: a small Next.js app settles around 270 MB of memory (<Link href="/docs/apps#nextjs">Next.js on the
               box</Link>), and 5 apps fit the smallest server but leave little room for previews. With the founding price,
               take ${FEE - FOUNDING} off each ShipTiffin total (<Link href="/pricing">pricing</Link>). Not counted on either side: email, KV and analytics.
@@ -263,8 +264,9 @@ export default function CompareVercel() {
         title="Moving from Vercel"
         sub={
           <>
-            The box reads what an app already has, so an app that deploys on Vercel deploys here unchanged in most cases.
-            The details are in <Link href="/docs/apps#coming-from-vercel">Coming from Vercel</Link>.
+            <Link href="/guides/move-from-vercel">Move a Next.js app from Vercel to Hetzner</Link> walks through
+            connecting the repo, copying environment variables and testing the app before switching its domain.
+            Check which settings carry over in the <Link href="/docs/apps#coming-from-vercel">vercel.json reference</Link>.
           </>
         }
       >

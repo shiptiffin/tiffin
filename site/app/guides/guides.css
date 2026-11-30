@@ -102,6 +102,12 @@
 .guide-step .kit-fit {
   margin-block: 20px;
 }
+.guide-sizing .kit-table table {
+  min-width: 0;
+}
+.guide-sizing .kit-table tbody th {
+  width: 60%;
+}
 .guide-code pre {
   white-space: pre;
 }

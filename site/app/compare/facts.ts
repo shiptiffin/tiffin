@@ -1,6 +1,8 @@
 // Numbers the compare pages share. Every vendor number was read on the vendor's own page on
 // READ_ISO. Re-check each one there, and change READ_ISO, before changing a number.
 // Our own side comes from docs/guide (managed.md, limits.md) and app/pricing.tsx.
+import { monthlyCents } from "@/lib/cloud/money";
+import { SERVER_SIZES, VOLUME_CENTS } from "@/lib/regional-pricing";
 
 export const READ_ISO = "2026-10-10";
 export const READ = "10 October 2026";
@@ -19,24 +21,21 @@ export const SRC = {
   supabaseSelfHost: "https://supabase.com/docs/guides/self-hosting/docker",
   supabaseRepo: "https://github.com/supabase/supabase",
   sentryPricing: "https://sentry.io/pricing/",
-  hetznerPrices: "https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment/",
-  hetznerIpv4: "https://docs.hetzner.com/general/infrastructure-and-availability/ipv4-pricing",
+  hetznerPrices: "https://www.hetzner.com/cloud/cost-optimized/",
   tiffinRepo: "https://github.com/shiptiffin/tiffin",
 } as const;
 
 /** ShipTiffin's fee, per box a month. */
-export const FEE = 19;
-export const FOUNDING = 12;
+export const FEE = monthlyCents(false) / 100;
+export const FOUNDING = monthlyCents(true) / 100;
 
-/**
- * The server, billed by Hetzner, in USD a month before VAT: the server type (Hetzner's
- * price list from 15 June 2026, Germany and Finland), a primary IPv4 ($0.60) and the
- * 40 GB data volume (about $2.80, Hetzner API, 8 October 2026). Rounded.
- */
+// EU examples include IPv4 and the same 40 GB volume as /pricing, rounded to dollars.
+const withVolume = (serverCents: number) => Math.round((serverCents + VOLUME_CENTS) / 100);
 export const BOXES = {
-  cx23: { name: "CX23", spec: "2 vCPU, 4 GB", server: 6.49, total: 10 },
-  cx33: { name: "CX33", spec: "4 vCPU, 8 GB", server: 9.99, total: 13 },
-  cx43: { name: "CX43", spec: "8 vCPU, 16 GB", server: 18.49, total: 22 },
+  cx23: { name: "CX23", spec: "2 vCPU, 4 GB", total: withVolume(SERVER_SIZES.cx23.serverCents) },
+  cx33: { name: "CX33", spec: "4 vCPU, 8 GB", total: withVolume(SERVER_SIZES.cx33.serverCents) },
+  // Larger resize example at Hetzner's published German rate, $18.49 plus $0.60 IPv4.
+  cx43: { name: "CX43", spec: "8 vCPU, 16 GB", total: withVolume(1849 + 60) },
 } as const;
 
 export const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
