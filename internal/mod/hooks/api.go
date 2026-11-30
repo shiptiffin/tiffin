@@ -472,7 +472,7 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 			Source string `path:"source" pattern:"^[a-z][a-z0-9-]{0,39}(\\.[a-z][a-z0-9-]{0,39})?$" doc:"Source name"`
 			Status string `query:"status" enum:"pending,unrouted,routed,queued,delivered,failed," doc:"Only events with this status"`
 			Before string `query:"before" doc:"Only events older than this one (hook_<n>), to page"`
-			Limit  int    `query:"limit" minimum:"1" maximum:"500" default:"50"`
+			Limit  int    `query:"limit" minimum:"1" maximum:"500" default:"50" doc:"Most events to return, newest first"`
 		}) (*struct{ Body []EventInfo }, error) {
 			s, err := m.source(ctx, in.Source, tokens.ScopeRead)
 			if err != nil {
