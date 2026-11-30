@@ -55,7 +55,7 @@ export function WebhooksSettingsPage() {
         <p className="state-sentence mt-3 max-w-[46rem] text-ink">
           {list.length === 0
             ? "No webhook sources yet."
-            : `${countWords(list.length, "source")}${unrouted ? `, ${int(unrouted)} event${unrouted === 1 ? "" : "s"} no project takes` : ", every event routed"}.`}
+            : `${countWords(list.length, "source", "sources", true)}${unrouted ? `, ${int(unrouted)} event${unrouted === 1 ? "" : "s"} no project takes` : ", every event routed"}.`}
         </p>
       )}
 
