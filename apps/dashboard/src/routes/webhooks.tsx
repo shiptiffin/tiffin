@@ -9,7 +9,7 @@ import { hooksQ, type HookSource, type HookEvent } from "@/api/modules";
 import { CodeBox } from "@/components/analytics-kit";
 import { useTitle } from "@/components/favicon";
 import { StateLine, Group, Rows } from "@/components/health-kit";
-import { Crumbs, Empty, NotOnBox, Page, PageHeader, Skeleton } from "@/components/page";
+import { Crumbs, NotOnBox, Page, PageHeader, Skeleton, Step } from "@/components/page";
 import { ProblemNote } from "@/components/problem";
 import { PasteField } from "@/components/signin-parts";
 import { EventDialog, HookStatusMark, SecretWord, SetSecretDialog } from "@/components/webhooks-parts";
@@ -19,13 +19,13 @@ import { countWords, int } from "@/lib/format";
 import { belongsTo, firstLine, newestFirst, projectHooks, VERIFY_NAME, type ProjectHook } from "@/lib/hooks";
 import { relative, full } from "@/lib/time";
 
-const HOOK_SNIPPET = `// tiffin.config.ts
-hooks: {
-  // the sender posts to this project's own address, signed the way the sender signs
-  stripe: { verify: "stripe", path: "/api/stripe" },
-  // or take this project's share of a source the box shares between projects
-  // stripe: { source: "payments", path: "/api/stripe" },
-}`;
+const OWN_SNIPPET = `hooks: {
+  stripe: { verify: "stripe", path: "/api/stripe/event" },
+},`;
+
+const shareSnippet = (source: string) => `hooks: {
+  stripe: { source: "${source}", match: "<metadata.app tag>", path: "/api/stripe/event" },
+},`;
 
 /** A project's webhooks: its hooks, their addresses and secrets, and the events that came in through them. */
 export function WebhooksPage({ project }: { project: string }) {
@@ -64,15 +64,7 @@ export function WebhooksPage({ project }: { project: string }) {
       {sources.isPending && <Skeleton className="mt-8 h-40" />}
       {sources.isError && !notOnBox(sources.error) && <ProblemNote className="mt-8" error={sources.error} />}
 
-      {sources.isSuccess && hooks.length === 0 && (
-        <Empty title="No webhooks for this project yet." className="mt-8">
-          <p className="text-center">
-            Add a hook to <span className="font-mono text-ink">tiffin.config.ts</span> and apply it. The box then shows the address to paste into the sender, and the
-            secret to set here.
-          </p>
-          <CodeBox className="mt-4" name="tiffin.config.ts" code={HOOK_SNIPPET} />
-        </Empty>
-      )}
+      {sources.isSuccess && hooks.length === 0 && <NoHooks project={project} shared={(sources.data ?? []).filter((x) => x.kind === "shared")} />}
 
       {hooks.length > 0 && (
         <Group label="Hooks" id="hooks" aside={countWords(hooks.length, "hook")}>
@@ -128,6 +120,50 @@ export function WebhooksPage({ project }: { project: string }) {
       {setting && <SetSecretDialog source={setting} open onOpenChange={(o) => !o && setSetting(null)} />}
       <EventDialog id={open} editable={editable} onClose={() => setOpen(null)} />
     </Page>
+  );
+}
+
+/** No hooks yet: how to add one, as three steps. A box that shares a source (one Stripe account for every project, say) offers it first. */
+function NoHooks({ project, shared }: { project: string; shared: HookSource[] }) {
+  const first = shared[0];
+  return (
+    <section aria-labelledby="no-hooks" className="mt-8 max-w-[46rem]">
+      <h2 id="no-hooks" className="state-sentence text-ink">
+        No webhooks for {project} yet.
+      </h2>
+      <p className="mt-2 max-w-[38rem] text-[0.875rem] text-ink-3">
+        A hook gives this project an address that a sender such as Stripe or GitHub posts to. The box checks each signature, keeps the event for 30 days and hands
+        it to your app as a job.
+      </p>
+      <ol className="mt-7">
+        <Step n={1} title="Add a hook to tiffin.config.ts">
+          {first ? (
+            <>
+              <p>
+                Take this project’s share of <span className="ident text-ink">{first.name}</span>, the {VERIFY_NAME[first.verify] ?? first.verify} source this box
+                shares. Events tagged for this project come here.
+              </p>
+              <CodeBox className="mt-3" name="tiffin.config.ts" code={shareSnippet(first.name)} />
+              <p className="mt-3">Or give the project its own address:</p>
+              <CodeBox className="mt-3" name="tiffin.config.ts" code={OWN_SNIPPET} />
+            </>
+          ) : (
+            <>
+              <p>Name the hook, say how the sender signs, and where the app takes the events.</p>
+              <CodeBox className="mt-3" name="tiffin.config.ts" code={OWN_SNIPPET} />
+            </>
+          )}
+        </Step>
+        <Step n={2} title="Apply it">
+          <p>
+            Run <span className="font-mono text-[0.8125rem] text-ink">tiffin plan</span>, then <span className="font-mono text-[0.8125rem] text-ink">tiffin apply</span>.
+          </p>
+        </Step>
+        <Step n={3} title="Point the sender at it" last>
+          <p>This page then shows the address to paste into the sender, and where to set its signing secret.</p>
+        </Step>
+      </ol>
+    </section>
   );
 }
 

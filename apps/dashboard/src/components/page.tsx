@@ -112,6 +112,22 @@ export function Empty({ icon, title, children, className }: { icon?: ReactNode; 
   );
 }
 
+/** One numbered step of a setup guide, inside an <ol>; a rule joins it to the next. */
+export function Step({ n, title, children, last }: { n: number; title: ReactNode; children?: ReactNode; last?: boolean }) {
+  return (
+    <li className="relative grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3.5">
+      {!last && <span aria-hidden className="absolute top-7 bottom-0 left-[0.71875rem] w-px bg-rule-2" />}
+      <span aria-hidden className="grid size-6 place-items-center rounded-full border border-rule-2 bg-paper-raised text-[0.75rem] font-[550] text-ink-2 tnum">
+        {n}
+      </span>
+      <div className={cn("min-w-0", !last && "pb-7")}>
+        <h3 className="pt-0.5 text-[0.875rem] font-[550] text-ink">{title}</h3>
+        {children && <div className="mt-1 text-[0.84375rem] text-ink-2">{children}</div>}
+      </div>
+    </li>
+  );
+}
+
 /** Content written by apps, visitors or senders: shown as text, labelled as such. */
 export function Untrusted({
   children,
