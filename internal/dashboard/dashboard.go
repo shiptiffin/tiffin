@@ -62,6 +62,7 @@ func Handler() http.Handler {
 		h.Set("Content-Security-Policy", csp())
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Robots-Tag", "noindex")
 		p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if p == "licenses.txt" {
 			h.Set("Content-Type", "text/plain; charset=utf-8")
