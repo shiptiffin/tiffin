@@ -14089,6 +14089,8 @@ export interface components {
             hiddenHosts?: string[] | null;
         };
         SearchSitemapCheck: {
+            /** @description The child sitemaps the index lists on this host (each is also submitted to Google) */
+            children?: string[] | null;
             detail: string;
             ok: boolean;
             /**
