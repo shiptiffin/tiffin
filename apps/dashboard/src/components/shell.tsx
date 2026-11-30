@@ -171,6 +171,7 @@ function useGoKeys(project: string | undefined, openPalette: (search: string) =>
   useShortcut("g k", "KV", part("valkey", "kv"), "Go to");
   useShortcut("g f", "Files", part("storage", "files"), "Go to");
   useShortcut("g j", "Jobs", part("jobs", "jobs"), "Go to");
+  useShortcut("g w", "Webhooks", go("/projects/$project/webhooks", () => void navigate({ to: "/settings/webhooks" })), "Go to");
   useShortcut("g l", "Logs", go("/projects/$project/logs", () => void navigate({ to: "/logs", search: {} })), "Go to");
   useShortcut("g u", "Observability", go("/projects/$project/observability", () => void navigate({ to: "/usage" })), "Go to");
   useShortcut("g h", "Activity", go("/projects/$project/history", () => void navigate({ to: "/ledger", search: {} })), "Go to");
@@ -250,7 +251,7 @@ function MobileBar({ onMenu, onSearch, switcher }: { onMenu: () => void; onSearc
 // ───────────────────────── sidebar ─────────────────────────
 
 // Settings has its own sidebar (Back, then its pages), so the main one never grows a third level.
-const settingsPaths = ["/settings", "/settings/box", "/settings/git", "/settings/dns", "/settings/search", "/settings/people", "/settings/server-access", "/settings/sign-ins", "/settings/passkeys", "/protect"];
+const settingsPaths = ["/settings", "/settings/box", "/settings/git", "/settings/dns", "/settings/search", "/settings/webhooks", "/settings/people", "/settings/server-access", "/settings/sign-ins", "/settings/passkeys", "/protect"];
 const healthPaths = ["/status", "/metrics", "/logs", "/errors", "/requests", "/alerts"];
 const activityPaths = ["/ledger", "/changes"];
 
@@ -305,6 +306,7 @@ function Sidebar({ onSearch, switcher }: { onSearch: () => void; switcher?: Reac
           {onBox && <NavItem to="/settings/git" label="Git" />}
           {onBox && <NavItem to="/settings/dns" label="DNS" />}
           {onBox && <NavItem to="/settings/search" label="Search engines" />}
+          {onBox && <NavItem to="/settings/webhooks" label="Webhooks" />}
           {onBox && <NavItem to="/protect" label="Shield" aside={<AttackBadge />} />}
           <NavItem to="/settings/people" label="People" />
           {onBox && role === "owner" && <NavItem to="/settings/server-access" label="Server access" />}
@@ -371,6 +373,7 @@ function ProjectNav({ project, path }: { project: string; path: string }) {
       {!noApps && item("email")}
       {!noApps && item("auth", at("users") || at("orgs"))}
       {item("jobs", at("queues") || at("workflows") || at("jobs") || at("schedules"))}
+      <NavItem to="/projects/$project/webhooks" params={params} label="Webhooks" active={at("webhooks")} />
       <div className="my-2 h-px bg-rule" aria-hidden />
       <NavItem to="/projects/$project/history" params={params} label="Activity" />
       <NavItem to="/projects/$project/settings" params={params} label="Settings" active={at("settings")} />

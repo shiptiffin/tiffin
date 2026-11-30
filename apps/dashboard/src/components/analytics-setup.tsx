@@ -2,10 +2,10 @@ import { Code2 } from "lucide-react";
 import { useState } from "react";
 import type { AnalyticsSetup } from "@/api/modules";
 import { CodeBox } from "@/components/analytics-kit";
+import { Step } from "@/components/page";
 import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { cn } from "@/lib/cn";
 
 /**
  * How visits get here, from the box's own setup read: page views need
@@ -36,21 +36,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 }
 
 const serverTrack = (s: AnalyticsSetup) => s.track.replace("; ", ";\n\n// in a route handler or server action, with the incoming request\n");
-
-function Step({ n, title, children, last }: { n: number; title: string; children: React.ReactNode; last?: boolean }) {
-  return (
-    <li className="relative grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3">
-      {!last && <span aria-hidden className="absolute top-7 bottom-0 left-[0.71875rem] w-px bg-rule-2" />}
-      <span aria-hidden className="grid size-6 place-items-center rounded-full border border-rule-2 bg-paper-raised text-[0.75rem] font-[550] text-ink-2 tnum">
-        {n}
-      </span>
-      <div className={cn("min-w-0", !last && "pb-6")}>
-        <p className="pt-0.5 text-[0.875rem] font-[550] text-ink">{title}</p>
-        <div className="mt-1 text-[0.84375rem] text-ink-2">{children}</div>
-      </div>
-    </li>
-  );
-}
 
 /** The steps, for a Next.js app or any other site. */
 export function SetupGuide({ setup, className }: { setup: AnalyticsSetup; className?: string }) {
