@@ -481,6 +481,43 @@ func TestSharedSourceRouting(t *testing.T) {
 	if code := h.call(http.MethodDelete, "/v1/hooks/sources/mail", nil, nil); code != http.StatusConflict {
 		t.Fatalf("delete in use: %d", code)
 	}
+
+	// A project's key reads its own share of the shared source, and nothing else.
+	ctx := context.Background()
+	owner, err := h.p.Tokens.Authenticate(ctx, h.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alphaKey, _, err := h.p.Tokens.Create(ctx, owner, tokens.CreateRequest{Name: "alpha-agent", Scopes: []tokens.Scope{tokens.ScopeRead}, Projects: []string{"alpha"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	as := func(path string) (int, []EventInfo) {
+		req, _ := http.NewRequest(http.MethodGet, h.api.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer "+alphaKey)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out []EventInfo
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	if code, list := as("/v1/hooks/sources/mail/events?project=alpha"); code != 200 || len(list) != 1 || list[0].Project != "alpha" {
+		t.Fatalf("alpha's share: %d %+v", code, list)
+	}
+	if code, _ := as("/v1/hooks/sources/mail/events"); code != http.StatusForbidden {
+		t.Fatalf("whole shared source with a project key: %d", code)
+	}
+	if code, _ := as("/v1/hooks/sources/mail/events?project=beta"); code != http.StatusForbidden {
+		t.Fatalf("another project's share: %d", code)
+	}
+	var beta []EventInfo
+	h.ok(http.MethodGet, "/v1/hooks/sources/mail/events?project=beta", nil, &beta)
+	if len(beta) != 1 || beta[0].Project != "beta" {
+		t.Fatalf("owner, beta's share: %+v", beta)
+	}
 }
 
 func TestCheckPlan(t *testing.T) {

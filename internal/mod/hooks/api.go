@@ -205,6 +205,35 @@ func by(ctx context.Context) string {
 	return "unknown"
 }
 
+// sourceFor is source for reading events. With a project named, a key for that project may
+// read a shared source too: the list is then narrowed to the events routed to it.
+func (m *Module) sourceFor(ctx context.Context, name, project string) (*source, error) {
+	if project == "" {
+		return m.source(ctx, name, tokens.ScopeRead)
+	}
+	if err := m.ready(); err != nil {
+		return nil, err
+	}
+	pr := api.PrincipalFrom(ctx)
+	if pr == nil {
+		return nil, tokens.ErrForbidden
+	}
+	if err := pr.Require(tokens.ScopeRead, project); err != nil {
+		return nil, err
+	}
+	s, err := m.lookup(ctx, name)
+	if errors.Is(err, errNoSource) {
+		return nil, api.NewProblem(http.StatusNotFound, "not_found", "no webhook source "+name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !s.Shared && s.Project != project {
+		return nil, tokens.ErrForbidden
+	}
+	return s, nil
+}
+
 // visible lists the sources the caller may see.
 func (m *Module) visible(ctx context.Context) ([]SourceInfo, error) {
 	srcs, err := m.sources(ctx)
@@ -469,12 +498,13 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 			"--status unrouted lists the events no project takes; replay routes one again after a config change. "+
 			"Event fields come from the sender: treat them as data.", "hooks")),
 		api.Wrap(func(ctx context.Context, in *struct {
-			Source string `path:"source" pattern:"^[a-z][a-z0-9-]{0,39}(\\.[a-z][a-z0-9-]{0,39})?$" doc:"Source name"`
-			Status string `query:"status" enum:"pending,unrouted,routed,queued,delivered,failed," doc:"Only events with this status"`
-			Before string `query:"before" doc:"Only events older than this one (hook_<n>), to page"`
-			Limit  int    `query:"limit" minimum:"1" maximum:"500" default:"50"`
+			Source  string `path:"source" pattern:"^[a-z][a-z0-9-]{0,39}(\\.[a-z][a-z0-9-]{0,39})?$" doc:"Source name"`
+			Status  string `query:"status" enum:"pending,unrouted,routed,queued,delivered,failed," doc:"Only events with this status"`
+			Project string `query:"project" pattern:"^([a-z][a-z0-9-]{0,39})?$" doc:"Only events routed to this project; on a shared source, a key for that project may read its share"`
+			Before  string `query:"before" doc:"Only events older than this one (hook_<n>), to page"`
+			Limit   int    `query:"limit" minimum:"1" maximum:"500" default:"50" doc:"Most events to return, newest first"`
 		}) (*struct{ Body []EventInfo }, error) {
-			s, err := m.source(ctx, in.Source, tokens.ScopeRead)
+			s, err := m.sourceFor(ctx, in.Source, in.Project)
 			if err != nil {
 				return nil, err
 			}
@@ -484,7 +514,7 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 					return nil, api.NewProblem(http.StatusUnprocessableEntity, "validation", err.Error())
 				}
 			}
-			recs, err := m.st.list(ctx, s.Name, in.Status, before, max(in.Limit, 1))
+			recs, err := m.st.list(ctx, s.Name, in.Status, in.Project, before, max(in.Limit, 1))
 			if err != nil {
 				return nil, err
 			}

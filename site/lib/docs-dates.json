@@ -52,16 +52,16 @@
     "updated": "2026-10-08"
   },
   "hooks": {
-    "sha": "62b75e01e4c1ed4b",
-    "updated": "2026-11-29"
+    "sha": "968b5740397469b2",
+    "updated": "2026-11-30"
   },
   "domains": {
     "sha": "c8057e795ec68c69",
     "updated": "2026-10-25"
   },
   "search": {
-    "sha": "53b1c07442322ced",
-    "updated": "2026-11-17"
+    "sha": "239f62cc91f8f018",
+    "updated": "2026-11-30"
   },
   "observe": {
     "sha": "b6a027b33a0ef452",

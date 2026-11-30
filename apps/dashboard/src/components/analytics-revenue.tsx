@@ -7,7 +7,7 @@ import { change, CodeBox, countryName, DeltaBadge, Panel, type Delta } from "@/c
 import { customPer, DAY, HOUR, periods, RangePicker, type Per } from "@/components/analytics-toolbar";
 import { SeriesTable, TimeSeries, type Series } from "@/components/charts/time-series";
 import { Confirm } from "@/components/confirm";
-import { Skeleton } from "@/components/page";
+import { Skeleton, Step } from "@/components/page";
 import { ProblemNote, sentence } from "@/components/problem";
 import { Segmented } from "@/components/segmented";
 import { toast } from "@/components/toast";
@@ -176,21 +176,6 @@ function byAccess(perms: string[]) {
     (access === "Write" ? write : read).push(what);
   }
   return { read, write };
-}
-
-function Step({ n, title, children, last }: { n: number; title: string; children: ReactNode; last?: boolean }) {
-  return (
-    <li className="relative grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3.5">
-      {!last && <span aria-hidden className="absolute top-7 bottom-0 left-[0.71875rem] w-px bg-rule-2" />}
-      <span aria-hidden className="grid size-6 place-items-center rounded-full border border-rule-2 bg-paper-raised text-[0.75rem] font-[550] text-ink-2 tnum">
-        {n}
-      </span>
-      <div className={cn("min-w-0", !last && "pb-7")}>
-        <h3 className="pt-0.5 text-[0.875rem] font-[550] text-ink">{title}</h3>
-        <div className="mt-1 text-[0.84375rem] text-ink-2">{children}</div>
-      </div>
-    </li>
-  );
 }
 
 const HOOK_SNIPPET = `// tiffin.config.ts
