@@ -70,6 +70,8 @@ const SecretsPage = lz<{ project: string }>(() => import("@/routes/project-setti
 const DomainsPage = lz<{ project: string }>(() => import("@/routes/domains"), "DomainsPage");
 const DnsSettingsPage = lz(() => import("@/routes/dns-settings"), "DnsSettingsPage");
 const SearchSettingsPage = lz(() => import("@/routes/search-settings"), "SearchSettingsPage");
+const WebhooksSettingsPage = lz(() => import("@/routes/webhooks-settings"), "WebhooksSettingsPage");
+const WebhooksPage = lz<{ project: string }>(() => import("@/routes/webhooks"), "WebhooksPage");
 const DomainsHomePage = lz<{ q?: string; project?: string }>(() => import("@/routes/domains-home"), "DomainsHomePage");
 const PeoplePage = lz(() => import("@/routes/settings"), "PeoplePage");
 const PasskeysPage = lz(() => import("@/routes/settings"), "PasskeysPage");
@@ -257,6 +259,8 @@ const dnsSettings = createRoute({ getParentRoute: () => app, path: "/settings/dn
   component: DnsSettingsPage });
 const searchSettings = createRoute({ getParentRoute: () => app, path: "/settings/search", loader: () => void SearchSettingsPage.preload(),
   component: SearchSettingsPage });
+const webhooksSettings = createRoute({ getParentRoute: () => app, path: "/settings/webhooks", loader: () => void WebhooksSettingsPage.preload(),
+  component: WebhooksSettingsPage });
 const kit = createRoute({ getParentRoute: () => app, path: "/_kit", loader: () => void KitPage.preload(),
   component: KitPage });
 
@@ -684,6 +688,15 @@ const oldRun = createRoute({
     throw redirect({ to: "/projects/$project/jobs/$id", params });
   },
 });
+const projectWebhooks = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/webhooks",
+  loader: () => void WebhooksPage.preload(),
+  component: function Webhooks() {
+    const { project: p } = projectWebhooks.useParams();
+    return <WebhooksPage key={p} project={p} />;
+  },
+});
 const analytics = createRoute({
   getParentRoute: () => app,
   path: "/projects/$project/analytics",
@@ -863,6 +876,7 @@ const tree = root.addChildren([
     gitSettings,
     dnsSettings,
     searchSettings,
+    webhooksSettings,
     newProject,
     kit,
     change,
@@ -912,6 +926,7 @@ const tree = root.addChildren([
     oldWorkflows,
     oldRun,
     analytics,
+    projectWebhooks,
     protect,
     appsRoute,
     appRoute,

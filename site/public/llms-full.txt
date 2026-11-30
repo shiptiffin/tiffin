@@ -5665,6 +5665,17 @@ any the endpoint missed. They show with origin `reconcile`. A key without
 **Events: Read** marks the reconciler `unavailable` in `tiffin hooks status`; the
 endpoint still works.
 
+## In the dashboard
+
+A project's **Webhooks** page (in its sidebar after Jobs, or `g w`) lists its hooks: the
+address to paste into the sender, whether the signing secret is set (**Set the secret**
+does what `set-secret` does), and the events that came in through each one. An event
+opens to its headers and body, shown as text, with **Replay**.
+
+Settings › **Webhooks** lists every source on the box: its address, secret, Stripe key
+and reconciler state, the projects that take its events and the counts by status. The
+**Unrouted** tab lists events no project takes; replay one once a hook takes its source.
+
 ## Commands
 
 ```bash
