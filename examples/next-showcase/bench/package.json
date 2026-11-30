@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "lighthouse": "13.6.0",
-    "playwright": "1.64.1",
-    "undici": "8.12.3"
+    "playwright": "1.65.1",
+    "undici": "8.13.1"
   }
 }
