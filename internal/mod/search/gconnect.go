@@ -80,6 +80,7 @@ type gprop struct {
 	// one goes; the box gives it its own proof.
 	Proved   bool              `json:"proved,omitempty"`
 	Sitemaps map[string]string `json:"sitemaps,omitempty"` // host → sitemap submitted
+	Children map[string]bool   `json:"children,omitempty"` // child sitemaps of an index, submitted
 }
 
 // GoogleHost is what Google says about one address.
@@ -597,10 +598,15 @@ func (m *Module) afterVerified(ctx context.Context, g *gclient, gp *gprop, hosts
 		// The sitemap goes to Google once; after that only when someone asks
 		// (search ping). Google reads a submitted sitemap again by itself.
 		r, _ := m.record(ctx, h)
-		if r != nil && r.Checks.Sitemap.OK && r.Checks.Sitemap.URL != "" && gp.Sitemaps[h] == "" {
-			if err := g.submitSitemap(ctx, gp.Prop, r.Checks.Sitemap.URL); err == nil {
-				gp.Sitemaps[h] = r.Checks.Sitemap.URL
+		if r != nil && r.Checks.Sitemap.OK && r.Checks.Sitemap.URL != "" {
+			if gp.Sitemaps[h] == "" {
+				if err := g.submitSitemap(ctx, gp.Prop, r.Checks.Sitemap.URL); err == nil {
+					gp.Sitemaps[h] = r.Checks.Sitemap.URL
+				}
 			}
+			// An index's children too, each once (a new one when the site
+			// grows): Google often reads an index and finds no pages in it.
+			submitChildren(ctx, g, gp, r.Checks.Sitemap.Children, false)
 		}
 		d := m.gdataFor(ctx, h)
 		switch {
@@ -611,6 +617,22 @@ func (m *Module) afterVerified(ctx context.Context, g *gclient, gp *gprop, hosts
 			// rather than at the next pull.
 			m.pullHistory(ctx, g, gp.Prop, h, d, now)
 			m.saveGdata(ctx, h, d)
+		}
+	}
+}
+
+// submitChildren submits an index's child sitemaps: the ones not sent yet,
+// or all of them when again is set (someone asked).
+func submitChildren(ctx context.Context, g *gclient, gp *gprop, children []string, again bool) {
+	if gp.Children == nil {
+		gp.Children = map[string]bool{}
+	}
+	for _, c := range children {
+		if gp.Children[c] && !again {
+			continue
+		}
+		if err := g.submitSitemap(ctx, gp.Prop, c); err == nil {
+			gp.Children[c] = true
 		}
 	}
 }
@@ -645,6 +667,7 @@ func (m *Module) resubmitSitemap(ctx context.Context, host string) error {
 		gp.Sitemaps = map[string]string{}
 	}
 	gp.Sitemaps[host] = feed
+	submitChildren(ctx, g, gp, r.Checks.Sitemap.Children, true)
 	m.mu.Lock()
 	_ = m.saveGprop(ctx, gp)
 	m.mu.Unlock()
@@ -669,6 +692,17 @@ func (m *Module) pull(ctx context.Context, g *gclient, prop, host, sitemap strin
 	}
 	if sitemap != "" {
 		if sm, err := g.sitemapStatus(ctx, prop, sitemap); err == nil {
+			// Google may report an index as read with no pages in it while
+			// its children, submitted on their own, list them all.
+			if r, _ := m.record(ctx, host); sm.Pages == 0 && r != nil {
+				for _, c := range r.Checks.Sitemap.Children {
+					if cs, err := g.sitemapStatus(ctx, prop, c); err == nil {
+						sm.Pages += cs.Pages
+						sm.Errors += cs.Errors
+						sm.Warnings += cs.Warnings
+					}
+				}
+			}
 			d.Sitemap = sm
 		}
 	}

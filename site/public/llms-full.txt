@@ -6191,8 +6191,10 @@ For each findable address it:
   to time.
 - **adds the property to your Search Console** and submits the sitemap, once. Google
   reads a submitted sitemap again on its own; the box submits it again only when you
-  press **Tell search engines** (or run `tiffin search ping`). It shows when Google last
-  read it, how many pages it found and any errors.
+  press **Tell search engines** (or run `tiffin search ping`). A sitemap index's child
+  sitemaps are submitted too, each once, and a new one when the site grows: Google often
+  reads an index and reports no pages in it. It shows when Google last read the sitemap,
+  how many pages it found (across the children, for an index) and any errors.
 - **reads web search every 12 hours**: clicks, impressions, average position, the top
   searches and pages, day by day. The first read goes back as far as Google keeps (16
   months) and the box keeps them as long, in `search/search.db` on the data disk; later
