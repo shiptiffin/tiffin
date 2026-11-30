@@ -22,6 +22,8 @@ const options = {
     // A fact per line: "Dashboard: dashboard.shop.shiptiffin.app".
     { selector: "tr.tf-fact", format: "block", options: { leadingLineBreaks: 1, trailingLineBreaks: 1 } },
     { selector: "td.tf-fl", format: "factLabel" },
+    // The value stays on the label's line (react-email 6.11.17 makes table cells blocks).
+    { selector: "td.tf-ink.tf-rule", format: "inline" },
     // Steps: "1. Add a passkey", the line under it right after.
     { selector: "td.tf-stepnum", format: "skip" },
     { selector: "p.tf-steptitle", format: "stepTitle" },
