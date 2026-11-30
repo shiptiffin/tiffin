@@ -62,7 +62,7 @@ export function WebhooksPage({ project }: { project: string }) {
         lede="Where senders post this project’s events. The box checks each signature, keeps the event for 30 days and hands it to your app as a job."
       />
       {sources.isSuccess && hooks.length > 0 && (
-        <StateLine>{`${countWords(hooks.length, "hook")}${unset ? `; ${int(unset)} still ${unset === 1 ? "needs" : "need"} a secret` : ", all set up"}.`}</StateLine>
+        <StateLine>{`${countWords(hooks.length, "hook", "hooks", true)}${unset ? `; ${int(unset)} still ${unset === 1 ? "needs" : "need"} a secret` : ", all set up"}.`}</StateLine>
       )}
 
       {sources.isPending && <Skeleton className="mt-8 h-40" />}
