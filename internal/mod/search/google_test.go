@@ -239,7 +239,9 @@ func TestGoogleConnection(t *testing.T) {
 	}
 	pages := map[string]string{"https://shop.example.com/": "2026-10-01", "https://shop.example.com/new": "2026-10-24"}
 	h.s.set("shop.example.com", "/sitemap.xml", sitemap(pages))
-	h.s.set("blog.other.org", "/sitemap.xml", sitemap(map[string]string{"https://blog.other.org/": "2026-10-01"}))
+	// blog.other.org has a sitemap index: Google gets the index and its child.
+	h.s.set("blog.other.org", "/sitemap.xml", `<sitemapindex><sitemap><loc>https://blog.other.org/sitemap-0.xml</loc></sitemap></sitemapindex>`)
+	h.s.set("blog.other.org", "/sitemap-0.xml", sitemap(map[string]string{"https://blog.other.org/": "2026-10-01"}))
 	h.serve("shop.example.com", "d1")
 	h.serve("blog.other.org", "d1")
 
@@ -270,7 +272,7 @@ func TestGoogleConnection(t *testing.T) {
 	if bg.State != GVerified || bg.Property != "https://blog.other.org/" {
 		t.Fatalf("file-verified host %+v", bg)
 	}
-	if len(fg.sitemaps) != 2 {
+	if len(fg.sitemaps) != 3 || !strings.Contains(strings.Join(fg.sitemaps, " "), "sitemap-0.xml") {
 		t.Fatalf("sitemaps %v", fg.sitemaps)
 	}
 	if sm := gh.Sitemap; sm == nil || sm.Pages != 2 || sm.Warnings != 1 || sm.LastRead == "" {
@@ -280,11 +282,20 @@ func TestGoogleConnection(t *testing.T) {
 	h.serve("shop.example.com", "d2")
 	h.now = h.now.Add(Settle)
 	h.pass()
-	if len(fg.sitemaps) != 2 {
+	if len(fg.sitemaps) != 3 {
 		t.Fatalf("resubmitted by itself: %v", fg.sitemaps)
 	}
-	if err := h.m.resubmitSitemap(h.ctx, "shop.example.com"); err != nil || len(fg.sitemaps) != 3 {
+	if err := h.m.resubmitSitemap(h.ctx, "shop.example.com"); err != nil || len(fg.sitemaps) != 4 {
 		t.Fatalf("resubmit: %v %v", err, fg.sitemaps)
+	}
+	// The blog grows a second child sitemap: that one goes to Google, once.
+	h.s.set("blog.other.org", "/sitemap.xml", `<sitemapindex><sitemap><loc>https://blog.other.org/sitemap-0.xml</loc></sitemap><sitemap><loc>https://blog.other.org/sitemap-1.xml</loc></sitemap></sitemapindex>`)
+	h.s.set("blog.other.org", "/sitemap-1.xml", sitemap(map[string]string{"https://blog.other.org/more": "2026-10-25"}))
+	h.now = h.now.Add(CheckEvery) // the regular check reads the index again
+	h.pass()
+	h.pass()
+	if len(fg.sitemaps) != 5 || !strings.HasSuffix(fg.sitemaps[4], "sitemap-1.xml") {
+		t.Fatalf("new child sitemap: %v", fg.sitemaps)
 	}
 	// A host without a sitemap still gets its data, and its home page inspected.
 	h.serve("nomap.example.com", "d1")

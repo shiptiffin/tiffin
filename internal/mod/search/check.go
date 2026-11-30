@@ -46,6 +46,10 @@ type SitemapCheck struct {
 	Check
 	URL   string `json:"url,omitempty" doc:"Where the sitemap is (from robots.txt, else /sitemap.xml)"`
 	Pages int    `json:"pages" doc:"Pages it lists on this host"`
+	// Children: the sitemaps an index lists on this host. Google often
+	// reports an index as read with no pages found, so each is also
+	// submitted on its own.
+	Children []string `json:"children,omitempty" doc:"The child sitemaps the index lists on this host (each is also submitted to Google)"`
 	// SameDates: every page has the same lastmod (usually the build time),
 	// so lastmod says nothing about which pages changed.
 	SameDates bool `json:"sameDates,omitempty" doc:"Every page has the same lastmod (usually the build time), so changed pages can't be told apart; only new and removed pages are sent"`
@@ -396,6 +400,9 @@ func (m *Module) sitemap(ctx context.Context, base string, named []string) (map[
 		for _, s := range us.Sitemaps {
 			if su, err := url.Parse(strings.TrimSpace(s.Loc)); err == nil && strings.EqualFold(su.Host, host) {
 				queue = append(queue, su.String())
+				if read == 1 && len(sc.Children) < maxSitemaps {
+					sc.Children = append(sc.Children, su.String())
+				}
 			}
 		}
 		for _, e := range us.URLs {

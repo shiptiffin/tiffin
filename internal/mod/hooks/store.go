@@ -180,7 +180,7 @@ func (s *store) get(ctx context.Context, id int64) (*record, error) {
 
 // list gives a source's events newest first (source "" for all), with a
 // status if one is given, before an id (0: from the newest).
-func (s *store) list(ctx context.Context, source, status string, before int64, limit int) ([]*record, error) {
+func (s *store) list(ctx context.Context, source, status, project string, before int64, limit int) ([]*record, error) {
 	q := `SELECT ` + cols + ` FROM events WHERE 1=1`
 	var args []any
 	if source != "" {
@@ -190,6 +190,10 @@ func (s *store) list(ctx context.Context, source, status string, before int64, l
 	if status != "" {
 		q += ` AND status = ?`
 		args = append(args, status)
+	}
+	if project != "" {
+		q += ` AND project = ?`
+		args = append(args, project)
 	}
 	if before > 0 {
 		q += ` AND id < ?`
