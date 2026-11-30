@@ -336,8 +336,36 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 	type valueIn struct {
 		Source string `path:"source" pattern:"^[a-z][a-z0-9-]{0,39}(\\.[a-z][a-z0-9-]{0,39})?$" doc:"Source name (<project>.<hook> for a project's own)"`
 		Body   struct {
-			Value string `json:"value" minLength:"1" maxLength:"1024" doc:"The value (never shown again)"`
+			Value       string `json:"value,omitempty" maxLength:"1024" doc:"The value (never shown again)"`
+			FromProject string `json:"fromProject,omitempty" pattern:"^[a-z][a-z0-9-]{0,39}$" doc:"Instead of value: copy it from this project's secret named fromSecret, inside the box (the value never leaves it)"`
+			FromSecret  string `json:"fromSecret,omitempty" pattern:"^[A-Za-z_][A-Za-z0-9_]{0,99}$" doc:"The secret's name in fromProject, e.g. STRIPE_SECRET_KEY"`
 		}
+	}
+	// valueOf is the value given, or the one copied from a project's secret
+	// (which needs the same access to that project as tiffin secrets copy).
+	valueOf := func(ctx context.Context, in *valueIn) (string, error) {
+		b := in.Body
+		if (b.Value == "") == (b.FromProject == "") {
+			return "", api.NewProblem(http.StatusUnprocessableEntity, "validation", "give either value, or fromProject with fromSecret")
+		}
+		if b.Value != "" {
+			return strings.TrimSpace(b.Value), nil
+		}
+		if b.FromSecret == "" {
+			return "", api.NewProblem(http.StatusUnprocessableEntity, "validation", "fromProject needs fromSecret, the secret's name")
+		}
+		if err := api.PrincipalFrom(ctx).Require(tokens.ScopeApplyReversible, b.FromProject); err != nil {
+			return "", err
+		}
+		all, err := m.p.Secrets.All(ctx, b.FromProject)
+		if err != nil {
+			return "", err
+		}
+		v, ok := all[b.FromSecret]
+		if !ok {
+			return "", api.NewProblem(http.StatusNotFound, "not_found", "no secret "+b.FromSecret+" in "+b.FromProject)
+		}
+		return strings.TrimSpace(v), nil
 	}
 	ss := api.Op("hooks-source-set-secret", http.MethodPut, "/v1/hooks/sources/{source}/secret", "hooks sources set-secret", api.RiskWrite,
 		"Set a webhook source's signing secret",
@@ -350,7 +378,10 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 		if err != nil {
 			return nil, err
 		}
-		v := strings.TrimSpace(in.Body.Value)
+		v, err := valueOf(ctx, in)
+		if err != nil {
+			return nil, err
+		}
 		if s.Verify == manifest.VerifyStandard {
 			if k, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(v, "whsec_")); err != nil || len(k) == 0 {
 				return nil, api.NewProblem(http.StatusUnprocessableEntity, "validation", "a Standard Webhooks secret is whsec_ followed by base64")
@@ -384,7 +415,7 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 			"With it the box routes events that do not carry metadata.app themselves (a charge, a renewal invoice) by the objects they lead to, "+
 			"finds events it missed every 15 minutes, and analytics imports revenue for the projects taking the source's events. "+
 			"Use a restricted key with read access to "+strings.Join(StripePermissions, "; ")+". "+
-			"The box checks it by listing one event. Pass it with --value, or --body-file - to read {\"value\": ...} from stdin.", "hooks"))
+			"The box checks it by listing one event. Pass it with --value, or --body-file - to read {\"value\": ...} from stdin, or copy a project's secret inside the box with --from-project and --from-secret.", "hooks"))
 	sk.Errors = append(sk.Errors, 404, 422, 502)
 	huma.Register(a, sk, api.Wrap(func(ctx context.Context, in *valueIn) (*struct{ Body SourceInfo }, error) {
 		s, err := m.source(ctx, in.Source, tokens.ScopeApplyReversible)
@@ -394,7 +425,10 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 		if s.Verify != manifest.VerifyStripe {
 			return nil, api.NewProblem(http.StatusUnprocessableEntity, "validation", s.Name+" is not a Stripe source")
 		}
-		v := strings.TrimSpace(in.Body.Value)
+		v, err := valueOf(ctx, in)
+		if err != nil {
+			return nil, err
+		}
 		if !stripeapi.ValidKey(v) {
 			return nil, api.NewProblem(http.StatusUnprocessableEntity, "validation", "a Stripe API key starts with rk_live_, rk_test_, sk_live_ or sk_test_")
 		}
