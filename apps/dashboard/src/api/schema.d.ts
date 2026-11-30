@@ -1738,7 +1738,7 @@ export interface paths {
         get?: never;
         /**
          * Set a Stripe source's API key
-         * @description Stores a Stripe API key for a Stripe source, encrypted with the box's key; it is never shown or logged. With it the box routes events that do not carry metadata.app themselves (a charge, a renewal invoice) by the objects they lead to, finds events it missed every 15 minutes, and analytics imports revenue for the projects taking the source's events. Use a restricted key with read access to Events: Read; PaymentIntents: Read; Charges and Refunds: Read; Invoices: Read; Subscriptions: Read; Checkout Sessions: Read; Products: Read; Balance: Read; Customers: Read. The box checks it by listing one event. Pass it with --value, or --body-file - to read {"value": ...} from stdin.
+         * @description Stores a Stripe API key for a Stripe source, encrypted with the box's key; it is never shown or logged. With it the box routes events that do not carry metadata.app themselves (a charge, a renewal invoice) by the objects they lead to, finds events it missed every 15 minutes, and analytics imports revenue for the projects taking the source's events. Use a restricted key with read access to Events: Read; PaymentIntents: Read; Charges and Refunds: Read; Invoices: Read; Subscriptions: Read; Checkout Sessions: Read; Products: Read; Balance: Read; Customers: Read. The box checks it by listing one event. Pass it with --value, or --body-file - to read {"value": ...} from stdin, or copy a project's secret inside the box with --from-project and --from-secret.
          */
         put: operations["hooks-source-set-key"];
         post?: never;
@@ -15363,8 +15363,12 @@ export interface components {
             members: string[] | null;
         };
         ValueInBody: {
+            /** @description Instead of value: copy it from this project's secret named fromSecret, inside the box (the value never leaves it) */
+            fromProject?: string;
+            /** @description The secret's name in fromProject, e.g. STRIPE_SECRET_KEY */
+            fromSecret?: string;
             /** @description The value (never shown again) */
-            value: string;
+            value?: string;
         };
         VercelcfgConfig: {
             buildCommand?: string;
@@ -23160,8 +23164,11 @@ export interface operations {
             query?: {
                 /** @description Only events with this status */
                 status?: "pending" | "unrouted" | "routed" | "queued" | "delivered" | "failed" | "";
+                /** @description Only events routed to this project; on a shared source, a key for that project may read its share */
+                project?: string;
                 /** @description Only events older than this one (hook_<n>), to page */
                 before?: string;
+                /** @description Most events to return, newest first */
                 limit?: number;
             };
             header?: never;

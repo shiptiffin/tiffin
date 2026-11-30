@@ -34,13 +34,13 @@ export function WebhooksPage({ project }: { project: string }) {
   const editable = can("apply:reversible");
   const sources = useQuery(hooksQ.sources);
   const hooks = useMemo(() => projectHooks(sources.data ?? [], project), [sources.data, project]);
-  const feeds = useQueries({ queries: hooks.map((h) => hooksQ.events(h.source.name)) });
+  const feeds = useQueries({ queries: hooks.map((h) => hooksQ.events(h.source.name, undefined, h.own ? undefined : project)) });
   const [open, setOpen] = useState<string | null>(null);
   const [setting, setSetting] = useState<HookSource | null>(null);
 
   if (sources.isError && notOnBox(sources.error)) return <NotOnBox what="Webhooks" />;
 
-  // A shared source can reach a project through two of its hooks: each event once.
+  // A shared source is read as this project's share only (the API filters it), and can reach a project through two of its hooks: each event once.
   const seen = new Map<string, HookEvent>();
   hooks.forEach((h, i) => {
     for (const ev of feeds[i]?.data ?? []) if (belongsTo(h, ev, project) && !seen.has(ev.id)) seen.set(ev.id, ev);

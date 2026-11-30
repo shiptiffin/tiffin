@@ -547,9 +547,9 @@ export type HookStatus = HookEvent["status"];
 export const hooksApi = {
   /** Every source the key can see: the box's shared ones and each project's own. */
   sources: () => request<HookSource[] | null>("GET", "/v1/hooks/sources").then((x) => x ?? []),
-  /** A source's events, newest first (30 days kept); status narrows them. */
-  events: (source: string, status?: HookStatus, limit = 50) =>
-    request<HookEvent[] | null>("GET", `/v1/hooks/sources/${e(source)}/events${qs({ status, limit })}`).then((x) => x ?? []),
+  /** A source's events, newest first (30 days kept); status narrows them, and project to that project's share (a project's key may read its share of a shared source). */
+  events: (source: string, status?: HookStatus, project?: string, limit = 50) =>
+    request<HookEvent[] | null>("GET", `/v1/hooks/sources/${e(source)}/events${qs({ status, project, limit })}`).then((x) => x ?? []),
   /** One event with the headers kept and its body as the sender sent it. */
   event: (id: string) => request<HookEventDetail>("GET", `/v1/hooks/events/${e(id)}`),
   /** Routes and delivers the event again, with the config as it is now. */
@@ -560,8 +560,12 @@ export const hooksApi = {
 
 export const hooksQ = {
   sources: queryOptions({ queryKey: ["hooks-sources"], queryFn: hooksApi.sources, refetchInterval: 15_000 }),
-  events: (source: string, status?: HookStatus) =>
-    queryOptions({ queryKey: ["hook-events", source, status ?? ""], queryFn: () => hooksApi.events(source, status), refetchInterval: 15_000 }),
+  events: (source: string, status?: HookStatus, project?: string) =>
+    queryOptions({
+      queryKey: ["hook-events", source, status ?? "", project ?? ""],
+      queryFn: () => hooksApi.events(source, status, project),
+      refetchInterval: 15_000,
+    }),
   event: (id: string) => queryOptions({ queryKey: ["hook-event", id], queryFn: () => hooksApi.event(id), staleTime: Infinity }),
 };
 
