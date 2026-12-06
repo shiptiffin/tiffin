@@ -203,6 +203,12 @@ const posts = await store.cached("posts:latest", 60, () => db.query.posts.findMa
 - Values: strings are stored as is, anything else as JSON, and reads parse JSON back, as
   with `@upstash/redis` (a stored `"42"` reads back as `42`). `kv({ json: false })` or
   `store.raw()` gives plain strings.
+- Connections: calls to `kv()` with the same options share one store and one connection
+  per process, so it is safe inside a request handler. A client you open yourself (Bun's
+  `RedisClient`, ioredis, node-redis) must be one instance per process, kept at module
+  level (on `globalThis` in Next.js), never one per request or per event: Valkey takes
+  10,000 clients for the whole box, and an app that leaks them blocks every project's
+  deploys until it restarts.
 - `store.pipeline()` sends many commands in one round trip, `store.multi()` as one
   transaction; calls made in the same tick already share one.
 - `rateLimit` is a sliding window by default (`algorithm: "fixed"` for a plain counter), one
