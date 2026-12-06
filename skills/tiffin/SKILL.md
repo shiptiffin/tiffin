@@ -47,7 +47,8 @@ Operate it with the `tiffin` CLI (JSON when piped) or the `tiffin` MCP tools.
    copy-on-write database branch (`pv-<preview>`) and migrates that, never production's. Builds get
    the app's env and secrets like Vercel's, with the database and Valkey read-only (a preview's build
    reads its branch); the build runs before `release`, so it sees the old schema (a first deploy has
-   no tables yet). Next.js needs
+   no tables yet). A new Next.js app starts on the latest Next.js (`bun add next@latest react@latest
+   react-dom@latest`), never an older pin copied from somewhere. Next.js needs
    no box-specific next.config: the box's adapter sets `deploymentId`, the Valkey cache handlers
    (when the project has Valkey) and a stable Server Actions key at build; prerendered pages serve
    from the build, next/image of bucket files and og:image URLs work without `metadataBase` or a loader. Apps on Vercel's Workflow

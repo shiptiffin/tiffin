@@ -2961,6 +2961,16 @@ app, a demo). Each starter lists the manifest fragment it needs: add that to the
 [Concepts](https://shiptiffin.com/docs/concepts.md#changes)), apply, then deploy the template. The `fastapi` starter
 is an API in Python: see [FastAPI and Python](#fastapi-and-python).
 
+A new Next.js app starts on the latest Next.js: when the box creates one from the `nextjs`
+starter (and when `tiffin pull` writes its source), it asks npm for `next`'s latest version
+(3 seconds at most) and, if that is newer than the starter's pin (16.5.0 when this was
+written), writes it into `package.json`, `eslint-config-next` and `@next/*` included, and
+leaves out the starter's `bun.lock`, which would no longer match (the build resolves the
+other packages afresh; commit the lockfile it makes on your machine). If npm does not
+answer, the starter's pin stays. Existing apps and redeploys never change. Starting a
+Next.js app any other way? Use `bun add next@latest react@latest react-dom@latest`, not an
+older version copied from another project.
+
 To change a starter app, `tiffin pull <dir> --project <project>` writes the config and
 the starter's source into `<dir>` (it never overwrites a file that is there); edit it,
 then `tiffin deploy` from that folder ships it to the same address. In the dashboard, **Edit code** on
@@ -3262,6 +3272,17 @@ no longer gets security fixes (14 and older; 15 after 2027-01-31). The deploy st
 ahead. The box's list is dated: once it is over 60 days old, its warnings and the deploy
 log say newer releases may exist, and it never reports a version as safe. With only a
 range and no text lockfile (`bun.lockb`), the log says the version could not be checked.
+**Next.js check.** `tiffin status` has a `nextjs` check over every app's live deploy that
+recorded a `next` version. An app whose version is in the vulnerable range of an advisory
+in GitHub's advisory database for `next` fails it, naming the advisory and the version that
+fixes it (`crisphours/web on Next.js 16.3.1: GHSA-xxxx (fixed in 16.4.1)`). Apps merely
+behind npm's latest `next` (same major; an older major says which one) pass, and the detail
+lists them (`2 apps behind Next.js 16.5.0: a/web 16.4.5, b/web 16.4.6`); `tiffin doctor`
+prints that line too. The box reads the advisories and npm's latest at most every 12 hours
+and keeps them in memory, so `tiffin status` does not wait for the network (the first call
+after a restart waits up to 3 seconds). When GitHub cannot be reached it uses the dated
+list above instead.
+
 Until an app moves past 16.4.5 (15.5.29 on 15), its instances get a new connection from
 the box for every request instead of reused ones: such a version can forward a fetched
 response with more bytes than it declares (GHSA-pc58-hwjq-p385), and on a reused

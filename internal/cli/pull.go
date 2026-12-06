@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -230,6 +231,12 @@ func pullSources(ctx context.Context, c *client, project string, m *manifest.Man
 		ps.Written, ps.Kept, err = starters.WriteSource(starter, ps.Dir)
 		if err != nil {
 			ps.Error = err.Error()
+		} else if slices.Contains(ps.Written, "package.json") && !slices.Contains(ps.Kept, "bun.lock") {
+			// A Next.js starter written fresh starts on npm's latest Next.js
+			// (its lockfile goes: it would no longer match).
+			if v, err := starters.UseLatestNext(ctx, ps.Dir); err == nil && v != "" {
+				ps.Written = slices.DeleteFunc(ps.Written, func(f string) bool { return f == "bun.lock" })
+			}
 		}
 		out = append(out, ps)
 	}

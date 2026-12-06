@@ -522,7 +522,7 @@ func (r *rt) checks(ctx context.Context) []platform.Check {
 		}
 		out = append(out, platform.Check{Name: "routes", OK: false, Detail: "routes claimed twice: " + strings.Join(parts, "; ")})
 	}
-	return out
+	return append(out, r.nextChecks(ctx)...)
 }
 
 // lingering remembers when each leftover container was first seen and

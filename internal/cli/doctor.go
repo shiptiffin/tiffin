@@ -82,6 +82,9 @@ func (a *app) doctorCmd() *cobra.Command {
 					if !ch.OK {
 						failing++
 						add(ch.Name, false, ch.Detail)
+					} else if ch.Name == "nextjs" && strings.Contains(ch.Detail, "behind") {
+						// Not a failure, but worth seeing: apps behind the latest Next.js.
+						add(ch.Name, true, ch.Detail)
 					}
 				}
 				if failing == 0 {

@@ -121,6 +121,8 @@ type rt struct {
 	build chan struct{}   // one build at a time
 	warm  warmSlot        // the build warm-up's claim on the slot (deploys preempt it)
 
+	nextw nextWatch // npm's latest next and Next.js advisories, cached (nextwatch.go)
+
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex // per app environment
 	ports map[int]string         // allocated port → container

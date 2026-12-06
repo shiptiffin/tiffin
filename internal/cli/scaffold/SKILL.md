@@ -47,7 +47,8 @@ Operate it with the `tiffin` CLI (JSON when piped) or the `tiffin` MCP tools.
    copy-on-write database branch (`pv-<preview>`) and migrates that, never production's. Builds get
    the app's env and secrets like Vercel's, with the database and Valkey read-only (a preview's build
    reads its branch); the build runs before `release`, so it sees the old schema (a first deploy has
-   no tables yet). Next.js needs
+   no tables yet). A new Next.js app starts on the latest Next.js (`bun add next@latest react@latest
+   react-dom@latest`), never an older pin copied from somewhere. Next.js needs
    no box-specific next.config: the box's adapter sets `deploymentId`, the Valkey cache handlers
    (when the project has Valkey) and a stable Server Actions key at build; prerendered pages serve
    from the build, next/image of bucket files and og:image URLs work without `metadataBase` or a loader. Apps on Vercel's Workflow
@@ -101,7 +102,12 @@ Operate it with the `tiffin` CLI (JSON when piped) or the `tiffin` MCP tools.
    and prefixes every key; `@upstash/redis` method names, objects stored as JSON, hashes, lists, sets,
    sorted sets, `pipeline()`/`multi()`, `scan()`, `rateLimit(key, { limit, window: "1 m" })` (atomic,
    shared by instances) and `cached(key, ttlSec, fn)`. Don't hand-roll rate limits or caches with
-   GET/SET. Another client (iovalkey) needs `keyPrefix: VALKEY_PREFIX`; apps may not run `SCAN`/`KEYS`
+   GET/SET. Connections: `kv()` (and `kv({ json: false })`, or `kv().raw()`) shares one connection per
+   process, so call it anywhere. Never create a client per request or per event: a `new RedisClient()`,
+   `createClient()` or `new Redis()` you open must be one module-level instance (on `globalThis` in Next,
+   whose route bundles load modules twice), plus at most one per process for `subscribe`. Valkey allows
+   10,000 clients for the whole box; one leaking app blocks every deploy (`tiffin doctor` shows
+   `max number of clients reached`). Another client (iovalkey) needs `keyPrefix: VALKEY_PREFIX`; apps may not run `SCAN`/`KEYS`
    directly. Only when moving an app here: code written for Upstash or Vercel KV (`@upstash/redis`,
    `@vercel/kv`) runs unchanged, as the box sets `UPSTASH_REDIS_REST_*` and `KV_REST_API_*` (don't
    copy the old values in; they would override the box's).

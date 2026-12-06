@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"os"
@@ -104,7 +105,7 @@ func (m *Module) registerCreate(a huma.API) {
 		d.Template = st.ID
 		src := filepath.Join(r.workDir(d), "source.tgz")
 		tree := filepath.Join(r.workDir(d), "template")
-		n, err := packStarter(st.ID, tree, src)
+		n, err := packStarter(ctx, r.p.Log, st.ID, tree, src)
 		if err != nil {
 			_ = r.st.deleteDeploy(ctx, d)
 			_ = os.RemoveAll(r.workDir(d))
@@ -186,10 +187,17 @@ func (r *rt) missingServices(ctx context.Context, project string, want []string)
 }
 
 // packStarter writes a starter's files to tree and packs them into dest.
-func packStarter(id, tree, dest string) (int64, error) {
+func packStarter(ctx context.Context, log *slog.Logger, id, tree, dest string) (int64, error) {
 	defer os.RemoveAll(tree)
 	if err := starters.WriteTo(id, tree); err != nil {
 		return 0, err
+	}
+	// A new Next.js app starts on npm's latest Next.js; the starter's pin
+	// stays when the registry does not answer.
+	if v, err := starters.UseLatestNext(ctx, tree); err != nil {
+		log.Info("runtime: new app keeps the starter's pinned Next.js: npm's latest could not be read", "starter", id, "error", err)
+	} else if v != "" {
+		log.Info("runtime: new app starts on the latest Next.js", "starter", id, "next", v)
 	}
 	f, err := os.Create(dest)
 	if err != nil {
