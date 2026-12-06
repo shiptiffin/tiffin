@@ -2963,8 +2963,8 @@ is an API in Python: see [FastAPI and Python](#fastapi-and-python).
 
 A new Next.js app starts on the latest Next.js: when the box creates one from the `nextjs`
 starter (and when `tiffin pull` writes its source), it asks npm for `next`'s latest version
-(3 seconds at most) and, if that is newer than the starter's pin (16.5.0 when this was
-written), writes it into `package.json`, `eslint-config-next` and `@next/*` included, and
+(3 seconds at most) and, if that is a newer release of the same major as the starter's pin
+(16.5.0 when this was written; a new major arrives with a tiffin release), writes it into `package.json`, `eslint-config-next` and `@next/*` included, and
 leaves out the starter's `bun.lock`, which would no longer match (the build resolves the
 other packages afresh; commit the lockfile it makes on your machine). If npm does not
 answer, the starter's pin stays. Existing apps and redeploys never change. Starting a

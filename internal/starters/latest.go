@@ -67,7 +67,7 @@ var nextDepRe = regexp.MustCompile(`("(?:next|eslint-config-next|@next/[^"]+)"\s
 
 // UseLatestNext rewrites the pinned next in dir's package.json (and
 // eslint-config-next and @next/* packages) to the latest next on npm, when
-// that is newer. It returns the version it wrote, "" when it changed
+// that is newer within the same major. It returns the version it wrote, "" when it changed
 // nothing. A bump removes dir's bun.lock: the box installs with
 // `bun install --frozen-lockfile`, which refuses a lockfile that does not
 // match package.json, while without a lockfile it resolves afresh. The
@@ -95,7 +95,9 @@ func UseLatestNext(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	lv := semver.MustParse(latest)
-	if !lv.GreaterThan(pinned) {
+	// Only within the pinned major: a new major can need a newer React or
+	// break the starter, so it reaches new apps through a tested release.
+	if lv.Major() != pinned.Major() || !lv.GreaterThan(pinned) {
 		return "", nil
 	}
 	out := nextDepRe.ReplaceAllStringFunc(string(raw), func(m string) string {

@@ -70,8 +70,9 @@ func TestUseLatestNextBumps(t *testing.T) {
 	}
 }
 
+// Not newer, or a new major (that comes with a tested release).
 func TestUseLatestNextKeepsWhenNotNewer(t *testing.T) {
-	for _, latest := range []string{"16.5.0", "16.4.9", "15.9.9"} {
+	for _, latest := range []string{"16.5.0", "16.4.9", "15.9.9", "17.0.0"} {
 		registry(t, latest, 200)
 		dir := nextDir(t, starterPkg)
 		if v, err := UseLatestNext(context.Background(), dir); err != nil || v != "" {
