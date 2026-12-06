@@ -503,3 +503,15 @@ test("kv() without REDIS_URL says what to do", () => {
     if (keep !== undefined) process.env.REDIS_URL = keep;
   }
 });
+
+test("kv() reuses one store per set of options, and reconnects after close()", () => {
+  const url = "redis://127.0.0.1:1";
+  const a = kv({ url, prefix: "p_t:", json: false, driver: "resp" });
+  expect(kv({ url, prefix: "p_t:", json: false, driver: "resp" })).toBe(a);
+  expect(kv({ url, prefix: "p_t:", driver: "resp" })).not.toBe(a);
+  a.close();
+  const b = kv({ url, prefix: "p_t:", json: false, driver: "resp" });
+  expect(b).not.toBe(a);
+  b.close();
+  kv({ url, prefix: "p_t:", driver: "resp" }).close();
+});

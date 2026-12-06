@@ -288,13 +288,17 @@ export declare class KV extends Commands {
      * @example const stats = await store.cached("stats", 300, () => computeStats())
      */
     cached<T>(key: string, ttl: number, fn: () => Promise<T> | T, opts?: CachedOptions): Promise<T>;
+    /** @internal Lets kv() forget a closed store, so the next call reconnects. */
+    onClose?: (() => void) | undefined;
     /** Close the connection (scripts don't need to: an idle connection lets the process exit). */
     close(): void;
 }
 /**
- * The project's KV store. Without options: REDIS_URL and VALKEY_PREFIX from
- * the environment (the box sets both for apps with `services.valkey`), one
- * shared connection per process. With options: a new store.
+ * The project's KV store: REDIS_URL and VALKEY_PREFIX from the environment
+ * (the box sets both for apps with `services.valkey`). Calls with the same
+ * options share one store and one connection per process, so calling
+ * `kv()` or `kv({ json: false })` inside a request handler is safe. Only
+ * `{ client }` wraps the client you pass, every time.
  *
  * @example
  * import { kv } from "@shiptiffin/sdk/kv";

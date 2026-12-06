@@ -442,6 +442,7 @@ export class KV extends Commands {
     raw() {
         const k = new KV(this.conn, this.prefix, false);
         k.restScan = this.restScan;
+        k.onClose = this.onClose;
         return k;
     }
     /**
@@ -571,9 +572,12 @@ export class KV extends Commands {
                 return hit.v;
         }
     }
+    /** @internal Lets kv() forget a closed store, so the next call reconnects. */
+    onClose;
     /** Close the connection (scripts don't need to: an idle connection lets the process exit). */
     close() {
         this.conn.close();
+        this.onClose?.();
     }
 }
 /** The box's KV endpoint, when its env is the box's own (its token names this project). */
@@ -589,39 +593,48 @@ function boxREST(prefix) {
 function globEscape(s) {
     return s.replace(/[*?[\]\\]/g, "\\$&");
 }
-let shared;
+// One store per distinct set of options, per process. Kept on globalThis so a
+// bundler that loads this module twice (Next.js route bundles) still shares it.
+const g = globalThis;
+const stores = (g.__tiffinKV ??= new Map());
 /**
- * The project's KV store. Without options: REDIS_URL and VALKEY_PREFIX from
- * the environment (the box sets both for apps with `services.valkey`), one
- * shared connection per process. With options: a new store.
+ * The project's KV store: REDIS_URL and VALKEY_PREFIX from the environment
+ * (the box sets both for apps with `services.valkey`). Calls with the same
+ * options share one store and one connection per process, so calling
+ * `kv()` or `kv({ json: false })` inside a request handler is safe. Only
+ * `{ client }` wraps the client you pass, every time.
  *
  * @example
  * import { kv } from "@shiptiffin/sdk/kv";
  * await kv().set("hello", "world", { ex: 60 });
  */
 export function kv(opts) {
-    if (!opts && shared)
-        return shared;
     const o = opts ?? {};
     const env = typeof process === "undefined" ? {} : process.env;
     const prefix = o.prefix ?? env.VALKEY_PREFIX ?? "";
     const json = o.json ?? true;
-    let conn;
     if (o.client)
-        conn = new ClientConn(o.client);
-    else {
-        const url = o.url ?? env.REDIS_URL;
-        if (!url)
-            throw new KVError("KV: REDIS_URL is not set. Add services.valkey to tiffin.config.ts (the box sets it for your apps), or pass { url }.", "CONFIG");
-        const timeout = o.timeoutMs ?? 5000;
-        const Bun = bunRedis();
-        // Bun's client can't parse the box's socket URLs (redis+unix://user:pass@/path).
-        const bun = Bun && (o.driver ?? "bun") === "bun" && !/^(redis\+)?unix:/.test(url);
-        conn = bun ? new BunConn(url, timeout, Bun) : new RespConn(url, timeout);
-    }
+        return new KV(new ClientConn(o.client), prefix, json);
+    const url = o.url ?? env.REDIS_URL;
+    if (!url)
+        throw new KVError("KV: REDIS_URL is not set. Add services.valkey to tiffin.config.ts (the box sets it for your apps), or pass { url }.", "CONFIG");
+    const timeout = o.timeoutMs ?? 5000;
+    // The REST endpoint is part of the key: keys() picks it from the env.
+    const rest = [env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL, env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN];
+    const key = JSON.stringify([url, prefix, json, timeout, o.driver ?? "", rest]);
+    const hit = stores.get(key);
+    if (hit)
+        return hit;
+    const Bun = bunRedis();
+    // Bun's client can't parse the box's socket URLs (redis+unix://user:pass@/path).
+    const bun = Bun && (o.driver ?? "bun") === "bun" && !/^(redis\+)?unix:/.test(url);
+    const conn = bun ? new BunConn(url, timeout, Bun) : new RespConn(url, timeout);
     const store = new KV(conn, prefix, json);
-    if (!opts)
-        shared = store;
+    store.onClose = () => {
+        if (stores.get(key) === store)
+            stores.delete(key);
+    };
+    stores.set(key, store);
     return store;
 }
 /**
