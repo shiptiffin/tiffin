@@ -361,3 +361,29 @@ func TestStripeKey(t *testing.T) {
 		t.Fatalf("own source: %q", src)
 	}
 }
+
+// The account's own events (a payout) stay unrouted without an alert; an
+// untagged sale event alerts.
+func TestStripeUnroutedAlerts(t *testing.T) {
+	h, _ := stripeSetup(t)
+	now := time.Now()
+	before := alerts.count()
+	for _, ev := range []map[string]any{
+		stripeEvent("evt_payout", "payout.paid", map[string]any{"id": "po_1", "object": "payout"}, now),
+		stripeEvent("evt_cap", "capability.updated", map[string]any{"id": "card_payments", "object": "capability"}, now),
+		stripeEvent("evt_exp", "checkout.session.expired", map[string]any{"id": "cs_exp", "object": "checkout.session", "metadata": meta(""), "payment_link": "plink_1"}, now),
+	} {
+		if got := h.stripe(ev); got.Status != StatusUnrouted {
+			t.Fatalf("%s: status %s", got.Type, got.Status)
+		}
+	}
+	if alerts.count() != before {
+		t.Fatal("an alert for the account's own events")
+	}
+	if got := h.stripe(stripeEvent("evt_sale", "charge.succeeded", map[string]any{"id": "ch_x", "object": "charge", "metadata": meta("")}, now)); got.Status != StatusUnrouted {
+		t.Fatalf("sale: status %s", got.Status)
+	}
+	if alerts.count() != before+1 {
+		t.Fatal("no alert for an untagged sale")
+	}
+}

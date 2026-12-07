@@ -102,9 +102,37 @@ func (m *Module) process(ctx context.Context, rec *record) {
 	if err := m.st.routed(ctx, rec); err != nil {
 		m.p.Log.Error("hooks: save routing", "event", PublicID(rec.ID), "err", err)
 	}
-	if rec.Status == StatusUnrouted {
+	if rec.Status == StatusUnrouted && worthAlert(rec) {
 		m.alertUnrouted(ctx, rec)
 	}
+}
+
+// stripeAppEvents are the Stripe event types an app's sale or subscription
+// makes: the ones the resolver follows to a metadata.app. One of these that
+// no project takes may be a sale an app missed. The rest (payout.*,
+// balance.*, account.*, capability.*, billing_portal.configuration.*, ...)
+// are the account's own and belong to no app: they are kept as unrouted
+// but not alerted on.
+var stripeAppEvents = []string{"checkout.session.", "payment_intent.", "charge.", "refund.",
+	"customer.subscription.", "invoice.", "invoice_payment."}
+
+// worthAlert says whether an unrouted event should alert the owner: every
+// event on a non-Stripe source, a Stripe event tagged for an app no project
+// takes, and a Stripe sale event with no tag (but not an abandoned
+// Checkout Session, which owes no one anything).
+func worthAlert(rec *record) bool {
+	if rec.Provider != manifest.VerifyStripe || rec.RouteKey != "" {
+		return true
+	}
+	if rec.Type == "checkout.session.expired" {
+		return false
+	}
+	for _, p := range stripeAppEvents {
+		if strings.HasPrefix(rec.Type, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // backoff is the wait before routing is tried again: 30s doubling, at most 1h.
