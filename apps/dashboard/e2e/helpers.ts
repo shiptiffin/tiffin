@@ -39,7 +39,12 @@ export async function signIn(page: Page, baseURL: string) {
   await page.goto("about:blank");
   await page.goto(`/login#${code}`);
   // Someone with no passkey yet, in a browser that can make one, is first offered one (/welcome/passkey).
+  // The walks start on Projects, so they pass on it; a test that wants the offer goes to it.
   await page.waitForURL((u) => u.pathname === "/" || u.pathname === "/welcome/passkey");
+  if (new URL(page.url()).pathname === "/welcome/passkey") {
+    await page.getByRole("button", { name: "Not now" }).click();
+    await page.waitForURL((u) => u.pathname === "/");
+  }
 }
 
 /**

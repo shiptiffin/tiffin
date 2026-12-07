@@ -20,7 +20,8 @@ test("login → projects → history → change → undo → health → keys →
     await expect(page.getByRole("button", { name: "Sign in with Touch ID" })).toBeVisible();
     await fallback.click();
   }
-  await expect(page.getByText("tiffin login")).toBeVisible();
+  // The command itself (a hint below also names `tiffin login --home …` for the server).
+  await expect(page.getByText("tiffin login", { exact: true })).toBeVisible();
 
   // A used or made-up code is refused kindly.
   await page.goto("/login#tfl_not-a-real-code");
@@ -188,7 +189,8 @@ test("touch id → project → secrets → people → confirm it's you → touch
   const ada = await browser.newContext({ baseURL });
   const adaPage = await ada.newPage();
   await adaPage.goto(`/login#${code}`);
-  await adaPage.waitForURL((u) => u.pathname === "/");
+  // Signed in: Projects, or first the offer of a passkey (this walk sets one up from Settings).
+  await adaPage.waitForURL((u) => u.pathname === "/" || u.pathname === "/welcome/passkey");
   await adaPage.goto("/settings/passkeys");
   await adaPage.getByRole("button", { name: "Set up this device" }).click();
   const confirm = adaPage.getByRole("dialog");
