@@ -100,7 +100,10 @@ Newsreader for the occasional sentence, Instrument Sans for the interface, Commi
     step away (a closed disclosure whose label says what's inside, a link, or the empty state), never two.
     Say each fact once per screen. A number earns its place only if it changes what someone does next
     (the box's numbers sit quietly under Projects and take a colour only when one runs short; usage
-    lives on Usage, never on each card). A lede only when it adds something the title doesn't. Terminal
+    lives on Usage, never on each card). A list of things you own (Projects, Domains, API keys) shows its
+    total muted beside the title (`TitleCount`), hidden at zero; a search over it says "3 of 44". The
+    sidebar never shows totals: its right-hand slot is only for what needs a look ("needs a look", "on",
+    a failing dot), so a number there always means act. A lede only when it adds something the title doesn't. Terminal
     and agent instructions sit behind "From a terminal" or "Other ways to …", except where they are an
     empty state's one action. An empty state: the status, one line that teaches, one action. Tooltips only
     for optional detail, never for something a task needs. Sources: NN/g on progressive disclosure, empty

@@ -56,7 +56,7 @@ export function DomainsHomePage({ q: initial = "", project }: { q?: string; proj
   const typing = raw.trim() !== "" && raw.trim().toLowerCase() !== query;
   return (
     <Page>
-      <PageHeader title="Domains" lede="Find a name and buy it, or put one you already own on a project. The box sets up DNS and HTTPS." />
+      <PageHeader title="Domains" count={owned.data?.domains?.length || undefined} lede="Find a name and buy it, or put one you already own on a project. The box sets up DNS and HTTPS." />
 
       {!ready && owned.isPending ? (
         <Skeleton className="mt-7 h-12 rounded-[10px]" />

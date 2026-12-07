@@ -57,6 +57,7 @@ export function KeysPage({ create }: { create?: boolean }) {
     <Page>
       <PageHeader
         title="API keys"
+        count={keys.length || undefined}
         lede="Keys let Claude Code, other agents and your scripts work on this box. Whatever a key does shows up in History under its name, and you can revoke it any time."
         actions={
           <Button variant="primary" size="lg" onClick={() => setCreate(true)}>

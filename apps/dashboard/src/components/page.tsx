@@ -52,16 +52,34 @@ function ProjectLabel({ project }: { project: string }) {
   );
 }
 
+/**
+ * How many things a list page holds, muted beside its title ("Projects 44").
+ * Only pages whose body is a list of things you own get one; the sidebar never
+ * shows totals (its right-hand slot is for what needs a look).
+ */
+export function TitleCount({ n }: { n?: number }) {
+  // The space keeps the heading's name "Projects 44" for screen readers and find, not "Projects44".
+  return n === undefined ? null : (
+    <>
+      {" "}
+      <span className="ml-1 font-[400] text-ink-3 tnum">{n.toLocaleString()}</span>
+    </>
+  );
+}
+
 /** Crumbs or a small line above, the title (a noun, in Instrument Sans), one line of why, actions on the right. */
 export function PageHeader({
   eyebrow,
   title,
+  count,
   lede,
   actions,
   children,
 }: {
   eyebrow?: ReactNode;
   title: ReactNode;
+  /** A list page's total, muted beside the title. */
+  count?: number;
   lede?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
@@ -71,7 +89,10 @@ export function PageHeader({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           {eyebrow && <div className="mb-2 text-[0.8125rem] text-ink-3">{eyebrow}</div>}
-          <h1 className="title text-ink">{title}</h1>
+          <h1 className="title text-ink">
+            {title}
+            <TitleCount n={count} />
+          </h1>
           {lede && <p className="mt-1.5 max-w-[40rem] text-[0.9375rem] leading-[1.375rem] text-ink-2">{lede}</p>}
         </div>
         {actions && <div className="flex shrink-0 flex-wrap gap-2 self-start sm:self-auto">{actions}</div>}

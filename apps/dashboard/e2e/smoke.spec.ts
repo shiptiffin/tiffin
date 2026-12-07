@@ -29,7 +29,7 @@ test("login → projects → history → change → undo → health → keys →
 
   // A real one signs in and lands on Projects: a card per project.
   await signIn(page, baseURL!);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Projects");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Projects \d+$/);
   await expect(page).toHaveTitle(/Projects · Tiffin$/);
   await expect(page.getByRole("list", { name: "Projects" }).getByRole("link", { name: "hello", exact: true })).toBeVisible();
   // Every project's changes: Activity, in the sidebar.

@@ -6,7 +6,7 @@ import { q } from "@/api/queries";
 import type { BoxResources } from "@/api/client";
 import { useTitle } from "@/components/favicon";
 import { NameAsk } from "@/components/name-ask";
-import { Page, Skeleton } from "@/components/page";
+import { Page, Skeleton, TitleCount } from "@/components/page";
 import { ProblemNote } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioItem, Select } from "@/components/ui/choice";
@@ -69,7 +69,10 @@ export function HomePage() {
       <NameAsk />
       <header className="flex items-end justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="title text-ink">Projects</h1>
+          <h1 className="title text-ink">
+            Projects
+            <TitleCount n={projects.data ? names.length : undefined} />
+          </h1>
           <BoxStats res={res} shares={shares} />
         </div>
         <Button asChild variant="primary" size="lg">
@@ -93,6 +96,11 @@ export function HomePage() {
                 className="h-8 w-full max-w-[18rem] rounded-[7px] border border-rule-2 bg-paper-raised pr-2 pl-8 text-[0.8125rem] text-ink outline-hidden placeholder:text-ink-4 focus-visible:border-brass"
               />
             </label>
+          )}
+          {query.trim() && list.length > 0 && (
+            <span className="text-[0.8125rem] text-ink-3 tnum" role="status">
+              {list.length} of {names.length}
+            </span>
           )}
           <div className="ml-auto flex items-center gap-2">
             <Select
