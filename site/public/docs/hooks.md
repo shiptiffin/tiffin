@@ -145,7 +145,12 @@ skip repeats. The box already checked the sender's signature, so your app checks
 ## Unrouted events and replay
 
 An event on a shared source that no project takes is kept as `unrouted`, with the
-reason. The box sends an alert once a day while there are any.
+reason. The box sends an alert once a day while there are any that may be an app's: every
+unrouted event on a source that isn't Stripe, and on a Stripe source a tag no project takes or
+an untagged sale event (`checkout.session.*` but `expired`, `payment_intent.*`, `charge.*`,
+`refund.*`, `customer.subscription.*`, `invoice.*`, `invoice_payment.*`). The account's own
+events (`payout.*`, `balance.*`, `account.*`, `capability.*` and the like) are kept as unrouted
+without an alert.
 
 ```bash
 tiffin hooks events list payments --status unrouted
