@@ -269,6 +269,9 @@ func (m *Module) connectGoogle(ctx context.Context, refresh, email, by string) (
 // which the box's owner can't change).
 func apiOff(err error, name, service, project string) error {
 	var ge *GoogleError
+	if errors.As(err, &ge) && ge.Status == 403 && strings.HasPrefix(ge.Message, addressRefused) {
+		return errors.New("Google signed you in, but its API refuses calls from this server's address, so the box can't reach your Search Console from here (" + ge.Message + ")")
+	}
 	if errors.As(err, &ge) && ge.Status == 403 && !strings.HasPrefix(ge.Message, "sign-in refused") {
 		if project == "" {
 			return errors.New("Google signed you in, but refuses the " + name + " to ShipTiffin's app. Write to hello@shiptiffin.com (" + ge.Message + ")")

@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -54,6 +57,10 @@ type gclient struct {
 	refresh string
 	signin  func(context.Context) (gsignin, error) // the app that renews the access
 	http    *http.Client
+	// http4 reaches Google over IPv4 only (nil = made from http when first
+	// needed); v4 says to use it. See blockedAddress.
+	http4 *http.Client
+	v4    atomic.Bool
 	// base overrides the API hosts in tests ("" = Google's).
 	base string
 
@@ -150,32 +157,100 @@ func (e *GoogleError) Error() string {
 	return fmt.Sprintf("Google answered %d: %s", e.Status, e.Message)
 }
 
+// addressRefused starts the message of a call Google's front end refused
+// over IPv4 as well.
+const addressRefused = "Google refuses this server's address"
+
+// blockedAddress reports the answer Google's front end gives an address it
+// won't serve: a 403 with an HTML page, where the API itself always answers
+// in JSON. Some hosts' IPv6 ranges get it (seen on OVH) while the same
+// server's IPv4 address is served, and nothing in the Google Cloud project
+// changes it.
+func blockedAddress(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusForbidden {
+		return false
+	}
+	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	return mt == "text/html"
+}
+
+// ipv4Only is hc, dialing over IPv4 only.
+func ipv4Only(hc *http.Client) *http.Client {
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+		return d.DialContext(ctx, "tcp4", addr)
+	}
+	c := &http.Client{Transport: tr}
+	if hc != nil {
+		c.Timeout, c.CheckRedirect = hc.Timeout, hc.CheckRedirect
+	}
+	return c
+}
+
+// client is the HTTP client for the next call: IPv4 only once Google has
+// refused this server's other address.
+func (g *gclient) client() *http.Client {
+	if !g.v4.Load() {
+		return g.http
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.http4 == nil {
+		g.http4 = ipv4Only(g.http)
+	}
+	return g.http4
+}
+
 // call sends a JSON request and decodes a JSON answer into out (if any).
+// When Google's front end refuses the address the call came from
+// (blockedAddress), the call is made once more over IPv4, and the client
+// stays on IPv4 from then on.
 func (g *gclient) call(ctx context.Context, method, u string, body, out any) error {
 	tok, err := g.accessToken(ctx)
 	if err != nil {
 		return err
 	}
-	var rd io.Reader
+	var b []byte
 	if body != nil {
-		b, _ := json.Marshal(body)
-		rd = bytes.NewReader(b)
+		b, _ = json.Marshal(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, g.url(u), rd)
+	send := func() (*http.Response, error) {
+		var rd io.Reader
+		if body != nil {
+			rd = bytes.NewReader(b)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, g.url(u), rd)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := g.client().Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("google could not be reached: %w", err)
+		}
+		return resp, nil
+	}
+	resp, err := send()
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := g.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("google could not be reached: %w", err)
+	if blockedAddress(resp) && !g.v4.Load() {
+		resp.Body.Close()
+		g.v4.Store(true)
+		if resp, err = send(); err != nil {
+			return err
+		}
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if resp.StatusCode >= 300 {
+		if blockedAddress(resp) {
+			return &GoogleError{Status: resp.StatusCode, Message: addressRefused + " (an HTML page instead of the API's answer), over IPv4 too"}
+		}
 		var e struct {
 			Error struct {
 				Message string `json:"message"`
