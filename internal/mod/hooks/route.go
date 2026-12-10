@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -109,22 +110,29 @@ func (m *Module) process(ctx context.Context, rec *record) {
 
 // stripeAppEvents are the Stripe event types an app's sale or subscription
 // makes: the ones the resolver follows to a metadata.app. One of these that
-// no project takes may be a sale an app missed. The rest (payout.*,
-// balance.*, account.*, capability.*, billing_portal.configuration.*, ...)
-// are the account's own and belong to no app: they are kept as unrouted
-// but not alerted on.
+// no project takes may be a sale an app missed. The rest are the account's
+// own (payout.*, balance.*, account.*, capability.*, ...) or its catalog and
+// customers (product.*, price.*, customer.created, ...): they are kept as
+// unrouted but not alerted on, tagged or not.
 var stripeAppEvents = []string{"checkout.session.", "payment_intent.", "charge.", "refund.",
 	"customer.subscription.", "invoice.", "invoice_payment."}
 
+// stripeNoSale are the sale events that owe no one anything: an abandoned
+// Checkout Session, and a PaymentIntent that was only made (a subscription's
+// first one does not name its invoice yet, so it can't be followed).
+var stripeNoSale = []string{"checkout.session.expired", "payment_intent.created"}
+
 // worthAlert says whether an unrouted event should alert the owner: every
-// event on a non-Stripe source, a Stripe event tagged for an app no project
-// takes, and a Stripe sale event with no tag (but not an abandoned
-// Checkout Session, which owes no one anything).
+// event on a non-Stripe source, and a Stripe sale event that no project
+// takes, tagged or not. Events the source's elsewhere list names never do.
 func worthAlert(rec *record) bool {
-	if rec.Provider != manifest.VerifyStripe || rec.RouteKey != "" {
+	if rec.RouteVia == viaElsewhere {
+		return false
+	}
+	if rec.Provider != manifest.VerifyStripe {
 		return true
 	}
-	if rec.Type == "checkout.session.expired" {
+	if slices.Contains(stripeNoSale, rec.Type) {
 		return false
 	}
 	for _, p := range stripeAppEvents {
@@ -202,6 +210,11 @@ func (m *Module) route(ctx context.Context, rec *record) (claim, error) {
 		}
 	}
 	rec.Status = StatusUnrouted
+	if key := handledElsewhere(src.st.Elsewhere, rec.RouteKey, products); key != "" {
+		rec.RouteKey, rec.RouteVia = key, viaElsewhere
+		rec.Error = fmt.Sprintf("%q is handled outside this box (the source's elsewhere list), so no project here takes it", key)
+		return claim{}, nil
+	}
 	switch {
 	case rec.RouteKey != "":
 		rec.Error = fmt.Sprintf("no project takes %q on this source (a hook with source %q and match %q)", rec.RouteKey, src.Name, rec.RouteKey)
@@ -216,6 +229,26 @@ func (m *Module) route(ctx context.Context, rec *record) (claim, error) {
 		rec.Error += " (" + strings.Join(notes, "; ") + ")"
 	}
 	return claim{}, nil
+}
+
+// viaElsewhere is the RouteVia of an event whose routing key or product is
+// on its source's elsewhere list.
+const viaElsewhere = "elsewhere"
+
+// handledElsewhere gives the entry of a source's elsewhere list that the
+// event's routing key or one of its products matches.
+func handledElsewhere(list []string, key string, products []string) string {
+	for _, e := range list {
+		if e == key && key != "" {
+			return e
+		}
+		for _, p := range products {
+			if e == p {
+				return e
+			}
+		}
+	}
+	return ""
 }
 
 func statusFor(cl claim) string {

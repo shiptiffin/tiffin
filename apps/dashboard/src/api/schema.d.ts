@@ -1708,6 +1708,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hooks/sources/{source}/elsewhere": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say what a shared source's sender also sends for other places
+         * @description Sets the routing keys (a Stripe source: metadata.app values) and Stripe product or price ids that are handled outside this box: an app on another box, an older product with its own endpoint. A sender such as Stripe posts every event of the account to every endpoint, so the box gets these too. They are kept as unrouted, marked as handled elsewhere, and raise no alert. The list given replaces the one before; an empty list clears it. A project that takes a key still gets its events.
+         */
+        put: operations["hooks-source-set-elsewhere"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/hooks/sources/{source}/events": {
         parameters: {
             query?: never;
@@ -9845,6 +9865,10 @@ export interface components {
         "Hooks-source-deleteResponse": {
             Deleted: string;
         };
+        "Hooks-source-set-elsewhereRequest": {
+            /** @description Routing keys and Stripe product or price ids handled elsewhere */
+            keys: string[] | null;
+        };
         HooksEventDetail: {
             /**
              * Format: int64
@@ -9946,6 +9970,8 @@ export interface components {
             };
             /** Format: date-time */
             createdAt?: string;
+            /** @description A shared source's routing keys and Stripe product or price ids handled outside this box: their events stay unrouted without an alert */
+            elsewhere?: string[] | null;
             /** @description hmac: hex or base64 */
             encoding?: string;
             /** @description hmac: the signature's header */
@@ -23134,6 +23160,87 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "hooks-source-set-elsewhere": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A shared source's name */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Hooks-source-set-elsewhereRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksSourceInfo"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

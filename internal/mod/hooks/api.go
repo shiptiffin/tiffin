@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +39,7 @@ type SourceInfo struct {
 	Key         string           `json:"key,omitempty" doc:"Stripe sources: the API key's kind and last four characters"`
 	KeyMode     string           `json:"keyMode,omitempty" enum:"live,test,"`
 	Takers      []Taker          `json:"takers,omitempty" doc:"A shared source's projects taking its events"`
+	Elsewhere   []string         `json:"elsewhere,omitempty" doc:"A shared source's routing keys and Stripe product or price ids handled outside this box: their events stay unrouted without an alert"`
 	LastEventAt *time.Time       `json:"lastEventAt,omitempty"`
 	Counts      map[string]int64 `json:"counts" doc:"Events in the inbox (30 days) by status"`
 	Reconciler  *ReconInfo       `json:"reconciler,omitempty" doc:"Stripe sources with a key: the 15-minute check for missed events"`
@@ -110,6 +112,7 @@ func (m *Module) sourceInfo(ctx context.Context, s *source, stats map[string]*so
 		Key: s.st.KeyHint, Counts: map[string]int64{}}
 	if s.Shared {
 		out.Kind = "shared"
+		out.Elsewhere = s.st.Elsewhere
 		at := s.st.CreatedAt
 		out.CreatedAt = &at
 		cls, _ := m.claims(ctx, s.Name)
@@ -485,6 +488,51 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 			return nil, err
 		}
 		m.audit(ctx, "hooks.source_key", s.Name, map[string]any{"key": stripeapi.KeyHint(v)})
+		s, err = m.lookup(ctx, s.Name)
+		if err != nil {
+			return nil, err
+		}
+		return &struct{ Body SourceInfo }{m.sourceInfo(ctx, s, nil)}, nil
+	}))
+
+	se := api.Op("hooks-source-set-elsewhere", http.MethodPut, "/v1/hooks/sources/{source}/elsewhere", "hooks sources set-elsewhere", api.RiskWrite,
+		"Say what a shared source's sender also sends for other places",
+		"Sets the routing keys (a Stripe source: metadata.app values) and Stripe product or price ids that are handled outside this box: "+
+			"an app on another box, an older product with its own endpoint. A sender such as Stripe posts every event of the account to every endpoint, "+
+			"so the box gets these too. They are kept as unrouted, marked as handled elsewhere, and raise no alert. "+
+			"The list given replaces the one before; an empty list clears it. A project that takes a key still gets its events.", "hooks")
+	se.Errors = append(se.Errors, 404, 422)
+	huma.Register(a, se, api.Wrap(func(ctx context.Context, in *struct {
+		Source string `path:"source" pattern:"^[a-z][a-z0-9-]{0,39}$" doc:"A shared source's name"`
+		Body   struct {
+			Keys []string `json:"keys" maxItems:"200" doc:"Routing keys and Stripe product or price ids handled elsewhere"`
+		}
+	}) (*struct{ Body SourceInfo }, error) {
+		s, err := m.source(ctx, in.Source, tokens.ScopeApplyReversible)
+		if err != nil {
+			return nil, err
+		}
+		if !s.Shared {
+			return nil, api.NewProblem(http.StatusUnprocessableEntity, "validation", s.Name+" is a project's own source: all its events are that project's")
+		}
+		keys := []string{}
+		for _, k := range in.Body.Keys {
+			k = strings.TrimSpace(k)
+			if k == "" || slices.Contains(keys, k) {
+				continue
+			}
+			if len(k) > 200 {
+				return nil, api.NewProblem(http.StatusUnprocessableEntity, "validation", "a key is at most 200 characters")
+			}
+			keys = append(keys, k)
+		}
+		if err := m.update(ctx, s.Name, func(st *sourceState) error {
+			st.Elsewhere = keys
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		m.audit(ctx, "hooks.source_elsewhere", s.Name, map[string]any{"keys": keys})
 		s, err = m.lookup(ctx, s.Name)
 		if err != nil {
 			return nil, err

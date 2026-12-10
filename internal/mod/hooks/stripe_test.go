@@ -174,6 +174,7 @@ func TestStripeRouting(t *testing.T) {
 		map[string]any{"id": "in_sub", "object": "invoice", "metadata": meta(""),
 			"parent": map[string]any{"type": "subscription_details", "subscription_details": map[string]any{"subscription": "sub_beta", "metadata": meta("")}}},
 		map[string]any{"id": "sub_beta", "object": "subscription", "metadata": meta("beta-app")},
+		map[string]any{"id": "pi_3ds", "object": "payment_intent", "metadata": meta(""), "payment_details": map[string]any{"order_reference": "in_sub"}},
 		map[string]any{"id": "ch_nopi", "object": "charge", "metadata": meta(""), "payment_intent": "pi_tagged"},
 		map[string]any{"id": "prod_a", "object": "product", "metadata": meta("alpha")},
 		map[string]any{"id": "cs_lines", "object": "checkout.session", "line_items_data": []any{
@@ -195,6 +196,10 @@ func TestStripeRouting(t *testing.T) {
 			map[string]any{"id": "ch_1", "object": "charge", "metadata": meta(""), "payment_intent": "pi_tagged"}, "alpha", "payment_intent"},
 		{"refunded charge of a subscription: PaymentIntent, invoice, subscription", "charge.refunded",
 			map[string]any{"id": "ch_2", "object": "charge", "metadata": meta(""), "payment_intent": "pi_sub"}, "beta", "subscription"},
+		{"subscription's first payment before the invoice is paid: the PaymentIntent's order reference", "payment_intent.requires_action",
+			map[string]any{"id": "pi_3ds", "object": "payment_intent", "metadata": meta(""), "payment_details": map[string]any{"order_reference": "in_sub"}}, "beta", "subscription"},
+		{"charge of that PaymentIntent", "charge.succeeded",
+			map[string]any{"id": "ch_3ds", "object": "charge", "metadata": meta(""), "payment_intent": "pi_3ds"}, "beta", "subscription"},
 		{"dispute", "charge.dispute.created",
 			map[string]any{"id": "dp_1", "object": "dispute", "charge": "ch_2", "payment_intent": "pi_tagged"}, "alpha", "payment_intent"},
 		{"refund by its charge", "refund.created",
@@ -372,6 +377,10 @@ func TestStripeUnroutedAlerts(t *testing.T) {
 		stripeEvent("evt_payout", "payout.paid", map[string]any{"id": "po_1", "object": "payout"}, now),
 		stripeEvent("evt_cap", "capability.updated", map[string]any{"id": "card_payments", "object": "capability"}, now),
 		stripeEvent("evt_exp", "checkout.session.expired", map[string]any{"id": "cs_exp", "object": "checkout.session", "metadata": meta(""), "payment_link": "plink_1"}, now),
+		// A tag no project takes, on events that are no sale.
+		stripeEvent("evt_exp_tag", "checkout.session.expired", map[string]any{"id": "cs_exp2", "object": "checkout.session", "metadata": meta("alpha-pricecheck")}, now),
+		stripeEvent("evt_prod", "product.created", map[string]any{"id": "prod_new", "object": "product", "metadata": meta("not-here-yet")}, now),
+		stripeEvent("evt_pi_new", "payment_intent.created", map[string]any{"id": "pi_new", "object": "payment_intent", "metadata": meta("")}, now),
 	} {
 		if got := h.stripe(ev); got.Status != StatusUnrouted {
 			t.Fatalf("%s: status %s", got.Type, got.Status)
@@ -385,5 +394,43 @@ func TestStripeUnroutedAlerts(t *testing.T) {
 	}
 	if alerts.count() != before+1 {
 		t.Fatal("no alert for an untagged sale")
+	}
+}
+
+// What the source's elsewhere list names (an app on another box by its tag,
+// an older product by its id) stays unrouted, says so and raises no alert.
+// A sale tagged for nobody still alerts.
+func TestStripeHandledElsewhere(t *testing.T) {
+	h, f := stripeSetup(t)
+	now := time.Now()
+	ctx := context.Background()
+	if err := h.m.update(ctx, "pay", func(st *sourceState) error {
+		st.Elsewhere, st.AlertedAt = []string{"other-box-app", "prod_old"}, nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.m.forgetClaims()
+	f.put(map[string]any{"id": "sub_old", "object": "subscription", "metadata": meta(""),
+		"items": map[string]any{"data": []any{map[string]any{"id": "si_1", "price": map[string]any{"id": "price_old", "product": "prod_old"}}}}})
+	before := alerts.count()
+	for _, ev := range []map[string]any{
+		stripeEvent("evt_other", "checkout.session.completed", map[string]any{"id": "cs_o", "object": "checkout.session", "metadata": meta("other-box-app")}, now),
+		stripeEvent("evt_old_inv", "invoice.paid", map[string]any{"id": "in_old", "object": "invoice", "metadata": meta(""),
+			"parent": map[string]any{"type": "subscription_details", "subscription_details": map[string]any{"subscription": "sub_old", "metadata": meta("")}}}, now),
+	} {
+		got := h.stripe(ev)
+		if got.Status != StatusUnrouted || got.RouteVia != viaElsewhere || !strings.Contains(got.Error, "outside this box") {
+			t.Fatalf("%s: %+v", got.Type, got)
+		}
+	}
+	if alerts.count() != before {
+		t.Fatal("an alert for events handled elsewhere")
+	}
+	if got := h.stripe(stripeEvent("evt_typo", "checkout.session.completed", map[string]any{"id": "cs_t", "object": "checkout.session", "metadata": meta("alhpa")}, now)); got.RouteVia == viaElsewhere {
+		t.Fatalf("typo: %+v", got)
+	}
+	if alerts.count() != before+1 {
+		t.Fatal("no alert for a sale tagged for nobody")
 	}
 }

@@ -146,11 +146,22 @@ skip repeats. The box already checked the sender's signature, so your app checks
 
 An event on a shared source that no project takes is kept as `unrouted`, with the
 reason. The box sends an alert once a day while there are any that may be an app's: every
-unrouted event on a source that isn't Stripe, and on a Stripe source a tag no project takes or
-an untagged sale event (`checkout.session.*` but `expired`, `payment_intent.*`, `charge.*`,
-`refund.*`, `customer.subscription.*`, `invoice.*`, `invoice_payment.*`). The account's own
-events (`payout.*`, `balance.*`, `account.*`, `capability.*` and the like) are kept as unrouted
-without an alert.
+unrouted event on a source that isn't Stripe, and on a Stripe source a sale event no project
+takes, tagged or not (`checkout.session.*`, `payment_intent.*`, `charge.*`, `refund.*`,
+`customer.subscription.*`, `invoice.*`, `invoice_payment.*`). An abandoned Checkout Session
+(`checkout.session.expired`) and a PaymentIntent that was only made (`payment_intent.created`)
+never alert. Neither do the account's own events (`payout.*`, `balance.*`, `account.*`,
+`capability.*` and the like) or its catalog and customers (`product.*`, `price.*`,
+`customer.created`): they are kept as unrouted without an alert.
+
+Stripe posts every event of an account to every endpoint, so a box also gets the events of
+apps it doesn't run: an app on your other box, an older product with its own endpoint. Name
+those once, by their `metadata.app` or by product or price id, and the box keeps their events
+as unrouted, marked as handled elsewhere, without an alert:
+
+```bash
+tiffin hooks sources set-elsewhere payments --keys other-app,prod_123   # replaces the list; --keys "" clears it
+```
 
 ```bash
 tiffin hooks events list payments --status unrouted
@@ -188,6 +199,7 @@ tiffin hooks sources create --name <name> --verify stripe|standard|github|hmac
 tiffin hooks sources delete <name>                    # refused while a project takes from it
 tiffin hooks sources set-secret <source> --value ...
 tiffin hooks sources set-key <source> --value ...     # Stripe sources; or --from-project P --from-secret NAME
+tiffin hooks sources set-elsewhere <source> --keys a,b # tags and product ids handled outside this box
 tiffin hooks events list <source> [--status unrouted] [--project P]
 tiffin hooks events show <id>
 tiffin hooks replay <id>
