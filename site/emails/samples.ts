@@ -18,6 +18,7 @@ export const samples: Sample[] = [
     build: () =>
       mails.ready({ ...box, ssh_keys: [{ type: "ssh-ed25519", fingerprint: "SHA256:7oJ928ukdFrY45owr81fVRyRDiHgQDndpc0H7aU96zY", source: "github:sam" }] }),
   },
+  { id: "ready-own-server", build: () => mails.ready({ ...box, provider: "own" }) },
   { id: "paid", build: () => mails.paid(box) },
   { id: "setup-failed", build: () => mails.setup_failed(box, "Hetzner answered 403: the token can't create servers in this project") },
   { id: "setup-failed-unnamed", build: () => mails.setup_failed(unnamed, "") },

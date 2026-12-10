@@ -42,7 +42,7 @@ export default function Compare() {
       <div className="wrap compare-answer">
         <Answer>
           <p>
-            ShipTiffin puts every app and its backend on one server in your own Hetzner account, for ${FEE} a month per box
+            ShipTiffin puts every app and its backend on one server you own, at any provider, for ${FEE} a month per box
             plus the server. These pages set it against Coolify, Vercel and Supabase, with each vendor&rsquo;s prices read on
             its own site and dated, and a list of when the other tool is the better choice.
           </p>
@@ -90,7 +90,7 @@ export default function Compare() {
       </Section>
 
       <CtaBand title="All your apps. One box. One price.">
-        Setup takes about five minutes in your own Hetzner account. 14-day money-back.
+        Setup takes about five minutes on a server you own. 14-day money-back.
       </CtaBand>
     </div>
   );

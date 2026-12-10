@@ -48,6 +48,8 @@ export type BoxView = {
   signin: "held" | "asked" | "expired" | null;
   signinUntil: string;
   serverType: string | null;
+  /** A server the customer already had (tiffin go-live): we can't resize or delete it, and they hold its SSH. */
+  own: boolean;
   /** "$12 a month" while a subscription runs; null once it ended. */
   price: string | null;
   sizes: string[];
@@ -169,7 +171,7 @@ export function BoxActions({ box }: { box: BoxView }) {
   const canResize = running && box.active && box.sizes.length > 0;
   const canCancel = box.hasSubscription && box.active && managed;
   // A server we can delete: set up, or a setup that stopped part way.
-  const canDelete = Boolean(box.name) && (running || box.status === "cert_pending" || box.status === "failed");
+  const canDelete = !box.own && Boolean(box.name) && (running || box.status === "cert_pending" || box.status === "failed");
   const name = box.name ?? "";
   const addr = box.domain ?? "its address";
 
@@ -276,7 +278,7 @@ export function BoxActions({ box }: { box: BoxView }) {
         <p className="cp-dialog-text">
           We drop the sign-in link we hold and never ask your box for another, so Open dashboard takes you to the box&rsquo;s own sign-in page. Sign in there
           with your passkey. Without one, run <code>{`ssh root@${addr} tiffin login`}</code> on a computer with your SSH key, or{" "}
-          <code>tiffin login</code> in the server&rsquo;s console at Hetzner, and open the link it prints.
+          <code>tiffin login</code> in the server&rsquo;s console at {box.own ? "your provider" : "Hetzner"}, and open the link it prints.
         </p>
         <Status msg={msg} />
         <DialogButtons busy={busy} onBack={close}>
@@ -378,7 +380,9 @@ function CancelDialog({
   const keep = (
     <ul className="cp-dialog-list">
       <li>The subscription ends on {end}. Until then nothing changes.</li>
-      <li>After that, the server and apps keep running in your Hetzner account. Updates, monitoring and off-site backups stop.</li>
+      <li>
+        After that, the server and apps keep running {box.own ? "at your provider" : "in your Hetzner account"}. Updates, monitoring and off-site backups stop.
+      </li>
       <li>{addr} goes 30 days later.</li>
       <li>You can undo this until {end}.</li>
     </ul>

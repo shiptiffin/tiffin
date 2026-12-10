@@ -4,6 +4,7 @@ import { ENDED, extrasOn, handleEvent, UNMANAGED } from "./billing";
 import { foundingCoupon, sealPublic } from "./config";
 import * as q from "./db";
 import { abuseMail, deliver, SITE } from "./emails";
+import { ENROLL_MINUTES, enrollHash, newEnrollCode } from "./enroll";
 import { checkToken, EU_LOCATIONS, EU_TYPES, family, RESIZE_TYPES, US_LOCATIONS, US_TYPES } from "./hetzner";
 import type { Licence } from "./licence";
 import { checkoutHandle, type CheckoutHandle } from "./checkout";
@@ -219,7 +220,8 @@ export async function createBox(acct: Account, boxId: string, input: CreateInput
   try {
     await q.db().begin(async (tx) => {
       const rows = await tx`update cloud_boxes set name = ${name}, server_type = ${input.serverType}, location = ${input.location},
-        token_fingerprint = ${fingerprint(token)}, status = 'provisioning', updated_at = now()
+        token_fingerprint = ${fingerprint(token)}, status = 'provisioning', updated_at = now(),
+        provider = 'hetzner', enroll_hash = null, enroll_expires_at = null, enroll_ip = null, enroll_config = null
         where id = ${box.id} and status in ('paid', 'failed') returning id`;
       if (rows.length === 0) throw new ActionError("This box changed meanwhile; reload the page.", 409);
       // The box's owner starts with the account's name when it has a real one (the box asks otherwise).
@@ -238,6 +240,46 @@ export async function createBox(acct: Account, boxId: string, input: CreateInput
     throw e;
   }
   return { retry: box.status === "failed", paidNow };
+}
+
+/**
+ * For a server the customer already has: reserves the name and makes the
+ * one-time code its enrol command carries (lib/cloud/enroll.ts). Nothing
+ * else changes until the server itself asks with the code. Asking again
+ * makes a new code and ends the earlier one. paidNow: as createBox.
+ */
+export async function enrollBox(acct: Account, boxId: string, input: { name?: unknown }): Promise<{ code: string; name: string; expires: Date; paidNow: boolean }> {
+  let box = await ownBox(acct, boxId);
+  let paidNow = false;
+  if (box.status === "awaiting_payment" && box.checkout_session_id) {
+    paidNow = await confirmCheckout(acct, box.id, box.checkout_session_id);
+    box = await ownBox(acct, boxId);
+  }
+  // A server that asked already, whose box never became ready: the command can be run again, or on another server.
+  const again = box.provider === "own" && (box.status === "provisioning" || box.status === "cert_pending") && !box.ready_at;
+  if (box.status !== "paid" && box.status !== "failed" && !again) {
+    if (box.status === "awaiting_payment") throw new ActionError("The payment for this box hasn't gone through yet.", PAYMENT_PENDING);
+    throw new ActionError("This box is already set up.");
+  }
+  if (box.first_paid_at && ENDED.has(box.plan_status)) throw new ActionError("This box's subscription has ended: renew it in your account first (same box, same name).");
+  if (!box.first_paid_at || !onFor(box)) throw new ActionError("The first payment for this box hasn't gone through yet.", PAYMENT_PENDING);
+  if (box.dns_state === "killed") throw new ActionError("This box was turned off after an abuse report. Write to hello@shiptiffin.com.");
+  const name = String(input.name ?? "").trim().toLowerCase();
+  const why = nameProblem(name);
+  if (why) throw new ActionError(why);
+  if (box.name && box.name !== name) throw new ActionError(`This box is called ${box.name}; its name can't change after a first try.`);
+  if (await q.jobsBusy(box.id)) throw new ActionError("Setup or its clean-up is still running. Try again in a minute.", 409);
+  const code = newEnrollCode();
+  const expires = new Date(Date.now() + ENROLL_MINUTES * 60_000);
+  try {
+    const rows = await q.db()`update cloud_boxes set name = ${name}, provider = 'own', enroll_hash = ${enrollHash(code)}, enroll_expires_at = ${expires}, updated_at = now()
+      where id = ${box.id} and ready_at is null and status in ('paid', 'failed', 'provisioning', 'cert_pending') returning id`;
+    if (rows.length === 0) throw new ActionError("This box changed meanwhile; reload the page.", 409);
+  } catch (e: any) {
+    if (e?.code === "23505") throw new ActionError(`${boxDomain(name)} is taken. Try another name.`, 409);
+    throw e;
+  }
+  return { code, name, expires, paidNow };
 }
 
 /** A request for a new sign-in link that the box hasn't answered within this is given up on (the box's own sign-in page instead). */
@@ -323,12 +365,13 @@ export async function boxAction(acct: Account, boxId: string, a: BoxAction): Pro
       if (box.status !== "active") throw new ActionError("The box isn't ready yet.");
       if (box.handoff_closed_at) {
         throw new ActionError(
-          `Your box says you signed in already, so it makes no more links for us: sign in on the box itself with your passkey (without one, run ssh root@${boxDomain(box.name ?? "")} tiffin login with your SSH key, or tiffin login in the server's console at Hetzner).`,
+          `Your box says you signed in already, so it makes no more links for us: sign in on the box itself with your passkey (without one, run ssh root@${boxDomain(box.name ?? "")} tiffin login with your SSH key, or tiffin login in the server's console at ${box.provider === "own" ? "your provider" : "Hetzner"}).`,
         );
       }
       await s`update cloud_boxes set signin_requested_at = now() where id = ${box.id} and handoff_closed_at is null`;
       return "Asked your box for a new one-time sign-in link. It makes it at its next check-in (within about ten minutes); then click Open dashboard.";
     case "resize": {
+      if (box.provider === "own") throw new ActionError("This box runs on your own server: resize it at your provider. The box tunes itself to the new size within a few hours.");
       if (box.status !== "active") throw new ActionError("Only a running box can be resized.");
       if (!onFor(box)) throw new ActionError("Resizing from your account is part of the subscription. Resize in the Hetzner console instead.");
       if (!(RESIZE_TYPES as readonly string[]).includes(a.serverType) || a.serverType === box.server_type || family(a.serverType) !== family(box.server_type ?? "")) {
@@ -352,6 +395,7 @@ export async function boxAction(acct: Account, boxId: string, a: BoxAction): Pro
     case "release":
     case "delete-server": {
       if (!box.name || a.confirm?.trim() !== box.name) throw new ActionError(`Type the box's name (${box.name ?? ""}) to confirm.`);
+      if (a.action === "delete-server" && box.provider === "own") throw new ActionError("This box runs on your own server, which we can't delete: cancel the subscription here, and delete the server at your provider.");
       if (box.status === "released") throw new ActionError("We no longer manage this box: delete the server in the Hetzner console.");
       // A delete that stopped (its job gave up) can be tried again, with a new key.
       if (box.status === "deleting" && a.action === "release") throw new ActionError("This box is being deleted.");
@@ -382,7 +426,7 @@ export async function boxAction(acct: Account, boxId: string, a: BoxAction): Pro
           offsite_purge_after = coalesce(offsite_purge_after, now() + interval '7 days'), updated_at = now() where id = ${box.id}`;
         if (box.dns_state === "live" || box.dns_state === "pending") await q.enqueue(box.id, "dns_remove", { reason: "released", gen: Number(box.generation) }, null, tx);
       });
-      return "Done. We no longer manage this box; the server runs on in your Hetzner account. Its off-site backups in our storage are deleted after 7 days.";
+      return `Done. We no longer manage this box; the server runs on ${box.provider === "own" ? "at your provider" : "in your Hetzner account"}. Its off-site backups in our storage are deleted after 7 days.`;
     }
   }
 }
@@ -394,6 +438,7 @@ export async function boxAction(acct: Account, boxId: string, a: BoxAction): Pro
  */
 export async function openSSH(acct: Account, boxId: string, rawToken: unknown): Promise<string> {
   const box = await ownBox(acct, boxId);
+  if (box.provider === "own") throw new ActionError("This box runs on your own server: open port 22 in your provider's firewall.");
   if (box.status !== "active") throw new ActionError(UNMANAGED.has(box.status) ? "We no longer manage this box: change its firewall in the Hetzner console." : "The box isn't ready yet.");
   if (box.ssh_open) throw new ActionError("SSH is already open on this box (to keys only).");
   const token = String(rawToken ?? "").trim();
@@ -484,8 +529,9 @@ export async function heartbeat(
   }
   const failing = Array.isArray(report.failing) ? report.failing.filter((x): x is string => typeof x === "string").slice(0, 30).map((x) => x.slice(0, 40)) : [];
   const version = typeof report.version === "string" ? report.version.slice(0, 40) : null;
+  // A check-in that counts ends an enrolment: the server has its licence, so the code and our copy of it go.
   await q.db()`update cloud_boxes set last_heartbeat_at = now(), last_heartbeat_ip = ${ip ?? null}, last_version = ${version}, failing = ${failing},
-    heartbeat_alerted_at = null where id = ${box.id}`;
+    heartbeat_alerted_at = null, enroll_hash = null, enroll_expires_at = null, enroll_config = null where id = ${box.id}`;
   if (d.restore && !(await q.jobsBusy(box.id))) await q.enqueue(box.id, "dns_set", { reason: "heartbeat", gen: Number(box.generation) }, null);
   if (!d.answer.managed) return d.answer;
 

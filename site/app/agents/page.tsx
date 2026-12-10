@@ -57,8 +57,8 @@ const CLI = ["export TIFFIN_URL=https://dashboard.<box domain>", "export TIFFIN_
 const ONLY_YOU: [string, string][] = [
   ["Sign in at shiptiffin.com", "It is your account, and the sign-in arrives in your inbox or your Google or GitHub account."],
   [
-    "Make the Hetzner project and token",
-    "It needs your Hetzner login. The token goes into the ShipTiffin page (managed) or a file (self-hosted), never into the chat: it can create servers on your bill.",
+    "Bring a server, or make the Hetzner project and token",
+    "A server you already have needs your SSH access. A new Hetzner server needs your Hetzner login: the token goes into the ShipTiffin page (managed) or a file (self-hosted), never into the chat, because it can create servers on your bill.",
   ],
   ["Review the two monthly charges and pay", "You choose the server and authorize payment."],
   ["Add a passkey", "A passkey lives on your device and needs your fingerprint, face or security key."],
@@ -196,8 +196,8 @@ export default function Agents() {
                 <span>Use your email, Google or GitHub account.</span>
               </li>
               <li>
-                <strong>Hetzner key</strong>
-                <span>Into our page or a file, never into the chat.</span>
+                <strong>Your server</strong>
+                <span>One you already have, or a Hetzner key into our page or a file, never into the chat.</span>
               </li>
               <li>
                 <strong>Choose your server and pay</strong>
@@ -515,7 +515,7 @@ export default function Agents() {
       </Section>
 
       <CtaBand title="Give your agent a box with limits.">
-        $19 a month per box, plus the server, billed by Hetzner to you at their prices. Or run it yourself, free.
+        $19 a month per box, plus the server, billed to you by your provider. Or run it yourself, free.
       </CtaBand>
     </div>
   );

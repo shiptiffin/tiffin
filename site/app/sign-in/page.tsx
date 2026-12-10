@@ -15,7 +15,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
       <div className="cp-col">
         <p className="kicker">Your account</p>
         <h1>Sign in to ShipTiffin</h1>
-        <p className="cp-sub">For your boxes, billing and the log of what we did with your Hetzner key.</p>
+        <p className="cp-sub">For your boxes, billing and the log of every call we made for you.</p>
         <SignInForm next={next} />
       </div>
     </section>

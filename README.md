@@ -49,7 +49,27 @@ Your savings depend on the region and the services you already pay for.
 
 ## Get started
 
-Three ways to run it. Pick one.
+Start on this computer, with no account, card or server. Or run it on a server of your own.
+
+### Try it on this computer
+
+```bash
+curl -fsSL https://shiptiffin.com/install.sh | sh
+tiffin try
+```
+
+`tiffin try` starts Tiffin in a Linux VM on your Mac (Lima runs it; it asks before
+installing Lima with Homebrew), trusts the box's certificate, deploys a starter site to
+`https://hello-tiffin.tiffin.localhost:8443` and opens the dashboard. Run it again to reuse
+the box and the project. The box is for trying Tiffin. Custom domains do not work on it.
+When you want the project on a real server, get any Ubuntu server and run
+`tiffin up --provider ssh --name prod --host root@YOUR_SERVER_IP`, then
+`tiffin projects move hello-tiffin --from local --to prod`.
+[More about the local box](docs/guide/local.md).
+
+### Or run it on a server
+
+Three ways. Pick one.
 
 ### 1. Managed: ready in about 5 minutes
 
@@ -59,8 +79,13 @@ server size, location and SSH access. Review both monthly charges and pay throug
 Keep the page open as ShipTiffin builds the box in **your own** Hetzner account. The key is
 used for that job and then forgotten. When setup finishes, click **Open your dashboard**.
 
+Already have a server at another provider? Choose **On a server you already have** on the
+same page, pick a name and pay, then run the one command it shows:
+`tiffin go-live root@YOUR_SERVER_IP --name <name> --code <code>`. Any Ubuntu 26.04 or
+24.04 server with a public IPv4 address works, and ShipTiffin never gets a login to it.
+
 - **$19 a month per box** ($12 for the first 100 customers, locked for 24 months).
-  Hetzner bills the selected server, IPv4 address and 40 GB data volume separately.
+  Hetzner, or your own provider, bills the server separately.
 - You get updates, monitoring from outside the box, encrypted off-server backups every 6
   hours (kept 30 days, with a key only you hold), a free `name.shiptiffin.app` address,
   resizing from your account and support by email.

@@ -44,6 +44,8 @@ type upOptions struct {
 	dataDisk, dataDir, publicIP     string
 	sshFrom                         []string
 	rebootWindow                    string
+	// enroll is go-live's one-time code: the server becomes a ShipTiffin managed box.
+	enroll string
 }
 
 func (a *app) upCmd() *cobra.Command {
@@ -57,7 +59,7 @@ func (a *app) upCmd() *cobra.Command {
 			"  hetzner  a Hetzner Cloud server (Ubuntu 26.04), a data volume and a firewall (token in HCLOUD_TOKEN);\n" +
 			"           --dry-run prints what it would create and the monthly price\n" +
 			"  ssh      any Ubuntu 26.04 (or 24.04) server you can SSH into with sudo (--host user@ip)\n" +
-			"  local    a Lima VM on this computer, to try Tiffin or work on it (not for real apps)\n\n" +
+			"  local    a server in a Lima VM on this computer, to try Tiffin; move the project to a real server when it is ready\n\n" +
 			"Update a server box later with: tiffin up --name <box>\n\n" +
 			"Upgrade a Hetzner box in place: --type <type> changes its server type (it restarts for about 2 minutes; ARM and x86\n" +
 			"cannot be swapped) and --volume-size <GB> grows its data volume (no downtime; volumes never shrink). Both show the\n" +
@@ -88,7 +90,7 @@ func (a *app) upCmd() *cobra.Command {
 					// or this computer only when asked for.
 					return &exitError{ExitInvalid, "say where the box runs: --provider hetzner --name <box> (a Hetzner Cloud server; token in HCLOUD_TOKEN) or " +
 						"--provider ssh --name <box> --host user@ip (any Ubuntu server). Or get one made for you at https://shiptiffin.com. " +
-						"To try Tiffin in a VM on this computer instead: --provider local (needs Lima)"}
+						"To try Tiffin on this computer instead: tiffin try (or --provider local, which needs Lima)"}
 				}
 			}
 			switch prov {
@@ -107,7 +109,7 @@ func (a *app) upCmd() *cobra.Command {
 		},
 	}
 	fl := cmd.Flags()
-	fl.StringVar(&o.provider, "provider", "", "where the box runs: hetzner, ssh or local (a Lima VM on this computer)")
+	fl.StringVar(&o.provider, "provider", "", "where the box runs: hetzner, ssh or local (a server in a VM on this computer, to try Tiffin; move the project to a real server when it is ready)")
 	fl.StringVar(&o.binary, "binary", "", "linux tiffin binary to install (default: next to this one, or built from source)")
 	fl.StringVar(&o.name, "name", "", "the box's name (server boxes; default tiffin). Hetzner resources are named after it")
 	fl.BoolVar(&o.dryRun, "dry-run", false, "print what would be created and what it costs per month; change nothing")
@@ -132,67 +134,12 @@ func (a *app) upCmd() *cobra.Command {
 // upLocal creates or updates the local Lima box.
 func (a *app) upLocal(ctx context.Context, binary string) error {
 	start := time.Now()
-	p := lima.New()
-	if err := lima.Available(); err != nil {
-		return &exitError{ExitError, err.Error()}
-	}
-	bin, err := a.linuxBinary(ctx, binary, runtime.GOARCH)
+	bx, res, login, err := a.bringUpLocal(ctx, binary)
 	if err != nil {
 		return err
 	}
-	m, err := p.Up(ctx, a.progress)
-	if err != nil {
-		return &exitError{ExitError, err.Error()}
-	}
-	opts := install.Options{Domain: localDomain, HTTPSPort: lima.HTTPSPort, HTTPPort: 8080, PublicPort: p.HostPort()}
-	res, err := install.Install(ctx, m, bin, opts, a.progress)
-	if err != nil {
-		return &exitError{ExitError, err.Error()}
-	}
-
-	// Remember the box, then talk to it the way every client will: over HTTPS.
-	dir := filepath.Join(a.configDir(), "boxes", "local")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	caFile := filepath.Join(dir, "ca.crt")
-	if err := os.WriteFile(caFile, res.CAPEM, 0o644); err != nil {
-		return err
-	}
-	f, err := a.loadBoxes()
-	if err != nil {
-		return err
-	}
-	bx := f.Boxes["local"]
-	if bx == nil {
-		bx = &boxConfig{Provider: "local", CreatedAt: time.Now().UTC()}
-		f.Boxes["local"] = bx
-	}
-	bx.URL, bx.Token, bx.CAFile, bx.Build = opts.PublicURL(), res.OwnerToken, caFile, res.Build
-	f.Current = "local"
-	if err := a.saveBoxes(f); err != nil {
-		return err
-	}
-
-	a.progress("checking " + bx.URL + " over HTTPS")
-	c, err := a.boxClient(bx, bx.Token)
-	if err != nil {
-		return err
-	}
-	if err := waitHTTPS(ctx, c, res.Build, 30*time.Second); err != nil {
-		return &exitError{ExitError, err.Error()}
-	}
-	if changed, err := ensureAgentKey(ctx, a, c, bx); err != nil {
-		return &exitError{ExitError, err.Error()}
-	} else if changed {
-		if err := a.saveBoxes(f); err != nil {
-			return err
-		}
-	}
-	login, _ := a.loginLink(ctx, c)
-
 	out := map[string]any{
-		"box": "local", "url": bx.URL, "build": res.Build[:12], "login": login, "ca": caFile,
+		"box": "local", "url": bx.URL, "build": res.Build[:12], "login": login, "ca": bx.CAFile,
 		"mcp": "claude mcp add tiffin -- tiffin mcp", "seconds": int(time.Since(start).Seconds()),
 	}
 	if len(res.Warnings) > 0 {
@@ -214,6 +161,71 @@ func (a *app) upLocal(ctx context.Context, binary string) error {
 	}
 	fmt.Fprintf(w, "\n%s Browsers will warn about the certificate until you trust the box once: %s\n", a.paint("→", amber), a.paint("tiffin trust", bold))
 	return nil
+}
+
+// bringUpLocal creates or updates the local Lima box, remembers it as the
+// current box and checks it answers over HTTPS. It returns the box, the
+// install result and a one-time sign-in link ("" when there is none).
+func (a *app) bringUpLocal(ctx context.Context, binary string) (*boxConfig, *install.Result, string, error) {
+	p := lima.New()
+	if err := lima.Available(); err != nil {
+		return nil, nil, "", &exitError{ExitError, err.Error()}
+	}
+	bin, err := a.linuxBinary(ctx, binary, runtime.GOARCH)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	m, err := p.Up(ctx, a.progress)
+	if err != nil {
+		return nil, nil, "", &exitError{ExitError, err.Error()}
+	}
+	opts := install.Options{Domain: localDomain, HTTPSPort: lima.HTTPSPort, HTTPPort: 8080, PublicPort: p.HostPort()}
+	res, err := install.Install(ctx, m, bin, opts, a.progress)
+	if err != nil {
+		return nil, nil, "", &exitError{ExitError, err.Error()}
+	}
+
+	// Remember the box, then talk to it the way every client will: over HTTPS.
+	dir := filepath.Join(a.configDir(), "boxes", "local")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, nil, "", err
+	}
+	caFile := filepath.Join(dir, "ca.crt")
+	if err := os.WriteFile(caFile, res.CAPEM, 0o644); err != nil {
+		return nil, nil, "", err
+	}
+	f, err := a.loadBoxes()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	bx := f.Boxes["local"]
+	if bx == nil {
+		bx = &boxConfig{Provider: "local", CreatedAt: time.Now().UTC()}
+		f.Boxes["local"] = bx
+	}
+	bx.URL, bx.Token, bx.CAFile, bx.Build = opts.PublicURL(), res.OwnerToken, caFile, res.Build
+	f.Current = "local"
+	if err := a.saveBoxes(f); err != nil {
+		return nil, nil, "", err
+	}
+
+	a.progress("checking " + bx.URL + " over HTTPS")
+	c, err := a.boxClient(bx, bx.Token)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if err := waitHTTPS(ctx, c, res.Build, 30*time.Second); err != nil {
+		return nil, nil, "", &exitError{ExitError, err.Error()}
+	}
+	if changed, err := ensureAgentKey(ctx, a, c, bx); err != nil {
+		return nil, nil, "", &exitError{ExitError, err.Error()}
+	} else if changed {
+		if err := a.saveBoxes(f); err != nil {
+			return nil, nil, "", err
+		}
+	}
+	login, _ := a.loginLink(ctx, c)
+	return bx, res, login, nil
 }
 
 func (a *app) boxClient(bx *boxConfig, token string) (*client, error) {
@@ -604,26 +616,32 @@ func (a *app) trustCmd() *cobra.Command {
 			if bx == nil {
 				return &exitError{ExitInvalid, "no box yet: run tiffin up first"}
 			}
-			if bx.CAFile == "" {
-				fmt.Fprintf(a.io.Out, "%s has certificates from a public CA: browsers trust it already. Open %s\n", name, bx.URL)
-				return nil
-			}
-			args := []string{"add-trusted-cert", "-r", "trustRoot", "-k", filepath.Join(a.io.Env("HOME"), "Library", "Keychains", "login.keychain-db"), bx.CAFile}
-			if printOnly || runtime.GOOS != "darwin" {
-				fmt.Fprintf(a.io.Out, "security %s\n", strings.Join(args, " "))
-				return nil
-			}
-			c := exec.CommandContext(cmd.Context(), "security", args...)
-			c.Stdin, c.Stdout, c.Stderr = os.Stdin, a.io.Out, a.io.Err
-			if err := c.Run(); err != nil {
-				return &exitError{ExitError, "security add-trusted-cert: " + err.Error()}
-			}
-			fmt.Fprintf(a.io.Out, "%s Trusted. Open %s\n", a.paint("✓", green), bx.URL)
-			return nil
+			return a.trustBox(cmd.Context(), name, bx, printOnly)
 		},
 	}
 	cmd.Flags().BoolVar(&printOnly, "print", false, "only print the command")
 	return cmd
+}
+
+// trustBox adds the box's own certificate authority to the login keychain,
+// so browsers accept the box's HTTPS. macOS asks for the password.
+func (a *app) trustBox(ctx context.Context, name string, bx *boxConfig, printOnly bool) error {
+	if bx.CAFile == "" {
+		fmt.Fprintf(a.io.Out, "%s has certificates from a public CA: browsers trust it already. Open %s\n", name, bx.URL)
+		return nil
+	}
+	args := []string{"add-trusted-cert", "-r", "trustRoot", "-k", filepath.Join(a.io.Env("HOME"), "Library", "Keychains", "login.keychain-db"), bx.CAFile}
+	if printOnly || runtime.GOOS != "darwin" {
+		fmt.Fprintf(a.io.Out, "security %s\n", strings.Join(args, " "))
+		return nil
+	}
+	c := exec.CommandContext(ctx, "security", args...)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, a.io.Out, a.io.Err
+	if err := c.Run(); err != nil {
+		return &exitError{ExitError, "security add-trusted-cert: " + err.Error()}
+	}
+	fmt.Fprintf(a.io.Out, "%s Trusted. Open %s\n", a.paint("✓", green), bx.URL)
+	return nil
 }
 
 func (a *app) selfUpdateCmd() *cobra.Command {

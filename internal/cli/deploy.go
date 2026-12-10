@@ -192,73 +192,7 @@ func (a *app) deployCmd() *cobra.Command {
 			"  tiffin deploy --app api --prebuilt image.tar   # docker save output",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			type job struct{ app, dir string }
-			var jobs []job
-			pc, err := a.readProject(first(args))
-			switch {
-			case err == nil:
-				if project == "" {
-					project = pc.Project
-				}
-				names := apps
-				if len(names) == 0 {
-					for n := range pc.Apps {
-						names = append(names, n)
-					}
-					sort.Strings(names)
-				}
-				for _, n := range names {
-					ac, ok := pc.Apps[n]
-					if !ok {
-						return &exitError{ExitInvalid, fmt.Sprintf("tiffin.config.ts has no app %q", n)}
-					}
-					jobs = append(jobs, job{n, filepath.Join(pc.dir, filepath.FromSlash(orDefault(ac.Path, ".")))})
-				}
-			case project != "" && len(apps) == 1:
-				// No config: deploy the directory as the named app.
-				jobs = []job{{apps[0], orDefault(first(args), ".")}}
-			default:
-				return err
-			}
-			if len(jobs) == 0 {
-				return &exitError{ExitInvalid, "tiffin.config.ts has no apps to deploy"}
-			}
-			if prebuilt != "" && len(jobs) != 1 {
-				return &exitError{ExitInvalid, "--prebuilt deploys one app: add --app <name>"}
-			}
-			c, err := a.client(ctx)
-			if err != nil {
-				return err
-			}
-			defer c.close()
-			var results []*rtDeploy
-			for _, j := range jobs {
-				d, err := a.upload(ctx, c, project, j.app, j.dir, preview, prebuilt)
-				if err != nil {
-					return err
-				}
-				results = append(results, d)
-			}
-			if noWait {
-				a.printDeploys(results, nil)
-				return nil
-			}
-			checks := map[string]string{}
-			for i, d := range results {
-				fd, check, err := a.finishDeploy(ctx, c, d, len(results) > 1)
-				if err != nil {
-					return err
-				}
-				results[i], checks[fd.ID] = fd, check
-			}
-			a.printDeploys(results, checks)
-			for _, d := range results {
-				if d.Status != "live" {
-					a.code = ExitError
-				}
-			}
-			return nil
+			return a.deployTarget(cmd.Context(), first(args), project, apps, preview, prebuilt, noWait)
 		},
 	}
 	f := cmd.Flags()
@@ -268,6 +202,77 @@ func (a *app) deployCmd() *cobra.Command {
 	f.StringVar(&project, "project", "", "project (default: from tiffin.config.ts)")
 	f.BoolVar(&noWait, "no-wait", false, "return once the upload is accepted (status queued)")
 	return cmd
+}
+
+// deployTarget deploys the apps of the project at target (a directory or a
+// tiffin.config.ts; "" for the current directory), as tiffin deploy does.
+func (a *app) deployTarget(ctx context.Context, target, project string, apps []string, preview, prebuilt string, noWait bool) error {
+	type job struct{ app, dir string }
+	var jobs []job
+	pc, err := a.readProject(target)
+	switch {
+	case err == nil:
+		if project == "" {
+			project = pc.Project
+		}
+		names := apps
+		if len(names) == 0 {
+			for n := range pc.Apps {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+		}
+		for _, n := range names {
+			ac, ok := pc.Apps[n]
+			if !ok {
+				return &exitError{ExitInvalid, fmt.Sprintf("tiffin.config.ts has no app %q", n)}
+			}
+			jobs = append(jobs, job{n, filepath.Join(pc.dir, filepath.FromSlash(orDefault(ac.Path, ".")))})
+		}
+	case project != "" && len(apps) == 1:
+		// No config: deploy the directory as the named app.
+		jobs = []job{{apps[0], orDefault(target, ".")}}
+	default:
+		return err
+	}
+	if len(jobs) == 0 {
+		return &exitError{ExitInvalid, "tiffin.config.ts has no apps to deploy"}
+	}
+	if prebuilt != "" && len(jobs) != 1 {
+		return &exitError{ExitInvalid, "--prebuilt deploys one app: add --app <name>"}
+	}
+	c, err := a.client(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.close()
+	var results []*rtDeploy
+	for _, j := range jobs {
+		d, err := a.upload(ctx, c, project, j.app, j.dir, preview, prebuilt)
+		if err != nil {
+			return err
+		}
+		results = append(results, d)
+	}
+	if noWait {
+		a.printDeploys(results, nil)
+		return nil
+	}
+	checks := map[string]string{}
+	for i, d := range results {
+		fd, check, err := a.finishDeploy(ctx, c, d, len(results) > 1)
+		if err != nil {
+			return err
+		}
+		results[i], checks[fd.ID] = fd, check
+	}
+	a.printDeploys(results, checks)
+	for _, d := range results {
+		if d.Status != "live" {
+			a.code = ExitError
+		}
+	}
+	return nil
 }
 
 // upload streams one app's source (or a prebuilt image tarball) to the box.

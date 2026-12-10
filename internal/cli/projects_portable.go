@@ -687,37 +687,53 @@ func moveProject(ctx context.Context, src, dst *client, o moveOptions) (*moveRes
 	return res, nil
 }
 
-// moveClients are the clients of the current box and of the box named to.
-func (a *app) moveClients(ctx context.Context, to string) (src, dst *client, fromName string, err error) {
-	src, err = a.remoteClient(ctx, "projects move")
-	if err != nil {
-		return nil, nil, "", err
-	}
-	fromName, _ = a.currentBox()
-	if a.url != "" {
-		if u, err := url.Parse(a.url); err == nil {
-			fromName = u.Hostname()
-		}
-	}
+// moveClients are the clients of the box a project moves from (the one
+// named from, or the current box when from is "") and of the box named to.
+func (a *app) moveClients(ctx context.Context, from, to string) (src, dst *client, fromName string, err error) {
 	f, err := a.loadBoxes()
 	if err != nil {
 		return nil, nil, "", err
 	}
-	bx := f.Boxes[to]
-	if bx == nil {
-		names := make([]string, 0, len(f.Boxes))
-		for n := range f.Boxes {
-			names = append(names, n)
+	known := func(name string) (*client, error) {
+		bx := f.Boxes[name]
+		if bx == nil {
+			names := make([]string, 0, len(f.Boxes))
+			for n := range f.Boxes {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			return nil, &exitError{ExitInvalid, "no box named " + name + " in " + a.boxesPath() + hintOf("boxes this CLI knows: "+orDefault(strings.Join(names, ", "), "none")+"; create one with tiffin up")}
 		}
-		sort.Strings(names)
-		return nil, nil, "", &exitError{ExitInvalid, "no box named " + to + " in " + a.boxesPath() + hintOf("boxes this CLI knows: "+orDefault(strings.Join(names, ", "), "none")+"; create one with tiffin up")}
+		tok := bx.Token
+		if a.token == "" && a.agentRun() && bx.AgentToken != "" {
+			tok = bx.AgentToken
+		}
+		return a.boxClient(bx, tok)
 	}
-	tok := bx.Token
-	if a.token == "" && a.agentRun() && bx.AgentToken != "" {
-		tok = bx.AgentToken
+	if from != "" && from == to {
+		return nil, nil, "", &exitError{ExitInvalid, "--from and --to are the same box"}
 	}
-	dst, err = a.boxClient(bx, tok)
-	if err != nil {
+	if from != "" {
+		if src, err = known(from); err != nil {
+			return nil, nil, "", err
+		}
+		fromName = from
+	} else {
+		if src, err = a.remoteClient(ctx, "projects move"); err != nil {
+			return nil, nil, "", err
+		}
+		fromName, _ = a.currentBox()
+		if a.url != "" {
+			if u, err := url.Parse(a.url); err == nil {
+				fromName = u.Hostname()
+			}
+		} else if fromName == to {
+			src.close()
+			return nil, nil, "", &exitError{ExitInvalid, to + " is the box this CLI is on now, so there is nothing to move" + hintOf("name the box the project is on: tiffin projects move <project> --from <box> --to "+to)}
+		}
+	}
+	if dst, err = known(to); err != nil {
+		src.close()
 		return nil, nil, "", err
 	}
 	return src, dst, orDefault(fromName, "this box"), nil
@@ -785,24 +801,25 @@ func (a *app) addMoveTool(srv *sdk.Server, current string, bx *boxConfig) {
 }
 
 func (a *app) projectMoveCmd() *cobra.Command {
-	var to string
+	var to, fromBox string
 	var updateDNS bool
 	cmd := &cobra.Command{
 		Use:   "move <project> --to <box>",
 		Short: "Move a project to another of your boxes",
-		Long: "Copies a project from this box to another box this CLI knows (a name in boxes.json, from `tiffin up`): the export streams " +
+		Long: "Copies a project from this box (or the box named with --from) to another box this CLI knows (a name in boxes.json, from `tiffin up`): the export streams " +
 			"straight from one box into an import on the other, so nothing is stored on this computer. On success it prints how the " +
 			"addresses change, re-points custom domains (with --update-dns the new box sets their DNS records when its DNS provider " +
 			"holds the zone; otherwise it prints the records to set), and stops the project here: stopped, not destroyed. " +
 			"Destroy it here once you are happy with the move.",
-		Example: "  tiffin projects move shop --to prod\n  tiffin projects move shop --to prod --update-dns",
-		Args:    cobra.ExactArgs(1),
+		Example: "  tiffin projects move shop --to prod\n  tiffin projects move shop --to prod --update-dns\n" +
+			"  tiffin projects move hello-tiffin --from local --to prod    # from the box tiffin try made",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			if to == "" {
 				return &exitError{ExitInvalid, "--to <box> is required"}
 			}
-			src, dst, from, err := a.moveClients(ctx, to)
+			src, dst, from, err := a.moveClients(ctx, fromBox, to)
 			if err != nil {
 				return err
 			}
@@ -861,6 +878,7 @@ func (a *app) projectMoveCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&to, "to", "", "the box to move it to (a box name from `tiffin up`)")
+	cmd.Flags().StringVar(&fromBox, "from", "", "the box the project is on (default: the box this CLI is on now)")
 	cmd.Flags().BoolVar(&updateDNS, "update-dns", false, "let the new box set custom domains' DNS records, where its DNS provider holds the zone")
 	return cmd
 }

@@ -42,7 +42,7 @@ export function Compare() {
           <p className="section-sub">
             Four small Next.js apps, each with a database and sign-in, plus a cache, error tracking and analytics.
             Here is the monthly bill for that setup bought separately, next to the same setup on one ShipTiffin box
-            in your Hetzner account.
+            on a server you own.
           </p>
         </div>
 

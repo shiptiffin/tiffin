@@ -16,15 +16,15 @@ export default function Confirmed() {
         <li>
           <h2>Your box, about 5 minutes later</h2>
           <p>
-            Make a Hetzner Cloud project just for ShipTiffin and paste an API key for it. We create the server in
-            your account and set up every part on it.
+            Bring any Ubuntu server you already have and run one command, or paste an API key from a Hetzner Cloud
+            project and we create the server in your account. Either way every part is set up on it.
           </p>
         </li>
         <li>
           <h2>The founding price</h2>
           <p>
             The first 100 customers pay $12 a month instead of $19, locked for 24 months, plus your server at
-            Hetzner&rsquo;s prices. You have 14 days to change your mind.
+            your provider&rsquo;s price. You have 14 days to change your mind.
           </p>
         </li>
       </ol>

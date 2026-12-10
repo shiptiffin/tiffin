@@ -818,16 +818,19 @@ yet), and Analytics › Search filtered by country, device or search type.
 
 See [managed boxes](managed.md). What is not done yet, or done the simple way:
 
-- **shiptiffin.app is not on the Public Suffix List yet.** Until it is, browsers treat
-  every `<name>.shiptiffin.app` as one site with `shiptiffin.app` (cookies set on the
-  parent domain would be shared between customers' boxes; the dashboard's own cookies are
+- **shiptiffin.app is not on the Public Suffix List.** Browsers treat every
+  `<name>.shiptiffin.app` as one site with `shiptiffin.app` (cookies set on the parent
+  domain would be shared between customers' boxes; the dashboard's own cookies are
   host-only), and Let's Encrypt's limit of 50 new certificates a week per registered domain
-  is shared by every managed box and its apps. The owner submits `shiptiffin.app` to the
-  PSL (github.com/publicsuffix/list, private section, with the `_psl` TXT record);
-  acceptance takes weeks.
-- **One certificate per name, over HTTP-01.** The box holds no DNS token, so it cannot get
-  a wildcard: each new app or preview gets its certificate on its first visit (a few
-  seconds), counted against the limit above.
+  is shared by every managed box. The list takes projects with thousands of users and
+  domains registered for two more years, and it turns down requests made for a rate limit,
+  so this waits.
+- **One wildcard certificate per box, so 50 new boxes a week.** A managed box gets
+  `*.<name>.shiptiffin.app` through us ([the certificate](managed.md#the-certificate)): its
+  apps and previews use none of the limit above. A box whose subscription ended gets one
+  certificate per name instead, each on its first visit (a few seconds), and those do
+  count. At the limit a new box's dashboard waits for its certificate; Let's Encrypt
+  frees one about every three and a half hours.
 - **Owner SSH keys are a snapshot, and removal doesn't end sessions.** Keys imported from
   GitHub at setup aren't synced: removing one on GitHub leaves it on the server until it's
   removed in Settings › Server access. Removing a key stops new logins but doesn't end an

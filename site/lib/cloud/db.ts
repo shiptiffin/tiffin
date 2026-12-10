@@ -27,7 +27,7 @@ export async function tablesReady(): Promise<boolean> {
   try {
     // The worker applies the schema; this build needs its newest columns too.
     const [r] = await s`select to_regclass('public.cloud_jobs') is not null and to_regclass('public.cloud_outbox') is not null
-      and exists (select 1 from information_schema.columns where table_name = 'cloud_boxes' and column_name = 'ssh_open') as ok`;
+      and exists (select 1 from information_schema.columns where table_name = 'cloud_boxes' and column_name = 'enroll_config') as ok`;
     tablesSeen = Boolean(r?.ok);
   } catch {
     return false;
@@ -115,6 +115,13 @@ export type BoxRow = {
   host_keys: string | null;
   /** Whether the box's firewall lets port 22 in (to keys only): set at setup with keys, or by the open-ssh job. */
   ssh_open: boolean;
+  /** hetzner: a server we made in the customer's Hetzner project. own: a server they already had, which enrolled itself. */
+  provider: "hetzner" | "own";
+  /** An enrolment (lib/cloud/enroll.ts): the hash of its one-time code, when the code runs out, the address the server asked from, and the settings the provisioner signed for it. */
+  enroll_hash: string | null;
+  enroll_expires_at: Date | null;
+  enroll_ip: string | null;
+  enroll_config: string | null;
   created_at: Date;
 };
 
@@ -237,7 +244,7 @@ export function pgOutbox(): OutboxStore {
         claimed as (update cloud_outbox o set next_attempt_at = now() + interval '10 minutes' from due where o.id = due.id returning o.*)
         select c.id::int as id, c.box_id, c.kind, c.key, c.params, c.attempts, coalesce(b.email, '') as email, b.name, b.last_heartbeat_at, b.extras_paused_at,
           b.kill_reason, b.stripe_subscription_id, b.status as box_status,
-          b.deleted_at, b.founding, b.first_paid_at, b.refunded_at, b.last_charge_cents, b.last_charge_currency, b.last_charge_at, b.plan_ended_at, b.ssh_keys,
+          b.deleted_at, b.founding, b.first_paid_at, b.refunded_at, b.last_charge_cents, b.last_charge_currency, b.last_charge_at, b.plan_ended_at, b.ssh_keys, b.provider,
           c.created_at from claimed c left join cloud_boxes b on b.id = c.box_id order by c.id`;
     },
     async done(id) {

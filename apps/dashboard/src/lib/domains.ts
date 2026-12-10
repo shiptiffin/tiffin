@@ -204,7 +204,8 @@ export const HOSTS: Array<{ name: string; how: string }> = [
 ];
 
 /** A DNS provider by its name in the interface. */
-export const providerName = (p?: string) => (p === "cloudflare" ? "Cloudflare" : (p ?? "Your DNS provider"));
+/** shiptiffin: a managed box's wildcard, whose DNS answer ShipTiffin publishes (docs/guide/managed.md, "The certificate"). */
+export const providerName = (p?: string) => (p === "cloudflare" ? "Cloudflare" : p === "shiptiffin" ? "ShipTiffin" : (p ?? "Your DNS provider"));
 
 export const CLOUDFLARE_TOKENS = "https://dash.cloudflare.com/profile/api-tokens";
 

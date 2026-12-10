@@ -29,6 +29,8 @@ export type OutboxRow = {
   deleted_at?: Date | null;
   /** For the "ready" email: the SSH keys put on the server at setup. */
   ssh_keys?: { type: string; fingerprint: string; bits?: number; source: string }[] | null;
+  /** "own" for a server the customer already had: its emails name no Hetzner. */
+  provider?: string | null;
 } & Partial<MoneyRow> & {
   created_at: Date;
 };

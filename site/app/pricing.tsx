@@ -1,5 +1,5 @@
-// Pricing: one plan, per box, plus the server the customer pays Hetzner for
-// directly. Founding price for the first 100 customers, locked for 24 months.
+// Pricing: one plan, per box, plus the server the customer pays their provider
+// for directly (the examples are Hetzner's). Founding price for the first 100 customers, locked for 24 months.
 // Monthly only at launch. Keep in step with the FAQ, the comparison and the terms.
 import Link from "next/link";
 import { money, monthlyCents } from "@/lib/cloud/money";
@@ -8,13 +8,13 @@ import "./regional-pricing.css";
 
 /** What our fee pays for. Keep these true to what's built (docs/guide). */
 const INCLUDED = [
-  "Setup in your Hetzner account, in about 5 minutes",
+  "Setup on your server, at any provider, in about 5 minutes",
   "The dashboard, and every part on the box",
   "Automatic updates",
   "Monitoring from outside the box",
   "Backups copied off your server every 6 hours, encrypted with a key only you hold; kept 30 days",
   "A free yourname.shiptiffin.app address",
-  "Upgrades to a bigger server from your account",
+  "Upgrades to a bigger Hetzner server from your account",
   "Support from the people who build it",
 ];
 
@@ -40,12 +40,12 @@ export function Pricing() {
       <div className="wrap">
         <div className="section-head">
           <h2 id="pricing-title" className="h2">
-            One plan. Your server at Hetzner&rsquo;s price.
+            One plan. Your server at your provider&rsquo;s price.
           </h2>
           <p className="section-sub">
-            You pay us for the box&rsquo;s software and care, and Hetzner for the server, at their prices. Our fee
-            never moves with your traffic; Hetzner&rsquo;s price includes 20 TB of traffic a month in Europe (at
-            least 1 TB in the US) and it charges for more.
+            You pay us for the box&rsquo;s software and care, and your provider for the server. Our fee never moves
+            with your traffic. The examples here are Hetzner&rsquo;s, whose price includes 20 TB of traffic a month in
+            Europe (at least 1 TB in the US).
           </p>
         </div>
 
@@ -83,7 +83,7 @@ export function Pricing() {
           </div>
 
           <div className="plan price2-server">
-            <h3 className="plan-name">Your monthly total by region</h3>
+            <h3 className="plan-name">Your monthly total at Hetzner, by region</h3>
             <table className="regional-prices">
               <caption className="sr-only">Monthly estimates in US dollars before tax, including the standard ShipTiffin fee</caption>
               <thead>
@@ -105,6 +105,7 @@ export function Pricing() {
             <p className="price2-text">
               Each example includes 4 GB of memory, an IPv4 address and a 40 GB data volume. The total includes
               our standard {money(monthlyCents(false))} fee. Prices are in US dollars before tax, estimated {HETZNER_READ}.
+              On a server you already have, you pay us the fee and nothing changes on your provider&rsquo;s bill.
             </p>
             <p className="price2-text"><Link href="/pricing#servers">See server sizes and price sources</Link></p>
           </div>

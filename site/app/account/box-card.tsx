@@ -42,7 +42,7 @@ function statusPill(b: BoxRow): [string, Tone] {
     case "failed":
       return ["Setup stopped", "bad"];
     case "paid":
-      return ["Waiting for Hetzner", "warn"];
+      return [b.provider === "own" ? "Waiting for your server" : "Waiting for Hetzner", "warn"];
     case "awaiting_payment":
       return ["Not paid", undefined];
     case "deleted":
@@ -117,6 +117,7 @@ function notes(b: BoxRow, job: JobRow | null): Note[] {
 
 /** Where a server is: "Hetzner cx23, Falkenstein (fsn1), 203.0.113.5". */
 function serverWords(b: BoxRow): string {
+  if (b.provider === "own") return `Your own server${b.ipv4 ? `, ${b.ipv4}` : ""}`;
   const city = CITY[b.location ?? ""];
   return `Hetzner ${b.server_type}, ${city ?? b.location}${city ? ` (${b.location})` : ""}${b.ipv4 ? `, ${b.ipv4}` : ""}`;
 }
@@ -247,12 +248,13 @@ export function BoxCard({ b, calls, job, now = new Date(), openAccess = false }:
     signin: b.status === "active" && !b.handoff_closed_at ? (held ? "held" : b.signin_requested_at ? "asked" : "expired") : null,
     signinUntil: held ? when(b.signin_expires_at) : "",
     serverType: b.server_type,
+    own: b.provider === "own",
     price: b.stripe_subscription_id && !ENDED.has(b.plan_status) && !b.refunded_at ? priceWords(b.founding) : null,
     sizes: RESIZE_TYPES.filter((t) => b.server_type && t !== b.server_type && family(t) === family(b.server_type)),
   };
   const released = b.status === "released";
   const facts: [string, React.ReactNode][] = released ? [] : [["Subscription", planWords(b, now)]];
-  if (b.server_type) facts.push(["Server", serverWords(b)]);
+  if (b.server_type || (b.provider === "own" && b.ipv4)) facts.push(["Server", serverWords(b)]);
   if (b.status === "active" || b.status === "cert_pending") {
     facts.push(["Last check-in", `${when(b.last_heartbeat_at)}${b.last_version ? `, Tiffin ${b.last_version}` : ""}`]);
   }
@@ -302,9 +304,9 @@ export function BoxCard({ b, calls, job, now = new Date(), openAccess = false }:
 
       <BoxActions box={view} />
 
-      {b.name && (b.status === "active" || b.status === "cert_pending") && <ServerAccessFold b={b} name={b.name} open={openAccess} />}
+      {b.provider !== "own" && b.name && (b.status === "active" || b.status === "cert_pending") && <ServerAccessFold b={b} name={b.name} open={openAccess} />}
 
-      <details className="cp-fold">
+      <details className="cp-fold" hidden={b.provider === "own" || undefined}>
         <summary>
           Hetzner activity <span className="cp-count">{calls.length === 200 ? "200+" : calls.length} calls</span>
         </summary>

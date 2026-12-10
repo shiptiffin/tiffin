@@ -1,1 +1,1 @@
-ShipTiffin: All your apps. One box. One price. Postgres, sign-in, files, email, jobs and backups on your own Hetzner server, $19 a month. A stacked steel tin with three labelled tiers and a smile.
+ShipTiffin: All your apps. One box. One price. Postgres, sign-in, files, email, jobs and backups on your own server, $19 a month. A stacked steel tin with three labelled tiers and a smile.

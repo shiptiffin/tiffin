@@ -76,7 +76,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "What happens to a managed box if I stop paying?",
     a: (
       <p>
-        It keeps running in your Hetzner account, as yours. Automatic updates pause, and off-box backup copies,
+        It keeps running in your own account, as yours. Automatic updates pause, and off-box backup copies,
         monitoring emails and support stop; the <code>name.shiptiffin.app</code> address keeps working for 30 days.
         Details on <Link href="/docs/managed#if-you-stop-paying">managed boxes</Link>.
       </p>
@@ -118,7 +118,7 @@ export default function OpenSource() {
             server you can SSH into.
           </p>
           <p>
-            The $19 managed box is the same software with service around it: setup in your own Hetzner account,
+            The $19 managed box is the same software with service around it: setup on a server you own,
             monitoring from outside, encrypted backups off the server, a <code>name.shiptiffin.app</code> address,
             resizing from your account, and support.
           </p>
@@ -179,7 +179,7 @@ export default function OpenSource() {
             [
               "Making the server",
               <Partly key="a">You run tiffin up, on Hetzner or any Ubuntu server</Partly>,
-              <Yes key="b">We make it in your own Hetzner account, in about 5 minutes</Yes>,
+              <Yes key="b">We make it in your own Hetzner account, or you bring any Ubuntu server and run one command</Yes>,
             ],
             [
               "Updates",
@@ -210,7 +210,7 @@ export default function OpenSource() {
             [
               "Price",
               "Free. Your host bills you for the server.",
-              "$19 a month per box ($12 for the first 100 customers, locked for 24 months), plus the server, billed by Hetzner to you at their prices.",
+              "$19 a month per box ($12 for the first 100 customers, locked for 24 months), plus the server, billed to you by your provider.",
             ],
           ]}
           note={
@@ -358,7 +358,6 @@ export default function OpenSource() {
             "Self-hosting is the better fit when",
             [
               "You already run servers and watch them",
-              "Your server isn't at Hetzner",
               "You want to change Tiffin itself",
               "You want to pay for nothing but the server",
             ],
@@ -375,7 +374,7 @@ export default function OpenSource() {
       </Section>
 
       <CtaBand title="Same box either way.">
-        Run it yourself for free, or let us set it up in your Hetzner account for $19 a month.
+        Run it yourself for free, or let us look after it on your server for $19 a month.
       </CtaBand>
     </div>
   );

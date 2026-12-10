@@ -4,18 +4,24 @@
 // size, place and a way into the server), pay (Stripe's form inside this
 // page, so the page and the key are never left), watch, open. Nobody pays
 // before they have seen what their Hetzner account can order and what it costs.
+// First comes one question: a server you already have, at any provider (OwnFlow:
+// a name, payment, then one command you run yourself), or a new Hetzner server.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nameProblem, ZONE } from "@/lib/cloud/names";
 import type { CheckResult, HetznerKey, Option } from "@/lib/cloud/hetzner";
+import { CopyText } from "../account/account-actions";
+import { EMAIL } from "../chrome";
 import { Progress, Stopped, type Job } from "./progress";
 import { ServerAccess, type Access } from "./server-access";
 
 const STEPS = ["Account", "Connect Hetzner", "Pay", "Create", "Open"];
+/** The steps for a server the customer already has. */
+const OWN_STEPS = ["Account", "Name", "Pay", "Run one command", "Open"];
 
-export function Steps({ now }: { now: number }) {
+export function Steps({ now, steps = STEPS }: { now: number; steps?: string[] }) {
   return (
     <ol className="cp-steps" aria-label="Steps">
-      {STEPS.map((s, i) => (
+      {steps.map((s, i) => (
         <li key={s} data-state={i < now ? "done" : i === now ? "now" : "next"} aria-current={i === now ? "step" : undefined}>
           {s}
         </li>
@@ -25,11 +31,11 @@ export function Steps({ now }: { now: number }) {
 }
 
 /** The page's frame: the steps, the title and what belongs to the step. */
-export function Frame({ step, title, sub, children }: { step: number; title: string; sub?: string; children: React.ReactNode }) {
+export function Frame({ step, title, sub, steps, children }: { step: number; title: string; sub?: string; steps?: string[]; children: React.ReactNode }) {
   return (
     <section className="cp wrap">
       <div className="cp-col">
-        <Steps now={step} />
+        <Steps now={step} steps={steps} />
         <h1>{title}</h1>
         {sub && <p className="cp-sub">{sub}</p>}
         {children}
@@ -226,7 +232,8 @@ export function KeyField({ boxId, onChecked, label = "Hetzner API token" }: { bo
   );
 }
 
-type Box = { id: string; name: string | null; status: string; fingerprint: string | null };
+/** provider: "own" once the customer chose a server they already have (a name is reserved and a command was made). */
+type Box = { id: string; name: string | null; status: string; fingerprint: string | null; provider: "hetzner" | "own" };
 
 /** What paying needs: Stripe's publishable key (public by design) and whether the founding price applies. */
 export type Pay = { publishableKey: string; founding: boolean };
@@ -249,6 +256,8 @@ export function StartFlow({ box: initialBox, job: initialJob, pay }: { box: Box;
   const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState("");
   const unpaid = status === "awaiting_payment";
+  // Where the box runs: asked first, unless an earlier visit already settled it.
+  const [where, setWhere] = useState<"own" | "hetzner" | null>(box.provider === "own" ? "own" : box.name || box.fingerprint || !["awaiting_payment", "paid", "failed"].includes(box.status) ? "hetzner" : null);
 
   // Live progress while the worker runs, and while the certificate is pending
   // (often, while the worker itself waits for it; slowly once it has handed
@@ -319,6 +328,29 @@ export function StartFlow({ box: initialBox, job: initialJob, pay }: { box: Box;
     setStarting(false);
   }, [checked, choice, box.id]);
 
+  if (where === "own") return <OwnFlow box={initialBox} job={initialJob} pay={pay} onBack={() => setWhere(null)} />;
+  if (where === null) {
+    return (
+      <Frame step={1} title="Where should your box run?" sub="Either way it is your server, in your account, and the price is the same.">
+        <div className="cp-options">
+          <button type="button" className="cp-option cp-where" onClick={() => setWhere("own")}>
+            <b>On a server you already have</b>
+            <small>
+              Any provider. Ubuntu 26.04 or 24.04, a public IPv4 address, ports 80 and 443 open. You run one command from your computer;
+              we never get a login to the server.
+            </small>
+          </button>
+          <button type="button" className="cp-option cp-where" onClick={() => setWhere("hetzner")}>
+            <b>On a new Hetzner server</b>
+            <small>We create it in your Hetzner account with an API token you paste, then forget the token. Ready in about five minutes.</small>
+          </button>
+        </div>
+        <p className="cp-hint">
+          Not ready for a server? <a href="/docs/local">Try a box on your Mac for free</a> with tiffin try, then come back and move the project here.
+        </p>
+      </Frame>
+    );
+  }
   if (status === "provisioning" || status === "cert_pending" || status === "active") {
     return (
       <Frame step={status === "active" ? 4 : 3} title={status === "active" ? "Your box is ready" : "Creating your box"}>
@@ -357,7 +389,14 @@ export function StartFlow({ box: initialBox, job: initialJob, pay }: { box: Box;
       )}
       {!checked ? (
         <div className="cp-card">
-          <h2>Your Hetzner API token</h2>
+          <div className="cp-row spread">
+            <h2>Your Hetzner API token</h2>
+            {(unpaid || status === "paid" || status === "failed") && (
+              <button type="button" className="cp-link" onClick={() => setWhere(null)}>
+                Use a server I already have
+              </button>
+            )}
+          </div>
           <HetznerGuide />
           <KeyField boxId={box.id} onChecked={(token, r) => setChecked({ token, r })} />
           <p className="cp-hint">
@@ -425,37 +464,15 @@ export function StartFlow({ box: initialBox, job: initialJob, pay }: { box: Box;
 
 const NO_KEYS: HetznerKey[] = [];
 
-function Choose({
-  box,
-  token,
-  r,
-  unpaid,
-  onContinue,
-  onStarted,
-  onBack,
-}: {
-  box: Box;
-  token: string;
-  r: Extract<CheckResult, { ok: true }>;
-  /** Not paid yet: the form leads to the payment form (onContinue) instead of starting setup. */
-  unpaid: boolean;
-  onContinue: (c: Choice) => void;
-  onStarted: (name: string) => void;
-  onBack: () => void;
-}) {
-  const [name, setName] = useState(box.name ?? "");
-  // Whether the typed name is free, asked of the server a moment after typing stops.
-  const [free, setFree] = useState<{ name: string; available: boolean; message: string } | null>(null);
-  const [pick, setPick] = useState(r.suggested ? `${r.suggested.serverType}@${r.suggested.location}` : "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [access, setAccess] = useState<Access>({ keys: [], skipped: false, blocked: null });
-  const onAccess = useCallback((a: Access) => setAccess(a), []);
-  const why = name ? nameProblem(name) : null;
+type NameAnswer = { name: string; available: boolean; message: string };
+
+/** Whether the typed name is free, asked of the server a moment after typing stops (never for a name the box already has). */
+function useNameFree(name: string, why: string | null, locked: boolean): NameAnswer | null {
+  const [free, setFree] = useState<NameAnswer | null>(null);
   // Answers already given, so going back to a name doesn't ask again.
-  const asked = useRef(new Map<string, { name: string; available: boolean; message: string }>());
+  const asked = useRef(new Map<string, NameAnswer>());
   useEffect(() => {
-    if (box.name || !name || why) return;
+    if (locked || !name || why) return;
     const known = asked.current.get(name);
     if (known) {
       setFree(known);
@@ -476,7 +493,36 @@ function Choose({
       stop = true;
       clearTimeout(t);
     };
-  }, [name, why, box.name]);
+  }, [name, why, locked]);
+  return free;
+}
+
+function Choose({
+  box,
+  token,
+  r,
+  unpaid,
+  onContinue,
+  onStarted,
+  onBack,
+}: {
+  box: Box;
+  token: string;
+  r: Extract<CheckResult, { ok: true }>;
+  /** Not paid yet: the form leads to the payment form (onContinue) instead of starting setup. */
+  unpaid: boolean;
+  onContinue: (c: Choice) => void;
+  onStarted: (name: string) => void;
+  onBack: () => void;
+}) {
+  const [name, setName] = useState(box.name ?? "");
+  const [pick, setPick] = useState(r.suggested ? `${r.suggested.serverType}@${r.suggested.location}` : "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [access, setAccess] = useState<Access>({ keys: [], skipped: false, blocked: null });
+  const onAccess = useCallback((a: Access) => setAccess(a), []);
+  const why = name ? nameProblem(name) : null;
+  const free = useNameFree(name, why, Boolean(box.name));
   const taken = free?.name === name && !free.available;
   const eu = useMemo(() => r.options.filter((o) => o.region === "eu"), [r.options]);
   const us = useMemo(() => r.options.filter((o) => o.region === "us"), [r.options]);
@@ -609,5 +655,288 @@ function Choose({
         )}
       </div>
     </form>
+  );
+}
+
+// ---- a server the customer already has ----
+
+type EnrollCommand = { code: string; name: string; expires: string };
+
+const INSTALL_CLI = "curl -fsSL https://shiptiffin.com/install.sh | sh";
+
+/**
+ * A server you already have, at any provider: pick a name, pay, then run one
+ * command on your own computer (tiffin go-live). The server asks us with the
+ * command's one-time code, we point the name at it and sign its licence, and
+ * Tiffin is installed from your computer over SSH. We never connect to the
+ * server. The code is shown once and kept only as a hash, so a reload asks
+ * for a new command.
+ */
+function OwnFlow({ box: initialBox, job: initialJob, pay, onBack }: { box: Box; job: Job; pay: Pay; onBack: () => void }) {
+  const [name, setName] = useState(initialBox.name ?? "");
+  const [status, setStatus] = useState(initialBox.status);
+  const [job, setJob] = useState<Job>(initialJob);
+  const [paying, setPaying] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [cmd, setCmd] = useState<EnrollCommand | null>(null);
+  const locked = Boolean(initialBox.name);
+  const why = name ? nameProblem(name) : null;
+  const free = useNameFree(name, why, locked);
+  const taken = free?.name === name && !free.available;
+  const unpaid = status === "awaiting_payment";
+  const running = status === "provisioning" || status === "cert_pending";
+
+  // While a command is out, or the server is being enrolled: watch for it.
+  const watching = status !== "active" && (Boolean(cmd) || running);
+  useEffect(() => {
+    if (!watching) return;
+    let stop = false;
+    let t: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const res = await fetch(`/api/cloud/boxes/${initialBox.id}?job=enroll${running ? "&watch=1" : ""}`, { cache: "no-store" });
+        const j = (await res.json()) as { box?: { status: string }; job?: Job };
+        if (!stop && j.box) {
+          setStatus(j.box.status);
+          setJob(j.job ?? null);
+        }
+      } catch {}
+      if (!stop) t = setTimeout(tick, 3000);
+    };
+    t = setTimeout(tick, 2000);
+    return () => {
+      stop = true;
+      clearTimeout(t);
+    };
+  }, [watching, running, initialBox.id]);
+
+  /** Asks for the command. After the payment form: Stripe may need a moment to confirm (402), so it asks again. */
+  const getCommand = useCallback(
+    async (afterPayment: boolean) => {
+      setBusy(true);
+      setError("");
+      let why = "That didn't work. Try again in a minute.";
+      for (let i = 0; i < (afterPayment ? CONFIRM_TRIES : 1); i++) {
+        const res = await post<EnrollCommand>(`/api/cloud/boxes/${initialBox.id}/enroll`, { name });
+        if (res.ok) {
+          setCmd({ code: res.code, name: res.name, expires: res.expires });
+          setPaying(false);
+          setStatus((s) => (s === "awaiting_payment" ? "paid" : s));
+          setBusy(false);
+          return;
+        }
+        why = res.status === 402 ? "Stripe hasn't confirmed the payment yet. Give it a minute, then get the command below." : (res.message ?? why);
+        if (res.status !== 402 && res.status !== 0) break;
+        if (afterPayment) await new Promise((r) => setTimeout(r, 2000));
+      }
+      if (afterPayment) {
+        setPaying(false);
+        setStatus("paid");
+        why = `Your payment went through. ${why}`;
+      }
+      setError(why);
+      setBusy(false);
+    },
+    [initialBox.id, name],
+  );
+
+  const domain = `${name || "your-name"}.${ZONE}`;
+
+  if (status === "active") {
+    return (
+      <Frame step={4} steps={OWN_STEPS} title="Your box is ready">
+        <div className="cp-card">
+          <h2>{domain} is up and running</h2>
+          <p className="cp-sub">
+            It runs on your own server. From now on we keep Tiffin updated on it, watch it from outside and copy its backups off the server.
+          </p>
+          <div className="cp-row">
+            <a className="btn btn-primary" href={`/api/cloud/boxes/${initialBox.id}/open`}>
+              Open your dashboard
+            </a>
+            <a className="btn btn-quiet" href="/account">
+              Your account
+            </a>
+          </div>
+          <p className="cp-hint">
+            The command also printed a one-time sign-in link. To bring a project over from another box, run tiffin projects move &lt;project&gt;
+            --from &lt;box&gt; --to {name}.
+          </p>
+        </div>
+      </Frame>
+    );
+  }
+
+  if (paying) {
+    return (
+      <Frame step={2} steps={OWN_STEPS} title="Start your subscription" sub="One subscription per box. You get the command for your server the moment the payment goes through.">
+        <div className="cp-card">
+          <div className="cp-row spread">
+            <h2>{pay.founding ? "$12 a month, locked for 24 months" : "$19 a month per box"}</h2>
+            <button type="button" className="cp-link" onClick={() => setPaying(false)} disabled={busy}>
+              Change the name
+            </button>
+          </div>
+          {pay.founding && <p className="cp-muted cp-price-note">Founding price for our first 100 customers. $19 a month after that.</p>}
+          <ul className="cp-perks">
+            <li>Tiffin on your own server, kept up to date</li>
+            <li>Monitoring from outside, with an email if your box stops answering</li>
+            <li>Backups copied off your server every 6 hours, encrypted with a key only you hold; kept 30 days</li>
+            <li>
+              Your address, <strong>{domain}</strong>, with HTTPS
+            </li>
+            <li>Support by email</li>
+          </ul>
+          <ul className="cp-facts">
+            <li>Your provider bills the server itself, as it does now.</li>
+            <li>Cancel any time. Your server and apps keep running.</li>
+            <li>14-day money-back guarantee.</li>
+          </ul>
+          {busy ? (
+            <p className="cp-sub" role="status">
+              Payment received. Getting your command…
+            </p>
+          ) : (
+            <PayForm publishableKey={pay.publishableKey} onComplete={() => void getCommand(true)} />
+          )}
+          <p className="cp-hint">Payment by Stripe, inside this page. Keep the page open: the command appears here.</p>
+        </div>
+      </Frame>
+    );
+  }
+
+  const failed = status === "failed";
+  const stopped = failed && job?.status === "failed";
+  const title = cmd || running ? "Run one command" : unpaid ? "Name your box" : "Get your command";
+  return (
+    <Frame
+      step={cmd || running ? 3 : unpaid ? 1 : 3}
+      steps={OWN_STEPS}
+      title={title}
+      sub={
+        cmd || running
+          ? undefined
+          : unpaid
+            ? "Your box gets an address under shiptiffin.app. You pay next, then run one command that turns your server into the box."
+            : "Your payment went through. The command turns your server into the box."
+      }
+    >
+      {stopped && !cmd && (
+        <div className="cp-card" role="alert">
+          <h2>The last try stopped</h2>
+          {(job?.error || job?.steps.at(-1)?.text) && <p className="cp-err">{job?.error ?? job?.steps.at(-1)?.text}</p>}
+          <p className="cp-hint">
+            Nothing on your server was changed by us. Get a new command and run it again. If it stops again, write to <a href={`mailto:${EMAIL}`}>{EMAIL}</a>.
+          </p>
+        </div>
+      )}
+      {error && (
+        <p className="cp-err" role="alert">
+          {error}
+        </p>
+      )}
+      {cmd ? (
+        <div className="cp-card">
+          <h2>On your computer, run</h2>
+          <CopyText text={`tiffin go-live root@YOUR_SERVER_IP --name ${cmd.name} --code ${cmd.code}`} block />
+          <p className="cp-hint">
+            Put your server&rsquo;s address in place of YOUR_SERVER_IP (and its user in place of root, if it has another with sudo). The code works
+            once, for an hour. No tiffin on this computer yet? Get it first:
+          </p>
+          <CopyText text={INSTALL_CLI} />
+          <ul className="cp-facts">
+            <li>The server needs Ubuntu 26.04 or 24.04, a public IPv4 address, and ports 80 and 443 open to the internet.</li>
+            <li>
+              The command checks the server, has it ask us for <strong>{cmd.name}.{ZONE}</strong>, and installs Tiffin over your own SSH connection.
+              It takes about five minutes.
+            </li>
+            <li>We never get a login to your server, and no key for your provider.</li>
+            <li>Use a fresh server. To bring projects from another box, move them once this one is ready.</li>
+          </ul>
+          <p className="cp-sub" role="status">
+            {status === "cert_pending"
+              ? `${cmd.name}.${ZONE} points at your server. Waiting for its dashboard to answer…`
+              : status === "provisioning"
+                ? (job?.steps.at(-1)?.text ?? "Your server asked. Giving it its name and licence…")
+                : stopped
+                  ? `The last try stopped: ${job?.error ?? job?.steps.at(-1)?.text ?? "run the command again"}`
+                  : "Waiting for your server to ask. This page follows along."}
+          </p>
+        </div>
+      ) : running ? (
+        <div className="cp-card">
+          <h2>
+            {name}.{ZONE}
+          </h2>
+          <p className="cp-sub" role="status">
+            {status === "cert_pending"
+              ? "The name points at your server and its licence is ready. Waiting for the dashboard to answer: the command is still installing Tiffin, or ports 80 and 443 are not open yet."
+              : (job?.steps.at(-1)?.text ?? "Your server asked. Giving it its name and licence…")}
+          </p>
+          <p className="cp-hint">This page follows along. The command can be run again; if its code ran out, get a new one.</p>
+          <div className="cp-row">
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void getCommand(false)}>
+              {busy ? "Getting it…" : "Get a new command"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form
+          className="cp-card"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (unpaid) setPaying(true);
+            else void getCommand(false);
+          }}
+        >
+          <div className="cp-row spread">
+            <h2>A server you already have</h2>
+            {!locked && (
+              <button type="button" className="cp-link" onClick={onBack}>
+                Use a new Hetzner server
+              </button>
+            )}
+          </div>
+          <div className="cp-field">
+            <label htmlFor="own-name">Name</label>
+            <div className="cp-name">
+              <input
+                id="own-name"
+                type="text"
+                value={name}
+                readOnly={locked}
+                onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
+                placeholder="your-name"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={30}
+              />
+              <span>.{ZONE}</span>
+            </div>
+            {why ? (
+              <p className="cp-err">{why}</p>
+            ) : taken ? (
+              <p className="cp-err">{free.message}</p>
+            ) : (
+              <p className="cp-hint">
+                {free?.name === name && free.available ? `${free.message} ` : ""}Your dashboard will be dashboard.{domain}; apps go under it. Add your
+                own domain any time.
+              </p>
+            )}
+          </div>
+          <ul className="cp-facts">
+            <li>Any provider: the server needs Ubuntu 26.04 or 24.04, a public IPv4 address, and ports 80 and 443 open.</li>
+            <li>You run one command from your computer. We never get a login to the server.</li>
+            {unpaid && <li>Nothing is charged before the next step.</li>}
+          </ul>
+          <div className="cp-row">
+            <button className="btn btn-primary" disabled={busy || !name || Boolean(why) || taken}>
+              {busy ? "Getting it…" : unpaid ? "Continue to payment" : "Get the command"}
+            </button>
+          </div>
+        </form>
+      )}
+    </Frame>
   );
 }

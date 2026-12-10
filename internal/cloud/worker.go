@@ -69,6 +69,8 @@ type Worker struct {
 	TempDir string
 	// AccessRoot prefixes the paths the access script edits on a server (tests).
 	AccessRoot string
+	// ChallengeEvery is how often waiting DNS-01 answers are looked at (default 2 s).
+	ChallengeEvery time.Duration
 	// Concurrency is how many jobs run at once (default 3).
 	Concurrency int
 	// Lease is how long a claim lasts without renewal (default 5 minutes).
@@ -80,6 +82,9 @@ type Worker struct {
 func (w *Worker) defaults() {
 	if w.PollInterval == 0 {
 		w.PollInterval = 2 * time.Second
+	}
+	if w.ChallengeEvery == 0 {
+		w.ChallengeEvery = 2 * time.Second
 	}
 	if w.Connect == nil {
 		w.Connect = func(ctx context.Context, t remote.Target) (Machine, error) {
@@ -148,6 +153,16 @@ func (w *Worker) Run(ctx context.Context) {
 	sem := make(chan struct{}, w.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	// DNS-01 answers have a loop of their own: a box asks for its
+	// certificate while its setup job runs, and every job slot may be busy.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for ctx.Err() == nil {
+			w.RunChallenges(ctx)
+			sleepCtx(ctx, w.ChallengeEvery)
+		}
+	}()
 	lastSweep, lastOffsite := time.Time{}, time.Time{}
 	for ctx.Err() == nil {
 		if time.Since(lastSweep) > time.Minute {
@@ -185,6 +200,79 @@ func (w *Worker) Run(ctx context.Context) {
 			w.RunJob(ctx, job)
 		}()
 	}
+}
+
+// ChallengeStale is how long a DNS-01 answer may stay published: a CA reads
+// it within minutes, and the box asks for its removal right after.
+const ChallengeStale = time.Hour
+
+// RunChallenges publishes and removes the DNS-01 answers managed boxes asked
+// for (cloud_acme), so each box gets one wildcard certificate for
+// *.<name>.shiptiffin.app instead of a certificate per app.
+func (w *Worker) RunChallenges(ctx context.Context) {
+	cs, err := w.Store.ClaimChallenges(ctx, ChallengeStale, 20)
+	if err != nil {
+		if ctx.Err() == nil {
+			w.Log.Warn("dns-01 answers", "err", err)
+		}
+		return
+	}
+	for _, c := range cs {
+		w.challenge(ctx, c)
+	}
+}
+
+func (w *Worker) challenge(ctx context.Context, c Challenge) {
+	box, err := w.Store.Box(ctx, c.BoxID)
+	if err != nil {
+		w.Log.Warn("dns-01 answer: read the box", "box", c.BoxID, "err", err)
+		return
+	}
+	if c.State == "remove" {
+		// A row left unclaimed is tried again in a minute.
+		if box.Name != "" {
+			if err := w.DNS.RemoveChallenge(ctx, box.Name, c.Value); err != nil {
+				w.Log.Warn("dns-01 answer: remove", "box", c.BoxID, "err", err)
+				return
+			}
+		}
+		if err := w.Store.ChallengeGone(ctx, c.ID); err != nil {
+			w.Log.Warn("dns-01 answer: forget", "box", c.BoxID, "err", err)
+		}
+		return
+	}
+	state, why := "live", challengeRefusal(box, c)
+	if why == "" {
+		if err := w.DNS.SetChallenge(ctx, box.Name, c.Value); err != nil {
+			why = "the DNS provider refused the record: " + firstLine(err.Error())
+		}
+	}
+	if why != "" {
+		state = "failed"
+		w.Log.Info("dns-01 answer not published", "box", c.BoxID, "why", why)
+	}
+	if err := w.Store.ChallengeResult(ctx, c.ID, state, why); err != nil {
+		w.Log.Warn("dns-01 answer: record the result", "box", c.BoxID, "err", err)
+	}
+}
+
+// challengeRefusal says why a box gets no DNS-01 answer published ("" when
+// it does). The website checked the same before it wrote the row; this is
+// the check that holds the zone's token.
+func challengeRefusal(box *Box, c Challenge) string {
+	switch {
+	case box.Killed:
+		return "the box was turned off for abuse"
+	case box.Status != "provisioning" && box.Status != "cert_pending" && box.Status != "active":
+		return "the box is " + box.Status
+	case !extrasOn(box):
+		return "the subscription isn't active"
+	case c.Gen != box.Generation:
+		return "the box was set up again since"
+	case ValidName(box.Name) != nil:
+		return "the box has no name"
+	}
+	return ""
 }
 
 // CheckCertificates looks again at boxes whose dashboard had no valid
@@ -308,6 +396,12 @@ func (w *Worker) handle(ctx context.Context, job *Job) error {
 			return err
 		}
 		return w.provision(ctx, job, box, a, progress)
+	case "enroll":
+		var a EnrollArgs
+		if err := json.Unmarshal(job.Args, &a); err != nil {
+			return err
+		}
+		return w.enroll(ctx, job, box, a, progress)
 	case "resize":
 		var a ResizeArgs
 		if err := json.Unmarshal(job.Args, &a); err != nil {

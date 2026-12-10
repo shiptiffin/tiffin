@@ -64,6 +64,22 @@ type Box struct {
 	// the server or its volume.
 	InstalledAt *time.Time
 	Attention   string
+	// Provider is "hetzner" (a server we made) or "own" (a server the
+	// customer had, which enrolled itself from EnrollIP).
+	Provider string
+	EnrollIP string
+}
+
+// Challenge is an ACME DNS-01 answer a managed box asked to have published
+// under its shiptiffin.app name (cloud_acme).
+type Challenge struct {
+	ID    int64
+	BoxID string
+	// Gen is the box's generation when it asked.
+	Gen   int64
+	Value string
+	// State is "wanted" (publish it) or "remove".
+	State string
 }
 
 // ServerInfo is what provisioning learned about the server.
@@ -106,6 +122,9 @@ type Store interface {
 	Box(ctx context.Context, id string) (*Box, error)
 	NextGeneration(ctx context.Context, l Lease, boxID string) (int64, error)
 	SetStatus(ctx context.Context, l Lease, boxID, status string) error
+	// SetEnrollConfig keeps the managed settings an enroll job signed until
+	// the customer's server has fetched them ("" forgets them).
+	SetEnrollConfig(ctx context.Context, l Lease, boxID, config string) error
 	SetServer(ctx context.Context, l Lease, boxID string, s ServerInfo) error
 	SetResources(ctx context.Context, l Lease, boxID string, r Resources) error
 	// SetDNS records the address's state; it never turns "killed" into anything else.
@@ -125,6 +144,16 @@ type Store interface {
 	RecordCall(ctx context.Context, boxID string, jobID int64, purpose string, c Call) error
 	// EnqueueCleanup queues a clean-up job with the job's sealed token (until it expires).
 	EnqueueCleanup(ctx context.Context, l Lease, boxID string, a CleanupArgs, sealed string, exp *time.Time) error
+	// ClaimChallenges takes DNS-01 answers waiting to be published or
+	// removed, oldest first; one older than stale comes back as "remove"
+	// whatever its state. A claim lasts a minute.
+	ClaimChallenges(ctx context.Context, stale time.Duration, limit int) ([]Challenge, error)
+	// ChallengeResult records how publishing a wanted answer went ("live",
+	// or "failed" with why); it changes nothing if the box asked meanwhile
+	// to remove it.
+	ChallengeResult(ctx context.Context, id int64, state, why string) error
+	// ChallengeGone forgets an answer whose record is removed.
+	ChallengeGone(ctx context.Context, id int64) error
 	// CertPending lists boxes waiting for their dashboard's certificate.
 	CertPending(ctx context.Context, olderThan time.Time, limit int) ([]Box, error)
 	// MarkReady makes a cert_pending box active and queues its "ready" email.
@@ -325,12 +354,13 @@ func (s *PG) Retry(ctx context.Context, l Lease, jobErr error, delay time.Durati
 
 func (s *PG) Box(ctx context.Context, id string) (*Box, error) {
 	var b Box
-	var name, st, loc, v4, v6, mac, att *string
+	var name, st, loc, v4, v6, mac, att, eip *string
 	var srv *int64
 	err := s.Pool.QueryRow(ctx, `select id, name, status, plan_status, first_paid_at is not null, extras_paused_at, server_type, location, ipv4, ipv6,
-		addr_mac, generation, hetzner_server_id, dns_state, killed_at is not null, last_heartbeat_at, ready_at, installed_at, attention from cloud_boxes where id = $1`, id).
+		addr_mac, generation, hetzner_server_id, dns_state, killed_at is not null, last_heartbeat_at, ready_at, installed_at, attention, provider, enroll_ip
+		from cloud_boxes where id = $1`, id).
 		Scan(&b.ID, &name, &b.Status, &b.PlanStatus, &b.FirstPaid, &b.ExtrasPausedAt, &st, &loc, &v4, &v6, &mac, &b.Generation, &srv, &b.DNSState, &b.Killed,
-			&b.LastHeartbeatAt, &b.ReadyAt, &b.InstalledAt, &att)
+			&b.LastHeartbeatAt, &b.ReadyAt, &b.InstalledAt, &att, &b.Provider, &eip)
 	if err != nil {
 		return nil, err
 	}
@@ -341,6 +371,7 @@ func (s *PG) Box(ctx context.Context, id string) (*Box, error) {
 		return *p
 	}
 	b.Name, b.ServerType, b.Location, b.IPv4, b.IPv6, b.AddrMAC, b.Attention = deref(name), deref(st), deref(loc), deref(v4), deref(v6), deref(mac), deref(att)
+	b.EnrollIP = deref(eip)
 	if srv != nil {
 		b.ServerID = *srv
 	}
@@ -377,8 +408,12 @@ func (s *PG) SetStatus(ctx context.Context, l Lease, boxID, status string) error
 	return s.fenced(ctx, l, `update cloud_boxes set status = $2, updated_at = now() where id = $1`, boxID, status)
 }
 
+func (s *PG) SetEnrollConfig(ctx context.Context, l Lease, boxID, config string) error {
+	return s.fenced(ctx, l, `update cloud_boxes set enroll_config = $2, updated_at = now() where id = $1`, boxID, nullable(config))
+}
+
 func (s *PG) SetServer(ctx context.Context, l Lease, boxID string, si ServerInfo) error {
-	return s.fenced(ctx, l, `update cloud_boxes set hetzner_server_id = $2, ipv4 = $3, ipv6 = $4, server_type = $5, location = $6,
+	return s.fenced(ctx, l, `update cloud_boxes set hetzner_server_id = $2, ipv4 = $3, ipv6 = $4, server_type = nullif($5, ''), location = nullif($6, ''),
 		volume_gb = coalesce(nullif($7, 0), volume_gb), addr_mac = coalesce(nullif($8, ''), addr_mac), updated_at = now() where id = $1`,
 		boxID, nullID(si.ID), nullable(si.IPv4), nullable(si.IPv6), si.Type, si.Location, si.VolumeGB, si.MAC)
 }
@@ -622,6 +657,20 @@ func (s *PG) Sweep(ctx context.Context, now time.Time) (string, error) {
 				out = append(out, "failed a stale setup of "+st.box+" and queued its clean-up")
 				continue
 			}
+			if st.kind == "enroll" {
+				// Like a setup, an enrolment is not resumed half way: it fails, and
+				// the customer runs the command again. Nothing of theirs is touched.
+				if _, err := tx.Exec(ctx, `update cloud_jobs set status = 'failed', finished_at = $2, lease_until = null,
+					error = 'the worker stopped while this ran' where id = $1`, st.id, now); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `update cloud_boxes set status = 'failed', enroll_config = null, updated_at = now()
+					where id = $1 and status = 'provisioning' and ready_at is null`, st.box); err != nil {
+					return err
+				}
+				out = append(out, "failed a stale enrolment of "+st.box)
+				continue
+			}
 			if st.attempts >= MaxAttempts {
 				if _, err := tx.Exec(ctx, `update cloud_jobs set status = 'failed', token_sealed = null, finished_at = $2, lease_until = null,
 					error = 'the worker stopped while this ran, too many times' where id = $1`, st.id, now); err != nil {
@@ -753,5 +802,46 @@ func (s *PG) OffsitePurgeDue(ctx context.Context, now time.Time, limit int) ([]s
 
 func (s *PG) OffsitePurged(ctx context.Context, boxID string) error {
 	_, err := s.Pool.Exec(ctx, `update cloud_boxes set offsite_purged_at = now() where id = $1`, boxID)
+	return err
+}
+
+func (s *PG) ClaimChallenges(ctx context.Context, stale time.Duration, limit int) ([]Challenge, error) {
+	rows, err := s.Pool.Query(ctx, `
+		update cloud_acme set claimed_at = now(), updated_at = now(),
+			state = case when created_at < now() - $1::interval then 'remove' else state end
+		where id in (
+			select id from cloud_acme where (state in ('wanted', 'remove') or created_at < now() - $1::interval)
+			and (claimed_at is null or claimed_at < now() - interval '1 minute')
+			order by id limit $2 for update skip locked)
+		returning id, box_id, generation, value, state`, interval(stale), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Challenge
+	for rows.Next() {
+		var c Challenge
+		if err := rows.Scan(&c.ID, &c.BoxID, &c.Gen, &c.Value, &c.State); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *PG) ChallengeResult(ctx context.Context, id int64, state, why string) error {
+	if state != "live" && state != "failed" {
+		return fmt.Errorf("challenge state %q", state)
+	}
+	var e *string
+	if why != "" {
+		e = &why
+	}
+	_, err := s.Pool.Exec(ctx, `update cloud_acme set state = $2, error = $3, claimed_at = null, updated_at = now() where id = $1 and state = 'wanted'`, id, state, e)
+	return err
+}
+
+func (s *PG) ChallengeGone(ctx context.Context, id int64) error {
+	_, err := s.Pool.Exec(ctx, `delete from cloud_acme where id = $1`, id)
 	return err
 }

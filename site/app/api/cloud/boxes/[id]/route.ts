@@ -9,7 +9,7 @@ import { currentAccount } from "@/lib/cloud/session";
 
 export const dynamic = "force-dynamic";
 
-const KINDS = new Set(["provision", "delete_server"]);
+const KINDS = new Set(["provision", "enroll", "delete_server"]);
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const acct = await currentAccount();

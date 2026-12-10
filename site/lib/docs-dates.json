@@ -1,11 +1,15 @@
 {
   "agent-onboarding": {
-    "sha": "ca31daa1bb237d45",
-    "updated": "2026-11-30"
+    "sha": "8a9fd5b3df95451f",
+    "updated": "2026-12-10"
+  },
+  "local": {
+    "sha": "29db56ba2f3acd13",
+    "updated": "2026-12-10"
   },
   "quickstart": {
-    "sha": "33efacc9b68408fa",
-    "updated": "2026-11-30"
+    "sha": "1cccee27b9e9cf21",
+    "updated": "2026-12-10"
   },
   "concepts": {
     "sha": "f77d50d42ddad50e",
@@ -16,12 +20,12 @@
     "updated": "2026-10-09"
   },
   "managed": {
-    "sha": "82e60f69a4781750",
-    "updated": "2026-11-30"
+    "sha": "2acc8e8323128d0e",
+    "updated": "2026-12-10"
   },
   "limits": {
-    "sha": "6b389afdc3a0256a",
-    "updated": "2026-11-30"
+    "sha": "3de73ed0d1277cc4",
+    "updated": "2026-12-10"
   },
   "security": {
     "sha": "489142eb0a63dc57",
@@ -76,8 +80,8 @@
     "updated": "2026-10-07"
   },
   "moving": {
-    "sha": "b27abd736d092f28",
-    "updated": "2026-10-09"
+    "sha": "02acf8ac6d9e4286",
+    "updated": "2026-12-10"
   },
   "always-on-agents": {
     "sha": "783932336f454cc5",

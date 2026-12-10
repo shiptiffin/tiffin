@@ -9,7 +9,8 @@ Every box serves an MCP server at `https://dashboard.<box domain>/mcp` (an API k
 ## Start here
 
 - [Set up ShipTiffin with your coding agent](https://shiptiffin.com/docs/agent-onboarding.md): the setup prompt, what only the person can do, connecting Claude Code, Codex, Cursor and VS Code
-- [Quickstart](https://shiptiffin.com/docs/quickstart.md): get a box (managed, or self-hosted on Hetzner or any Ubuntu server), connect the CLI and your agent, ship a first project
+- [Try it on your Mac](https://shiptiffin.com/docs/local.md): tiffin try: a free box on your Mac, and moving its project to a server
+- [Quickstart](https://shiptiffin.com/docs/quickstart.md): get a box (free on your Mac, managed on any server, or self-hosted), connect the CLI and your agent, ship a first project
 - [Concepts](https://shiptiffin.com/docs/concepts.md): the box, projects and resources, sharing the box, changes, risk tiers, undo, people and API keys
 - [Working with agents](https://shiptiffin.com/docs/agents.md): the MCP server, plan then apply, API keys, CLI conventions, untrusted data
 - [Managed boxes](https://shiptiffin.com/docs/managed.md): how shiptiffin.com sets up a box in your Hetzner account, what it can and can't do, billing
@@ -40,7 +41,15 @@ Every box serves an MCP server at `https://dashboard.<box domain>/mcp` (an API k
 
 - [How many apps fit on an 8 GB VPS? Lessons from 35 projects](https://shiptiffin.com/guides/how-many-apps-on-an-8gb-vps): We measured 35 projects on one 8 GB Hetzner VPS. See the workload, memory and CPU use, build times, monthly cost and when to move an app to its own server.
 - [Deploy Next.js to Hetzner, with Postgres, auth and HTTPS](https://shiptiffin.com/guides/deploy-nextjs-to-hetzner): A Next.js app on your own Hetzner server: get a box (managed or free), deploy with tiffin, then add Postgres, sign-in and your own domain.
+- [Self-host Next.js on any VPS, with Postgres and HTTPS](https://shiptiffin.com/guides/self-host-nextjs-on-a-vps): Run Next.js on a VPS from DigitalOcean, OVHcloud, Vultr, Akamai, Lightsail or Scaleway: what the server needs, three ways to start and the deploy commands.
+- [Deploy Next.js to a DigitalOcean Droplet](https://shiptiffin.com/guides/deploy-nextjs-to-digitalocean): Create an Ubuntu Droplet, put Tiffin on it with one command and deploy a Next.js app with Postgres and HTTPS. Console steps and prices from DigitalOcean's docs.
 - [Move your Next.js apps off Vercel](https://shiptiffin.com/guides/move-from-vercel): What carries over from Vercel unchanged (vercel.json, crons, env, monorepos), what to move by hand, what doesn't carry over, and a checklist.
+- [Deploy Django to your own VPS, with Postgres and HTTPS](https://shiptiffin.com/guides/deploy-django-to-a-vps): Deploy a Django app to any Ubuntu VPS: Gunicorn on the box's port, migrations once per deploy, static files, Postgres settings and your own domain.
+- [Deploy FastAPI to your own VPS, with Postgres and HTTPS](https://shiptiffin.com/guides/deploy-fastapi-to-a-vps): Deploy a FastAPI app to any Ubuntu VPS: the Uvicorn command the box runs, Alembic migrations once per deploy, Postgres, traces and your own domain.
+- [Deploy Flask to your own VPS, with Gunicorn and HTTPS](https://shiptiffin.com/guides/deploy-flask-to-a-vps): Deploy a Flask app to any Ubuntu VPS: Gunicorn bound to the box's port, Postgres through DATABASE_URL, logs, a health check and your own domain.
+- [Self-host Astro on a VPS, static or with a server](https://shiptiffin.com/guides/self-host-astro): Host an Astro site on your own VPS: static builds served with no container, server rendering with @astrojs/node, sessions, server islands and HTTPS.
+- [Deploy Nuxt to your own VPS, on Bun or Node.js](https://shiptiffin.com/guides/deploy-nuxt-to-a-vps): Deploy a Nuxt 4 or 3 app to any Ubuntu VPS: the Nitro preset the box uses, measured Bun and Node.js numbers, static builds, Postgres and HTTPS.
+- [Deploy TanStack Start to your own VPS](https://shiptiffin.com/guides/deploy-tanstack-start-to-a-vps): Deploy a TanStack Start app to any Ubuntu VPS: add Nitro, let the box start and drain the server on Bun, then add Postgres and your own domain.
 
 ## Optional
 

@@ -7,9 +7,9 @@ You and your AI agents run it through one CLI, one API and one dashboard.
 It is made for hobby projects, side projects and experiments: the things you want
 online this weekend without stitching six services together.
 
-A box is one Linux server you own. ShipTiffin can set it up in your Hetzner account for you
-(managed), or you run it yourself, free, on Hetzner or any Ubuntu server. The
-[quickstart](quickstart.md) shows all three.
+A box is one Linux server you own. Start with a free box [on your Mac](local.md). On a
+server, ShipTiffin can look after it for you (managed) at any provider, or you run it
+yourself, free, on any Ubuntu server. The [quickstart](quickstart.md) shows each way.
 
 ## What you get
 

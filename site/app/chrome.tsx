@@ -124,7 +124,7 @@ export function Footer() {
             <span>ShipTiffin</span>
           </Link>
           <p className="footer-about">
-            All your apps on one server in your own Hetzner account, with everything they need already on it.
+            All your apps on one server you own, at any provider, with everything they need already on it.
           </p>
           <p className="footer-legal">
             © 2026 ShipTiffin · <a href={`mailto:${EMAIL}`}>{EMAIL}</a> ·{" "}

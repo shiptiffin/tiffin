@@ -145,9 +145,8 @@ so restarting or updating `tiffin` never interrupts the apps; `tiffin` sends it 
 
 ## A local box
 
-To try Tiffin without a server, run a box in a Lima VM on your Mac. It is for trying and
-developing Tiffin only: people who use ShipTiffin get a box on a server (README, Get
-started). To develop, use a dev box (next section) beside it.
+A local box is a Lima VM on your Mac that runs Tiffin. To try the released Tiffin, run
+`tiffin try` (README, Get started). To run a box from this source tree:
 
 ```bash
 make build
@@ -158,7 +157,8 @@ bin/tiffin login --open         # the dashboard, at https://dashboard.tiffin.loc
 
 Apps are served at `https://<project>.tiffin.localhost:8443`. Run `tiffin up` again to
 update the box in place (it rolls back by itself if an update is unhealthy).
-`tiffin down --confirm local` deletes it and everything on it.
+`tiffin down --confirm local` deletes it and everything on it. To work on Tiffin itself, use
+a dev box (next section) beside it.
 
 ## A dev box
 

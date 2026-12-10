@@ -5,7 +5,20 @@ A box is one Linux server you own, with Tiffin and every service on it.
 
 ## 1. Get a box
 
-Pick one way. All three give you the same box.
+Pick one way. To try Tiffin first, use this computer: a box on a server is for real apps.
+
+### On this computer, to try it (free)
+
+```bash
+curl -fsSL https://shiptiffin.com/install.sh | sh
+tiffin try
+```
+
+`tiffin try` starts a box in a Lima VM on your Mac, trusts its certificate, deploys a
+starter site to `https://hello-tiffin.tiffin.localhost:8443` and opens the dashboard. It
+asks before installing Lima with Homebrew. Run it again to reuse the box and the project.
+The box is for trying Tiffin. Custom domains do not work on it. When the project is ready
+for a server, move it to one. [Try it on your Mac](https://shiptiffin.com/docs/local.md) has every step.
 
 ### Managed (recommended)
 
@@ -18,6 +31,16 @@ Pick one way. All three give you the same box.
    customers, locked for 24 months). Hetzner bills the displayed regional server price
    separately. Pay through Stripe and keep the page open. Setup starts automatically and
    your box is ready at `<name>.shiptiffin.app` in about five minutes.
+
+Already have a server at another provider? On the same page choose **On a server you
+already have**, pick a name and pay, then run the one command the page shows:
+
+```bash
+tiffin go-live root@YOUR_SERVER_IP --name <name> --code <code>
+```
+
+It needs Ubuntu 26.04 or 24.04, a public IPv4 address and ports 80 and 443 open.
+ShipTiffin never gets a login to that server.
 
 The managed service includes updates, monitoring, encrypted off-server backups and support.
 [See EU and US pricing](https://shiptiffin.com/pricing#servers) or

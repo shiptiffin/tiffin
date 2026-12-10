@@ -8863,7 +8863,7 @@ export interface components {
             /** @enum {string} */
             state: "live" | "issuing" | "error" | "internal";
             summary: string;
-            /** @description Present when a connected DNS provider holds the apps domain's zone: one *.<appsDomain> certificate covers every app and preview. */
+            /** @description Present when a connected DNS provider holds the apps domain's zone, or on a ShipTiffin managed box still on its shiptiffin.app name (provider shiptiffin): one *.<appsDomain> certificate covers every app and preview. */
             wildcard?: components["schemas"]["DomainsWildcard"];
         };
         DomainsBuyReadiness: {

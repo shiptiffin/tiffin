@@ -17,7 +17,13 @@ export type BoxCtx = {
   site: string;
   /** The SSH keys put on the server at setup (the ready email lists them, so an unexpected one is seen). */
   sshKeys?: { type: string; fingerprint: string; bits?: number; source: string }[];
+  /** A server the customer already had, at any provider (tiffin go-live): we never built it and hold no way into it. */
+  own?: boolean;
 };
+
+/** Where the customer looks after the server itself. */
+const consoleOf = (b: BoxCtx) => (b.own ? "your provider's console" : "the Hetzner console");
+
 
 export type Built = { subject: string; element: ReactElement };
 
@@ -75,8 +81,8 @@ export function Ready({ b }: { b: BoxCtx }) {
       <Eyebrow tone="accent">Ready</Eyebrow>
       <H1 hero>Your box is ready</H1>
       <P>
-        {b.name ? <strong>{b.name}</strong> : "Your box"} is running in your Hetzner project, with HTTPS on its own address. Everything below is
-        yours.
+        {b.name ? <strong>{b.name}</strong> : "Your box"} is running {b.own ? "on your own server" : "in your Hetzner project"}, with HTTPS on its own
+        address. Everything below is yours.
       </P>
       <Facts
         rows={[
@@ -121,17 +127,36 @@ export function Ready({ b }: { b: BoxCtx }) {
           },
         ]}
       />
-      <WayIn b={b} />
-      <Panel
-        title="What we did"
-        items={[
-          "Built the server, its firewall and its data volume in your own Hetzner project.",
-          keys.length
-            ? `Removed our access: our setup key is off the server, and SSH lets in only ${keys.length === 1 ? "your key" : "your keys"}.`
-            : "Removed our access: our setup key is off the server and SSH is closed.",
-          "Forgot your Hetzner key. The server is yours to keep.",
-        ]}
-      />
+      {b.own ? (
+        <>
+          <P quiet>
+            Signed out of your dashboard? Run <Code>{`ssh root@${name}.${ZONE} tiffin login`}</Code> with the SSH access you already have, and open the
+            link it prints.
+          </P>
+          <Panel
+            title="What we did"
+            items={[
+              `Pointed ${name}.${ZONE} and every name under it at your server.`,
+              "Signed the licence your box checks in with. Updates, monitoring and off-site backups run from now on.",
+              "Nothing else: your own command installed Tiffin over your SSH connection. We hold no login to the server and no key for your provider.",
+            ]}
+          />
+        </>
+      ) : (
+        <>
+          <WayIn b={b} />
+          <Panel
+            title="What we did"
+            items={[
+              "Built the server, its firewall and its data volume in your own Hetzner project.",
+              keys.length
+                ? `Removed our access: our setup key is off the server, and SSH lets in only ${keys.length === 1 ? "your key" : "your keys"}.`
+                : "Removed our access: our setup key is off the server and SSH is closed.",
+              "Forgot your Hetzner key. The server is yours to keep.",
+            ]}
+          />
+        </>
+      )}
     </Layout>
   );
 }
@@ -190,7 +215,10 @@ export function Paid({ b }: { b: BoxCtx }) {
       <Eyebrow tone="ok">Payment received</Eyebrow>
       <H1>Your box is being set up</H1>
       <P>Thanks, your payment went through.</P>
-      <P>Setup takes about five minutes, and we email you when your box is ready. If you closed the page before setup started, open it again and paste your Hetzner token once more: we never stored it.</P>
+      <P>
+        Setup takes about five minutes, and we email you when your box is ready. If you closed the page before setup started, open it again to finish. A
+        Hetzner token has to be pasted once more, because we never stored it.
+      </P>
       <Cta href={start}>See how setup is going</Cta>
       <LinkOut href={start} />
     </Notice>
@@ -322,7 +350,10 @@ export function Refunded({ b }: { b: BoxCtx }) {
       <P>
         As asked, we refunded your first payment for <Named b={b} /> in full and ended the subscription.
       </P>
-      <P>Your server and apps keep running in your Hetzner account. To stop Hetzner billing you, delete the server there.</P>
+      <P>
+        Your server and apps keep running {b.own ? "at your provider" : "in your Hetzner account"}. To stop {b.own ? "your provider" : "Hetzner"} billing
+        you, delete the server there.
+      </P>
       <P quiet>The shiptiffin.app address stays for 30 days.</P>
     </Notice>
   );
@@ -426,9 +457,9 @@ export function Parked({ b }: { b: BoxCtx }) {
       <H1>We parked {domain(b) ? <Code>{d}</Code> : d}</H1>
       <P>
         <Named b={b} /> hasn't checked in for 72 hours, so we took its shiptiffin.app address off the server's IP (if the server was deleted,
-        Hetzner may give that IP to someone else).
+        {" "}{b.own ? "your provider" : "Hetzner"} may give that IP to someone else).
       </P>
-      <P>If the server is still yours, start it in the Hetzner console: the address comes back within a few hours of its next check-in.</P>
+      <P>If the server is still yours, start it in {consoleOf(b)}: the address comes back within a few hours of its next check-in.</P>
       <Cta href={account(b)}>Open your account</Cta>
     </Notice>
   );
@@ -458,7 +489,7 @@ export function Down({ b, since }: { b: BoxCtx; since: Date }) {
       <P>
         {b.name ? <Code>{`dashboard.${boxDomain(b.name)}`}</Code> : "Your box"} hasn't answered our checks since {moment(since)}.
       </P>
-      <P>Check the server in the Hetzner console: is it running, is its disk full? We'll email again when it's back.</P>
+      <P>Check the server in {consoleOf(b)}: is it running, is its disk full? We'll email again when it's back.</P>
       <Cta href={account(b)}>Open your account</Cta>
     </Notice>
   );
@@ -478,16 +509,16 @@ export function Up({ b }: { b: BoxCtx }) {
 
 export function Silent({ b, last }: { b: BoxCtx; last: Date | null }) {
   return (
-    <Notice b={b} title={`${b.name ?? "Your box"} hasn't checked in`} preview="Is the server running? Look in the Hetzner console.">
+    <Notice b={b} title={`${b.name ?? "Your box"} hasn't checked in`} preview={`Is the server running? Look in ${consoleOf(b)}.`}>
       <Eyebrow>No check-in</Eyebrow>
       <H1>{b.name ?? "Your box"} hasn't checked in</H1>
       <P>
         <Named b={b} /> checks in with us every six hours. Its last check-in was {last ? moment(last) : "never"}.
       </P>
-      <P>Is the server running? Look in the Hetzner console.</P>
+      <P>Is the server running? Look in {consoleOf(b)}.</P>
       <P quiet>
-        After 72 hours without a check-in we take its shiptiffin.app address off the server's IP (if the server was deleted, Hetzner may give that
-        IP to someone else). It comes back at the next check-in.
+        After 72 hours without a check-in we take its shiptiffin.app address off the server's IP (if the server was deleted, {b.own ? "your provider" : "Hetzner"} may
+        give that IP to someone else). It comes back at the next check-in.
       </P>
     </Notice>
   );

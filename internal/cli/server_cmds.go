@@ -193,6 +193,9 @@ func (a *app) upServer(cmd *cobra.Command, prov string, o upOptions) error {
 	if window == "off" {
 		window = ""
 	}
+	if o.enroll != "" && window == "" {
+		window = managedWindow
+	}
 	if err := platform.ValidRebootWindow(window); err != nil {
 		return &exitError{ExitInvalid, "--reboot-window: " + err.Error()}
 	}
@@ -422,7 +425,28 @@ func (a *app) upServer(cmd *cobra.Command, prov string, o upOptions) error {
 		return &exitError{ExitError, err.Error()}
 	}
 	ip := pick(sb.PublicIP, sb.PublicIPv6)
-	opts := install.Options{Domain: sslipDomain(ip), HTTPSPort: 443, HTTPPort: 80, PublicIP: sb.PublicIP, PublicIPv6: sb.PublicIPv6,
+	domain := sslipDomain(ip)
+	var managed *platform.ManagedConfig
+	if o.enroll != "" {
+		// go-live: the server asks ShipTiffin itself, so ShipTiffin sees its
+		// own address; the box is then installed on the name it was given.
+		if w := memoryWarning(serverMemoryMB(ctx, m)); w != "" {
+			warnings = append(warnings, w)
+			a.progress(w)
+		}
+		control := orDefault(a.io.Env("TIFFIN_CONTROL_PLANE"), controlPlane)
+		a.progress("the server asks ShipTiffin for the box's name and licence")
+		en, err := enrollServer(ctx, m, control, o.enroll)
+		if err != nil {
+			return &exitError{ExitError, err.Error()}
+		}
+		if en.Name != name {
+			return &exitError{ExitInvalid, fmt.Sprintf("this code is for the box %s, not %s: run it again with --name %s", en.Name, name, en.Name)}
+		}
+		a.progress(en.Domain + " points at this server")
+		domain, managed = en.Domain, &en.Managed
+	}
+	opts := install.Options{Domain: domain, HTTPSPort: 443, HTTPPort: 80, PublicIP: sb.PublicIP, PublicIPv6: sb.PublicIPv6, Managed: managed,
 		Server: &platform.ServerConfig{Provider: prov, Name: name, PublicIP: sb.PublicIP, PublicIPv6: sb.PublicIPv6, OwnerIPs: sb.OwnerIPs, RebootWindow: window, Machine: machine}}
 	res, err := install.Install(ctx, m, bin, opts, a.progress)
 	if err != nil {
@@ -443,7 +467,7 @@ func (a *app) upServer(cmd *cobra.Command, prov string, o upOptions) error {
 	// A box moved to its own domain (tiffin domain set) stays there: its sslip
 	// names stop being served an hour after the switch.
 	boxURL := opts.PublicURL()
-	if prev := bx.URL; prev != "" && !strings.Contains(prev, opts.Domain) {
+	if prev := bx.URL; prev != "" && !strings.Contains(prev, opts.Domain) && !(managed != nil && strings.Contains(prev, ".sslip.io")) {
 		boxURL = prev
 	}
 	bx.URL, bx.Token, bx.CAFile, bx.Build = boxURL, res.OwnerToken, caFile, res.Build
@@ -456,7 +480,15 @@ func (a *app) upServer(cmd *cobra.Command, prov string, o upOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := waitHTTPS(ctx, c, res.Build, 90*time.Second); err != nil {
+	wait := 90 * time.Second
+	if managed != nil {
+		wait = goLiveWait
+	}
+	if err := waitHTTPS(ctx, c, res.Build, wait); err != nil {
+		if managed != nil {
+			return &exitError{ExitError, err.Error() + hintOf("Tiffin is installed and the box has its name. Check that ports 80 and 443 are open to the internet "+
+				"(the provider's firewall or security group, and the server's own), then run the same command again")}
+		}
 		return &exitError{ExitError, err.Error()}
 	}
 	var down time.Duration // measured: from stopping Tiffin to HTTPS answering again
@@ -477,6 +509,9 @@ func (a *app) upServer(cmd *cobra.Command, prov string, o upOptions) error {
 		"box": name, "provider": prov, "url": bx.URL, "ip": sb.PublicIP, "ipv6": sb.PublicIPv6, "ssh": sshCmd,
 		"build": res.Build[:12], "login": login, "ca": caFile, "mcp": "claude mcp add tiffin -- tiffin mcp",
 		"seconds": int(time.Since(start).Seconds()), "rebootWindow": orDefault(window, "off"), "ubuntu": sb.Ubuntu,
+	}
+	if managed != nil {
+		out["managed"] = true
 	}
 	if sshAccess != nil {
 		out["sshAccess"] = sshAccess
@@ -529,8 +564,14 @@ func (a *app) upServer(cmd *cobra.Command, prov string, o upOptions) error {
 		fmt.Fprintf(w, "  %-10s about %.2f %s a month before VAT (%.2f with VAT)\n", "Cost", plan.MonthlyNet, plan.Currency, plan.MonthlyGross)
 	}
 	fmt.Fprintf(w, "  %-10s %s\n", "Agents", "claude mcp add tiffin -- tiffin mcp")
+	if managed != nil {
+		fmt.Fprintf(w, "  %-10s %s\n", "Managed", "by ShipTiffin: updates, monitoring and off-site backups (shiptiffin.com/account)")
+	}
 	for _, wn := range warnings {
 		fmt.Fprintf(w, "  %s %s\n", a.paint("!", amber), wn)
+	}
+	if managed != nil {
+		fmt.Fprintf(w, "\nTo bring a project over from another box: %s\n", a.paint("tiffin projects move <project> --from <box> --to "+name, bold))
 	}
 	if !publiclyTrusted(ctx, bx.URL) {
 		fmt.Fprintf(w, "\n%s The box's HTTPS certificate comes from its own CA until it has a domain; this CLI trusts it. For browsers: %s\n", a.paint("→", amber), a.paint("tiffin trust", bold))

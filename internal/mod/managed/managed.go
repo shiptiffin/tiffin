@@ -24,6 +24,10 @@
 // read them); the box opens them and hands them to the backup module, which
 // copies every backup there, encrypted with a passphrase only the owner holds.
 //
+// The wildcard certificate: while the subscription is active the box gets
+// one certificate for *.<name>.shiptiffin.app, and the control plane
+// publishes the DNS answer the CA asks for (challenge.go).
+//
 // After a resize (the control plane changes the server type through the
 // Hetzner API, without logging in) the box notices its memory changed and
 // provisions again, so Postgres, Valkey and the apps' share are retuned.
@@ -39,6 +43,7 @@ import (
 	"fmt"
 	"io"
 	mrand "math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -108,6 +113,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 		return nil
 	}
 	m.started = time.Now()
+	setChallengeVersion(p.Version)
 	if p.Tokens != nil {
 		m.links = p.Tokens
 	}
@@ -213,9 +219,17 @@ func (m *Module) checkIn(ctx context.Context, p *platform.Platform, cfg *platfor
 	if m.key != nil {
 		r.BackupKey = sealbox.KeyText(m.key.PublicKey().Bytes())
 	}
-	st, soon := CheckIn(ctx, m.httpClient(), cfg, r, m.links, platform.LoadManagedState(), time.Now())
+	prev := platform.LoadManagedState()
+	st, soon := CheckIn(ctx, m.httpClient(), cfg, r, m.links, prev, time.Now())
 	if err := platform.SaveManagedState(st); err != nil {
 		p.Log.Warn("managed: saving the state", "err", err)
+	}
+	if wildcardOn(prev) != wildcardOn(st) {
+		// The subscription ended or came back: the edge switches between the
+		// wildcard certificate and a certificate per name (challenge.go).
+		if err := p.RefreshRoutes(ctx); err != nil {
+			p.Log.Warn("managed: reloading the edge after the subscription changed", "err", err)
+		}
 	}
 	m.giveGrant(ctx, p, cfg, st)
 	return st, soon
@@ -400,7 +414,23 @@ func (m *Module) httpClient() *http.Client {
 	if m.client != nil {
 		return m.client
 	}
-	return &http.Client{Timeout: timeout}
+	return controlClient()
+}
+
+// controlClient talks to the control plane over IPv4 only. ShipTiffin
+// knows a box by its public IPv4 address (a server that enrolled itself has
+// no other on record) and counts only requests that come from it, so a box
+// that also has IPv6 must not pick that road.
+func controlClient() *http.Client {
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if network == "tcp" {
+			network = "tcp4"
+		}
+		return d.DialContext(ctx, network, addr)
+	}
+	return &http.Client{Timeout: timeout, Transport: tr}
 }
 
 // ---- retune after a resize ----

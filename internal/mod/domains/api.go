@@ -68,7 +68,7 @@ type BoxDomain struct {
 	State                string        `json:"state" enum:"live,issuing,error,internal"`
 	PublicIPs            []string      `json:"publicIps"`
 	DashboardCertificate edge.CertInfo `json:"dashboardCertificate"`
-	Wildcard             *Wildcard     `json:"wildcard,omitempty" doc:"Present when a connected DNS provider holds the apps domain's zone: one *.<appsDomain> certificate covers every app and preview."`
+	Wildcard             *Wildcard     `json:"wildcard,omitempty" doc:"Present when a connected DNS provider holds the apps domain's zone, or on a ShipTiffin managed box still on its shiptiffin.app name (provider shiptiffin): one *.<appsDomain> certificate covers every app and preview."`
 	Records              []RecordCheck `json:"records,omitempty" doc:"For a set domain: the records it needs and whether DNS answers them."`
 	Bare                 []BareDomain  `json:"bare" doc:"The box domain itself (and a separate apps domain itself): served by an app that claims it, else a redirect."`
 	Previous             *Previous     `json:"previous,omitempty" doc:"The domains before the last switch, still served for a while."`

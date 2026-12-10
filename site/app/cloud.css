@@ -317,6 +317,30 @@
   color: var(--ink-3);
   font-size: 0.86rem;
 }
+/* /start's first question: where the box runs. Two buttons, not radios. */
+.cp-where {
+  grid-template-columns: 1fr;
+  align-content: start;
+  gap: 6px;
+  padding: 16px 18px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  width: 100%;
+}
+.cp-where small {
+  grid-column: 1;
+  line-height: 1.45;
+}
+.cp-where:hover,
+.cp-where:focus-visible {
+  border-color: var(--brass-ink);
+  background: var(--brass-wash);
+}
+.cp-where:focus-visible {
+  outline: 2px solid var(--brass-ink);
+  outline-offset: 2px;
+}
 .cp-price {
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);

@@ -1,8 +1,10 @@
 # Managed boxes (ShipTiffin)
 
-A managed box is a Tiffin box that **shiptiffin.com** sets up in your own Hetzner Cloud
-account. The server, its disk and everything on it are yours, on your Hetzner bill. ShipTiffin
-charges $19 a month per box ($12 for the first 100 customers, locked for 24 months) for the
+A managed box is a Tiffin box that **shiptiffin.com** looks after on a server you own. It
+can be a server you already have, at any provider
+([below](#a-server-you-already-have)), or a new one ShipTiffin sets up in your own Hetzner
+Cloud account. The server, its disk and everything on it are yours, on your provider's bill.
+ShipTiffin charges $19 a month per box ($12 for the first 100 customers, locked for 24 months) for the
 managed extras:
 
 - Tiffin installed, then kept up to date (the box installs signed releases itself);
@@ -10,7 +12,7 @@ managed extras:
 - backups copied off your server every 6 hours, encrypted with a key only you hold; kept 30
   days ([below](#off-site-backups));
 - a free `<name>.shiptiffin.app` address with HTTPS;
-- resizing from your account;
+- resizing from your account (servers ShipTiffin made at Hetzner);
 - support by email.
 
 Our fee doesn't change with traffic. Hetzner's server price includes 20 TB of outgoing traffic
@@ -20,6 +22,9 @@ for the extra.
 A box made with `tiffin up` is not managed and none of this runs on it.
 
 ## How setup works
+
+/start first asks where the box should run. These are the steps for a new Hetzner server.
+The steps for a server you already have are in the next section.
 
 1. **Account.** Sign in at shiptiffin.com/start with an email link, Google or GitHub. No
    password.
@@ -60,6 +65,51 @@ Then make your first project in the dashboard (New project), or connect the `tif
 and your coding agent with an API key: see
 [the quickstart](https://shiptiffin.com/docs/quickstart.md#2-connect-your-computer-and-your-agent).
 
+## A server you already have
+
+Any provider works. The server needs Ubuntu 26.04 (24.04 also works), a public IPv4
+address, ports 80 and 443 open to the internet, and SSH access for you as root or a user
+with sudo. We test on 4 GB of memory and up.
+
+1. **Name and pay.** On /start choose **On a server you already have**, pick a name and
+   pay. The page then shows one command with a one-time code.
+2. **Run the command on your computer.**
+
+   ```bash
+   tiffin go-live root@YOUR_SERVER_IP --name <name> --code <code>
+   ```
+
+   It connects to the server over your own SSH. The server asks ShipTiffin for the name
+   with the code, so ShipTiffin learns the server's address from that request and from
+   nowhere else. ShipTiffin points `<name>.shiptiffin.app` at that address, signs the
+   box's licence and hands both back. The command then installs Tiffin the way
+   `tiffin up --provider ssh` does, with the managed extras on.
+3. **Ready.** The box is ready once its dashboard answers over HTTPS. The command prints a
+   one-time sign-in link, and the page and your account show the box as running.
+
+What is different from a Hetzner box we made:
+
+- **ShipTiffin never connects to the server.** There is no setup key, no firewall rule
+  for us and no provider token. Everything on the server is done by your own command.
+- **The code works once, for an hour.** Only its SHA-256 is stored. A reload of /start
+  offers a new command, which replaces the old one. Until the box is ready, the command
+  can be run again or on another server.
+- **Resizing and deleting are yours.** Resize the server at your provider and the box
+  tunes Postgres, Valkey and the apps' memory to the new size within a few hours. To
+  stop, cancel the subscription in your account and delete the server at your provider.
+- **The box talks to ShipTiffin over IPv4.** Check-ins count only from the address the
+  server enrolled with, so a managed box always uses IPv4 for them.
+- **Start with a fresh server.** For a server that already runs Tiffin, make the managed
+  box on a new server and move the projects to it.
+- **Moving a ready box to another server** is not in this version. Make a second box and
+  [move the projects](https://shiptiffin.com/docs/moving.md).
+
+To bring a project over from a box on your computer (`tiffin try`) or another server:
+
+```bash
+tiffin projects move <project> --from local --to <name>
+```
+
 ## Your Hetzner key
 
 - **Used for one job, then forgotten.** The key stays in browser memory between the initial check and
@@ -80,6 +130,9 @@ and your coding agent with an API key: see
 
 ## What ShipTiffin can and can't do on your server
 
+- **On a server you already have, we never had a login.** The points below about the
+  setup key and the firewall describe Hetzner servers we made. The rest (updates, the
+  check-in, backups, the sign-in link) is the same on both.
 - **No login for us after setup.** Setup logs in as root with an SSH key made for that
   one job, through a firewall rule that lets only the worker's own address reach port 22.
   After the install, in one command on the server, it writes your own SSH keys (if you
@@ -212,13 +265,42 @@ The box's domain is `<name>.shiptiffin.app`: the dashboard is
 `dashboard.<name>.shiptiffin.app` and apps are `<project>.<name>.shiptiffin.app`, as on any
 box with its own domain ([domains](https://shiptiffin.com/docs/domains.md)). ShipTiffin keeps two DNS records per box,
 `<name>.shiptiffin.app` and `*.<name>.shiptiffin.app`, pointing at the server (A, and AAAA
-with IPv6), DNS only. The box gets a certificate for each name it serves over HTTP-01, so it
-holds no DNS credential. Your own domain works as on any box (`tiffin domain set`); the
+with IPv6), DNS only. The box gets one wildcard certificate for `*.<name>.shiptiffin.app`,
+which covers the dashboard, every app and every preview ([below](#the-certificate)). Your
+own domain works as on any box (`tiffin domain set`); the
 shiptiffin.app address then just stays as a second name.
 
 Names are 3 to 30 lowercase letters, digits and dashes, start with a letter, have no double
 dash, and are unique. Names such as `www`, `admin`, `dashboard` and well-known brands are
 reserved.
+
+### The certificate
+
+Let's Encrypt gives a wildcard certificate only to whoever can change the domain's DNS, and
+`shiptiffin.app`'s DNS is ours. So the box asks us to publish the proof:
+
+1. The box makes its own private key and asks Let's Encrypt for `*.<name>.shiptiffin.app`.
+   Let's Encrypt answers with a value to put in DNS.
+2. The box sends that value to `shiptiffin.com/api/box/acme` with its licence, from its own
+   address: the same two checks as a check-in.
+3. We publish it as one TXT record at `_acme-challenge.<name>.shiptiffin.app`, and remove
+   it when the box says the certificate is issued, or after an hour.
+
+What this can and can't do:
+
+- **The box holds no DNS credential.** The token for the zone stays with our provisioner.
+- **A box can write one record.** Its name comes from the box's licence, never from the
+  request, and the value must look like a certificate answer (43 characters), so a box
+  can't touch another box's address or put anything else in DNS.
+- **The private key never leaves your server.** We can't read your traffic.
+- **It comes with the subscription.** If it ends, we stop publishing answers and the box
+  goes back to one certificate per name, each on its first visit. Your apps keep
+  running either way.
+- **If we are unreachable**, a renewal waits and is tried again. Certificates last 90 days
+  and renew about a month early.
+
+One certificate per box matters because Let's Encrypt allows 50 new certificates a week
+for all of `shiptiffin.app` ([limits](https://shiptiffin.com/docs/limits.md#managed-boxes-shiptiffin)).
 
 ## If you stop paying
 

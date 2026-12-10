@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
-// /start: sign up, connect Hetzner (the key is checked, and what it can order
+// /start: sign up, then say where the box runs. A server you already have, at
+// any provider: pick a name, pay, run one command (tiffin go-live). A new
+// Hetzner server: connect Hetzner (the key is checked, and what it can order
 // is shown with prices), pick a name, size and place, pay, watch the box being
 // made, open it. Nobody pays before they have seen what their Hetzner account
 // can order. Until sign-up opens (secrets set, the provisioner's tables made)
@@ -19,7 +21,7 @@ import "../cloud.css";
 export const metadata: Metadata = pageMeta({
   title: "Get started",
   description:
-    "Set up a Tiffin box in your own Hetzner Cloud account: $19 a month per box, $12 for the first 100 customers.",
+    "Set up a Tiffin box on a server you already have, at any provider, or on a new one in your own Hetzner Cloud account: $19 a month per box, $12 for the first 100 customers.",
   path: "/start",
 });
 
@@ -39,7 +41,7 @@ export default async function Start({ searchParams }: { searchParams: Promise<Se
       <Frame
         step={0}
         title="Create your account"
-        sub="Then you connect Hetzner, pick a name and a size, and pay; your box is ready about five minutes later. No password: sign in with your email, Google or GitHub."
+        sub="Then you pick a server you already have, at any provider, or a new one at Hetzner, name your box and pay; it is ready about five minutes later. No password: sign in with your email, Google or GitHub. Want to see a box first? Run tiffin try on your Mac: it is free and needs no account."
       >
         <SignInForm next="/start" />
       </Frame>
@@ -60,12 +62,12 @@ export default async function Start({ searchParams }: { searchParams: Promise<Se
     current = await pendingBox(acct.id, acct.email);
   }
 
-  const job = await latestJob(current.id, ["provision"]);
+  const job = await latestJob(current.id, [current.provider === "own" ? "enroll" : "provision"]);
   const coupon = foundingCoupon();
   const founding = current.status === "awaiting_payment" && coupon != null && (await foundingCount()) < FOUNDING_LIMIT;
   return (
     <StartFlow
-      box={{ id: current.id, name: current.name, status: current.status, fingerprint: current.token_fingerprint }}
+      box={{ id: current.id, name: current.name, status: current.status, fingerprint: current.token_fingerprint, provider: current.provider }}
       job={job && { status: job.status, steps: job.steps, error: job.error }}
       pay={{ publishableKey: stripePublishable(), founding }}
     />
