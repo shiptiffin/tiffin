@@ -75,6 +75,24 @@
   border-color: var(--brass-ink);
 }
 
+.cp-step-index { display: none; }
+.cp-option.cp-where[aria-current="true"] {
+  border-color: var(--brass-ink);
+  box-shadow: inset 0 0 0 1px var(--brass-ink);
+}
+a.cp-option.cp-where { text-decoration: none; color: var(--ink); }
+@media (max-width: 620px) {
+  .cp-steps { margin-bottom: 16px; }
+  .cp-steps li:not([data-state="now"]) { display: none; }
+  .cp-step-index {
+    display: inline;
+    color: var(--ink-2);
+    font-weight: 400;
+    border-right: 1px solid var(--rule-3);
+    padding-right: 8px;
+  }
+}
+
 .cp-card {
   margin-top: 24px;
   padding: 22px 20px;
@@ -1471,6 +1489,14 @@
   font-size: 0.78rem;
   line-height: 1.5;
   white-space: pre;
+}
+.cp-server-check .cp-copy pre {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cp-server-check .cp-copy {
+  grid-template-columns: minmax(0, 1fr);
 }
 .cp .cp-identity {
   margin-top: 4px;

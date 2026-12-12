@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { q } from "@/api/queries";
 import type { BoxResources } from "@/api/client";
 import { useTitle } from "@/components/favicon";
-import { NameAsk } from "@/components/name-ask";
+import { FirstSteps, NameAsk } from "@/components/name-ask";
 import { Page, Skeleton, TitleCount } from "@/components/page";
 import { ProblemNote } from "@/components/problem";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,7 @@ export function HomePage() {
   const [view, setView] = useStoredState<"grid" | "list">("tiffin.home-view", "grid");
   const [sort, setSort] = useStoredState<Sort>("tiffin.home-sort", "active");
   const [query, setQuery] = useState("");
+  const [deployed, setDeployed] = useState(false);
 
   // Recently active: the newest change in each project, then the ones you opened last.
   const lastChange = useMemo(() => {
@@ -66,7 +67,6 @@ export function HomePage() {
 
   return (
     <Page wide>
-      <NameAsk />
       <header className="flex items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="title text-ink">
@@ -82,6 +82,7 @@ export function HomePage() {
         </Button>
       </header>
 
+      {names.length === 1 ? <FirstSteps live={deployed} /> : deployed && <NameAsk />}
 
       {names.length > 0 && (
         <div className="mt-9 flex flex-wrap items-center gap-2">
@@ -146,7 +147,7 @@ export function HomePage() {
       {view === "list" ? (
         <ul className="mt-3 divide-y divide-rule border-y border-rule" aria-label="Projects">
           {list.map((p) => (
-            <ProjectRow key={p} project={p} />
+            <ProjectRow key={p} project={p} onLive={setDeployed} />
           ))}
         </ul>
       ) : (
@@ -157,7 +158,7 @@ export function HomePage() {
                   <Skeleton className="h-[176px] rounded-[12px]" />
                 </li>
               ))
-            : list.map((p) => <ProjectCard key={p} project={p} />)}
+            : list.map((p) => <ProjectCard key={p} project={p} onLive={setDeployed} />)}
         </ul>
       )}
       {query && list.length === 0 && <p className="mt-4 text-sm text-ink-3">No project called that.</p>}
@@ -233,19 +234,23 @@ function usePreview(project: string, live: boolean) {
 
 function Status({ project, pulse }: { project: string; pulse: ReturnType<typeof useProjectPulse> }) {
   if (pulse.loading) return <Skeleton className="h-4 w-40" />;
+  const action = "relative z-10 shrink-0 font-[550] text-ink underline decoration-rule-3 underline-offset-4 hover:decoration-ink";
   return (
     <>
       {pulse.tone === "busy" ? <span className="spinner text-brass-ink" aria-hidden /> : <span className={cn("size-2 shrink-0 rounded-full", toneClass[pulse.tone])} aria-hidden />}
-      <span className={cn("min-w-0 truncate", pulse.tone === "bad" && "text-danger")}>{pulse.words}</span>
-      {pulse.why && (
-        <Link
-          to="/projects/$project/apps/$app"
-          params={{ project, app: pulse.why.app }}
-          className="relative z-10 shrink-0 font-[550] text-ink underline decoration-rule-3 underline-offset-4 hover:decoration-ink"
-        >
-          See why
+      <span className={cn("min-w-0", pulse.tone === "bad" ? "text-danger [overflow-wrap:anywhere]" : "truncate")}>
+        {pulse.words}
+        {pulse.why?.impact && <span className="block text-[0.8125rem] text-ink-2">{pulse.why.impact}</span>}
+      </span>
+      {pulse.why?.deploy ? (
+        <Link to="/projects/$project/apps/$app/deploys/$id" params={{ project, app: pulse.why.app, id: pulse.why.deploy }} className={action}>
+          View deploy
         </Link>
-      )}
+      ) : pulse.why ? (
+        <Link to="/projects/$project/apps/$app" params={{ project, app: pulse.why.app }} className={action}>
+          Check app
+        </Link>
+      ) : pulse.tone === "bad" ? <Link to="/status" className={action}>View health</Link> : null}
       {pulse.retry && (
         <button type="button" onClick={pulse.retry} className="relative z-10 shrink-0 font-[550] text-ink underline decoration-rule-3 underline-offset-4 hover:decoration-ink">
           Retry
@@ -279,9 +284,21 @@ function useOnScreen<T extends Element>() {
   return [ref, on] as const;
 }
 
-function ProjectCard({ project }: { project: string }) {
-  const [ref, onScreen] = useOnScreen<HTMLLIElement>();
+type CardProps = { project: string; onLive: (ready: boolean) => void };
+
+// Reuse the card's production deploy check, including when the list is
+// off-screen. A project record or a preview alone is not a successful deploy.
+function useCardPulse(project: string, onScreen: boolean, onLive: CardProps["onLive"]) {
   const pulse = useProjectPulse(project, onScreen);
+  useEffect(() => {
+    if (pulse.hasLive) onLive(true);
+  }, [onLive, pulse.hasLive]);
+  return pulse;
+}
+
+function ProjectCard({ project, onLive }: CardProps) {
+  const [ref, onScreen] = useOnScreen<HTMLLIElement>();
+  const pulse = useCardPulse(project, onScreen, onLive);
   const preview = usePreview(project, pulse.tone === "ok" && !!pulse.url);
   const home = useProjectHome(project);
   const title = useProjectTitles()(project);
@@ -319,9 +336,9 @@ function ProjectCard({ project }: { project: string }) {
 }
 
 /** One project as a list row, for boxes with many projects. */
-function ProjectRow({ project }: { project: string }) {
+function ProjectRow({ project, onLive }: CardProps) {
   const [ref, onScreen] = useOnScreen<HTMLLIElement>();
-  const pulse = useProjectPulse(project, onScreen);
+  const pulse = useCardPulse(project, onScreen, onLive);
   const home = useProjectHome(project);
   const title = useProjectTitles()(project);
   return (

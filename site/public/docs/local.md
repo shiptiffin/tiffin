@@ -4,6 +4,8 @@
 It needs no account, no card and no server. Use it to see what a box does before you rent
 one, then move the project to a server when it is ready.
 
+Install `minisign` first (`brew install minisign` on macOS or your Linux package manager). [Inspect the installer](https://shiptiffin.com/install.sh) and compare its public key with [the release keys](https://github.com/shiptiffin/tiffin/blob/main/internal/release/keys.go) from a trusted checkout. The installer requires a valid signature and matching SHA-256.
+
 ```bash
 curl -fsSL https://shiptiffin.com/install.sh | sh
 tiffin try
@@ -49,14 +51,7 @@ To add a database, sign-in or a second app, edit `tiffin.config.ts`, run `tiffin
 then `tiffin apply --confirm <hash>`. [Apps and deploys](https://shiptiffin.com/docs/apps.md) and the service guides
 apply to the local box as they do to a server.
 
-Your coding agent can use the local box too:
-
-```bash
-claude mcp add -s user tiffin -- tiffin mcp    # Claude Code
-codex mcp add tiffin -- tiffin mcp             # Codex
-```
-
-`tiffin mcp` finds the box and uses its own agent key, so there is no key to paste.
+To connect an agent, create a project key in **Settings → API keys** and copy its connection command. Start with read and plan. Run `tiffin try` in your own terminal.
 
 ## What the local box can't do
 

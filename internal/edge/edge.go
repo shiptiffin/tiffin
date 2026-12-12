@@ -171,9 +171,11 @@ func VerifyCA(cfg Config) error {
 // edge process restarting.
 type Rendered struct {
 	Config json.RawMessage `json:"config"`
-	// Fallback is Config without the protection layer, loaded when Caddy
-	// refuses Config, so the box stays reachable (see ProtectionStatus).
-	Fallback json.RawMessage `json:"fallback,omitempty"`
+	// Fallback has the same routes with the last accepted protection policy
+	// or baseline limits at first boot. Never load the unprotected fallback
+	// in a snapshot saved by older versions.
+	Fallback          json.RawMessage `json:"fallback,omitempty"`
+	ProtectedFallback bool            `json:"protectedFallback,omitempty"`
 	// Allowed are the hosts that may get a certificate (the ask gate).
 	Allowed []string `json:"allowed,omitempty"`
 	// DNS names the DNS provider of the wildcard certificate's challenge;
@@ -217,30 +219,36 @@ func render(cfg Config) (*rendered, error) {
 	}
 	r := &rendered{cfg: c, prot: c.Protect}
 	protectMu.Lock()
-	src := protectSource
+	src, previous := protectSource, protectLast
 	protectMu.Unlock()
 	if c.Protect == nil && src != nil {
-		if p := src(); p != nil {
-			if err := p.validate(); err != nil {
-				r.prot, r.protErr = nil, fmt.Errorf("edge: protection not applied: %w", err)
-			} else {
-				pc := c
-				pc.Protect = p
-				if r.Config, err = json.Marshal(buildConfig(pc)); err != nil {
-					return nil, err
-				}
-				r.prot = p
-			}
+		if previous == nil {
+			previous = baselineProtection()
 		}
-	}
-	plain, err := json.Marshal(buildConfig(c))
-	if err != nil {
+		pc := c
+		pc.Protect = previous
+		prior, err := json.Marshal(buildConfig(pc))
+		if err != nil {
+			return nil, err
+		}
+		p := src()
+		if p == nil {
+			r.protErr = errors.New("edge: protection settings unavailable")
+		} else if err := p.validate(); err != nil {
+			r.protErr = fmt.Errorf("edge: protection not applied: %w", err)
+		}
+		if r.protErr != nil {
+			r.Config = prior
+		} else {
+			pc.Protect = p
+			if r.Config, err = json.Marshal(buildConfig(pc)); err != nil {
+				return nil, err
+			}
+			r.prot = p
+			r.Fallback, r.ProtectedFallback = prior, true
+		}
+	} else if r.Config, err = json.Marshal(buildConfig(c)); err != nil {
 		return nil, err
-	}
-	if r.Config == nil {
-		r.Config = plain
-	} else {
-		r.Fallback = plain
 	}
 	for h := range c.Allowed() {
 		r.Allowed = append(r.Allowed, h)
@@ -289,9 +297,9 @@ func (r *Rendered) load(ctx context.Context) (fallback, err error) {
 		}
 		providersMu.Unlock()
 	}
-	if err = caddyLoad(r.Config, r.Fallback != nil); err != nil && r.Fallback != nil {
+	if err = caddyLoad(r.Config, true); err != nil && r.ProtectedFallback && r.Fallback != nil {
 		fallback = fmt.Errorf("edge: protection not applied: %w", err)
-		err = caddyLoad(r.Fallback, false)
+		err = caddyLoad(r.Fallback, true)
 	}
 	if err != nil {
 		return nil, err

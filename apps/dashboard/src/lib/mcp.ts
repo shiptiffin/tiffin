@@ -27,11 +27,6 @@ export function codexCommand(key = "<your key>", origin = here()): string[] {
   return [`export TIFFIN_TOKEN=${key}`, `codex mcp add tiffin --url ${origin}/mcp --bearer-token-env-var TIFFIN_TOKEN`];
 }
 
-/**
- * How a new project's page connects an agent. On this computer `tiffin mcp` uses the box's own
- * agent key, so there is nothing to make first; a box on a server needs an API key, sent over HTTP.
- */
 export function agentConnect(origin = here()): { needsKey: boolean; cmd: string; codex: string[] } {
-  if (local(origin)) return { needsKey: false, cmd: "claude mcp add --scope user tiffin -- tiffin mcp", codex: ["codex mcp add tiffin -- tiffin mcp"] };
   return { needsKey: true, cmd: mcpCommand(undefined, origin), codex: codexCommand(undefined, origin) };
 }

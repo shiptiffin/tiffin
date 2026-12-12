@@ -7,6 +7,7 @@ import { sql } from "../early-access-pg";
 import type { BillingPatch, BillingRepo, BoxBilling } from "./billing";
 import type { CheckoutAttempt, CheckoutRepo } from "./checkout";
 import type { OutboxRow, OutboxStore } from "./outbox";
+import type { BackupReport } from "./readiness";
 import type { Call } from "./hetzner";
 
 type Sql = postgres.Sql;
@@ -64,6 +65,9 @@ export type BoxRow = {
   checkout_attempt: CheckoutAttempt | null;
   refunded_at: Date | null;
   founding: boolean;
+  hetzner_server_id: string | null;
+  hetzner_volume_id: string | null;
+  hetzner_firewall_id: string | null;
   server_type: string | null;
   location: string | null;
   ipv4: string | null;
@@ -103,6 +107,7 @@ export type BoxRow = {
   plan_ended_at: Date | null;
   /** The public half of the box's own X25519 key, from its check-ins: off-site credentials are sealed to it. */
   backup_key: string | null;
+  backup_report: BackupReport | null;
   /** Off-site backup credentials the provisioner sealed to backup_key (we can't read them), and when they expire. */
   offsite_sealed: string | null;
   offsite_expires_at: Date | null;
@@ -129,6 +134,7 @@ export type BoxRow = {
 export type InstalledKey = { type: string; fingerprint: string; bits?: number; source: string; added: string };
 
 export type JobRow = {
+  delete_data: boolean;
   id: number;
   box_id: string;
   kind: string;
@@ -188,9 +194,14 @@ export async function enqueue(boxId: string, kind: string, args: Record<string, 
 export async function latestJob(boxId: string, kinds?: string[]): Promise<JobRow | null> {
   const s = db();
   const [j] = kinds
-    ? await s<JobRow[]>`select id, box_id, kind, status, steps, error, created_at, finished_at from cloud_jobs where box_id = ${boxId} and kind = any(${kinds}) order by id desc limit 1`
-    : await s<JobRow[]>`select id, box_id, kind, status, steps, error, created_at, finished_at from cloud_jobs where box_id = ${boxId} order by id desc limit 1`;
+    ? await s<JobRow[]>`select id, box_id, kind, status, steps, error, created_at, finished_at, coalesce(args->'deleteData' = 'true'::jsonb, false) as delete_data from cloud_jobs where box_id = ${boxId} and kind = any(${kinds}) order by id desc limit 1`
+    : await s<JobRow[]>`select id, box_id, kind, status, steps, error, created_at, finished_at, coalesce(args->'deleteData' = 'true'::jsonb, false) as delete_data from cloud_jobs where box_id = ${boxId} order by id desc limit 1`;
   return j ?? null;
+}
+
+export async function verifiedInventory(jobId: number): Promise<boolean> {
+  const [row] = await db()`select 1 from cloud_jobs where id = ${jobId} and kind = 'delete_server' and (checkpoint ? 'verified_inventory' or args->'resume' = 'true'::jsonb)`;
+  return Boolean(row);
 }
 
 export async function jobsBusy(boxId: string): Promise<boolean> {
@@ -236,6 +247,32 @@ export async function retryOutbox(boxId: string, kind: string, key: string): Pro
     where box_id = ${boxId} and kind = ${kind} and key = ${key} and status = 'failed'`;
 }
 
+/**
+ * Use the committed payment event as proof of consent for that subscription.
+ * The worker's durable failure notice catches a setup retried between polls.
+ * A managed upload is confirmed by the sanitized heartbeat's last successful
+ * copy, independently of whether the owner saved their passphrase.
+ * The unique outbox key makes concurrent monitor passes safe.
+ */
+export async function queueMilestones(s: Tx | Sql = db()): Promise<number> {
+  const rows = await s`insert into cloud_outbox (box_id, kind, key)
+    select b.id, milestone.kind, ''
+    from cloud_boxes b
+    join cloud_outbox paid on paid.box_id = b.id and paid.kind = 'checkout_completed'
+      and paid.key = b.stripe_subscription_id and paid.status <> 'dropped'
+    cross join lateral (values
+      ('box_live', b.status = 'active' or b.ready_at >= paid.created_at),
+      ('box_setup_failed', b.status = 'failed' or exists (
+        select 1 from cloud_outbox f where f.box_id = b.id and f.kind = 'setup_failed' and f.created_at >= paid.created_at
+      )),
+      ('first_managed_backup', b.status = 'active' and b.backup_report->>'state' = 'managed'
+        and b.backup_report->>'lastCopyAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$')
+    ) as milestone(kind, confirmed)
+    where b.checkout_attempt->'track' = 'true'::jsonb and milestone.confirmed
+    on conflict (box_id, kind, key) do nothing returning 1`;
+  return rows.length;
+}
+
 export function pgOutbox(): OutboxStore {
   const s = db();
   return {
@@ -244,6 +281,7 @@ export function pgOutbox(): OutboxStore {
         claimed as (update cloud_outbox o set next_attempt_at = now() + interval '10 minutes' from due where o.id = due.id returning o.*)
         select c.id::int as id, c.box_id, c.kind, c.key, c.params, c.attempts, coalesce(b.email, '') as email, b.name, b.last_heartbeat_at, b.extras_paused_at,
           b.kill_reason, b.stripe_subscription_id, b.status as box_status,
+          b.checkout_attempt->'track' = 'true'::jsonb as analytics_allowed,
           b.deleted_at, b.founding, b.first_paid_at, b.refunded_at, b.last_charge_cents, b.last_charge_currency, b.last_charge_at, b.plan_ended_at, b.ssh_keys, b.provider,
           c.created_at from claimed c left join cloud_boxes b on b.id = c.box_id order by c.id`;
     },
@@ -269,12 +307,12 @@ export function pgOutbox(): OutboxStore {
 }
 
 /** Checkout attempts and sessions (checkout.ts). */
-export function pgCheckout(): CheckoutRepo<BoxRow> {
+export function pgCheckout(userId: string): CheckoutRepo<BoxRow> {
   const s = db();
   return {
     locked: (boxId, fn) =>
       s.begin(async (tx) => {
-        const [b] = await tx<BoxRow[]>`select * from cloud_boxes where id = ${boxId} for update`;
+        const [b] = await tx<BoxRow[]>`select * from cloud_boxes where id = ${boxId} and user_id = ${userId} for update`;
         if (!b) throw new Error("no such box");
         return fn(b, async (a) => {
           await tx`update cloud_boxes set checkout_attempt = ${tx.json(a as any)}, updated_at = now() where id = ${boxId}`;
@@ -305,6 +343,7 @@ const toBilling = (b: BillingRow): BoxBilling => ({
   stripeCustomerId: b.stripe_customer_id,
   stripeSubscriptionId: b.stripe_subscription_id,
   founding: b.founding,
+  trackCheckout: b.checkout_attempt?.track === true,
 });
 
 function pgBillingTx(tx: Tx | Sql): BillingRepo {

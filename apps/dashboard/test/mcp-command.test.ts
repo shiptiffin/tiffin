@@ -33,11 +33,11 @@ describe("a new project's Connect your agent", () => {
       codex: ["export TIFFIN_TOKEN=<your key>", "codex mcp add tiffin --url https://dashboard.new-box.shiptiffin.app/mcp --bearer-token-env-var TIFFIN_TOKEN"],
     });
   });
-  test("a box on this computer uses tiffin mcp with the box's own agent key", () => {
+  test("a box on this computer uses tiffin mcp with an explicit project key", () => {
     expect(agentConnect("https://dashboard.tiffin.localhost:8443")).toEqual({
-      needsKey: false,
-      cmd: "claude mcp add --scope user tiffin -- tiffin mcp",
-      codex: ["codex mcp add tiffin -- tiffin mcp"],
+      needsKey: true,
+      cmd: "claude mcp add -e TIFFIN_TOKEN=<your key> --scope user tiffin -- tiffin mcp",
+      codex: ["codex mcp add tiffin --env TIFFIN_TOKEN=<your key> -- tiffin mcp"],
     });
   });
 });

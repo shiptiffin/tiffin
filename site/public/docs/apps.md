@@ -122,11 +122,7 @@ failed build or health check leaves the old version serving.
 - **Previews** sleep when idle and wake on the first request. Preview names may not start
   with `d-`, which is how [each version's own address](#every-versions-own-address)
   starts. Each preview gets its own
-  copy of the project's database (see below); it shares the cache, buckets, secrets and
-  users with production. Mail the app sends itself (through its `SMTP_URL`) is kept in the
-  dev inbox; sign-in mail the box sends for it (verification, magic links, one-time codes,
-  invites) goes out like production's, through the relay when there is one, so it reaches
-  real inboxes (see [Email](https://shiptiffin.com/docs/email.md#previews)). A preview keeps only its latest build (no rollback), and one nobody
+  database branch by default. It contains a copy of production data. Only run trusted code. Preview builds and instances exclude production environment overrides, stored secrets, cache, storage, queue, identity and mail credentials. Use a separate test project with test accounts and credentials for integration testing. A preview keeps only its latest build (no rollback), and one nobody
   requested or deployed to for 7 days is deleted, as if its pull request had closed;
   the next push or deploy builds it again.
 - **Start command:** an app runs its build's start command (package.json `start`); set
@@ -181,14 +177,14 @@ own address. Workers have none.
   earlier versions of a project run at once: opening a third puts the one used longest
   ago to sleep. They run in the project's share of the box, so their memory counts
   against its limits.
-- **Read-only.** An earlier version reads production's data but can't change it:
+- **Limited writes.** Earlier builds get read-only access to managed databases and KV.
   `DATABASE_URL` (and `DIRECT_DATABASE_URL`, `PG*`) use the project's read-only login
   (`p_<project>__read`), so **writes to the database fail** (Postgres says it can't run
   them in a read-only transaction), and the KV credentials (`REDIS_URL` and the REST
-  tokens) use the read-only KV user. `TIFFIN_READ_ONLY=1` tells the app. Its email goes to the dev inbox;
-  no crons, queue deliveries, workflow steps or workers reach it; sign-in pages don't
+  tokens) use the read-only KV user. `TIFFIN_READ_ONLY=1` tells the app. It gets no production SMTP credentials.
+  No crons, queue deliveries, workflow steps or workers reach it; sign-in pages don't
   work there. Its disk folders are its own, made from its image, and go when the version
-  is cleaned up. Everything else (env, secrets, files) is production's: see
+  is cleaned up. Managed file, queue, sign-in and project secrets are withheld. External calls and values already embedded in the image remain possible. See
   [the limits](https://shiptiffin.com/docs/limits.md#deploys-and-changes) for what is not read-only.
 - **Who can open them.** By default only people signed in to this box's dashboard. A
   visitor without the box's cookie for that address goes to the dashboard (`/gate`),
@@ -555,7 +551,7 @@ to the box instead, or connect GitHub.
 ## Deploy from GitHub
 
 Connect the box to GitHub once, and it deploys like Vercel: every push to an app's
-production branch goes live, every pull request gets a preview at its own address (with
+production branch goes live, opted-in pull requests get a preview at their own address (with
 one comment on the pull request, kept up to date), and closing the pull request removes
 the preview.
 
@@ -586,7 +582,7 @@ apps: {
 | `repo` | (required) | `owner/name` on GitHub |
 | `branch` | `"main"` | the production branch: every push to it deploys |
 | `path` | the top | the app's folder in the repository |
-| `previews` | `"same-repo"` | `"same-repo"`: a preview per pull request from a branch of this repository; `"forks"`: forks too; `"off"` |
+| `previews` | `"off"` | `"same-repo"`: a preview per pull request from a branch of this repository; `"forks"`: forks too; `"off"` |
 
 `tiffin pull` writes the block back, so the config round-trips.
 
@@ -610,13 +606,10 @@ or `[skip ci]` deploys nothing. On the app's page: the connected repository and 
 each version's commit (message, author, SHA), **Redeploy** and **Disconnect repo**.
 
 **Security.** Deliveries must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the
-app's webhook secret, compared in constant time); a delivery is handled once (by its
-signed content, so a replay under a new delivery id counts too; one that failed on the box's
-side can be redelivered), and events older than an hour are refused. Each clone uses a fresh token that can only read
+app's webhook secret, compared in constant time); push and pull request deliveries are saved before acknowledgement, deduplicated by their signed contents, and retried on dispatch failures for up to an hour. Git settings shows the queue and its oldest receipt. Each clone uses a fresh token that can only read
 that one repository, handed to git through its environment (never a file or the command
 line) and revoked as soon as the clone is done. **Pull requests from forks are not built**
-unless the app says `previews: "forks"`: a fork's code would run on your box with the
-project's env and secrets.
+unless the app says `previews: "forks"`: fork code still runs on your host and may access production data. Enable previews only for trusted code.
 
 **From the terminal or an agent** (every step is an API operation, so also an MCP tool):
 
@@ -659,7 +652,7 @@ Enterprise Server.
    on GitHub shows a pending, then green, `tiffin/…` check.
 3. Push a commit to the branch: a new version appears on the app's page within seconds of
    the push, with its message and author.
-4. Open a pull request: a preview comment appears, then updates with the address; open it.
+4. With `previews: "same-repo"` enabled, open a pull request: a preview comment appears, then updates with the address; open it.
    Push to the pull request: the same comment updates. Close it: the preview is removed
    and the comment says so.
 5. Settings › Git › Recently lists each delivery; GitHub's app settings › Advanced lists
@@ -829,7 +822,7 @@ Without the adapter's help:
 
 The app also gets `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, made once per app and used at
 build and run time, so Server Actions in a page from the previous release still work
-after a deploy. Previews share it; a duplicated or imported project gets its own. Set
+after a deploy. Each preview, duplicate or import gets a separate key. Set
 the variable (or `NEXT_ADAPTER_PATH`) yourself to use your own. Older Next.js versions
 ignore the adapter and build as before.
 
@@ -914,7 +907,7 @@ starts that output (`node .output/server/index.mjs`, `nuxt start`) is replaced b
 command with `exec`.
 
 - `NUXT_APP_SECRET` (sessions, `deriveSecret`) is made once per app and kept, sealed, the
-  same in every build, instance and preview; set it yourself to use your own.
+  same in each production build and instance. Previews use separate keys.
 - `NITRO_SHUTDOWN_TIMEOUT=25000`, inside the box's 30 seconds.
 - `/_nuxt/` and `/_fonts/` are served by the box for a year, except
   `/_nuxt/builds/latest.json`, which the app polls for new versions and is revalidated.
@@ -991,7 +984,7 @@ What the box gives an Astro server app, besides the env every app gets:
 
 - **`ASTRO_KEY`**, the key Astro encrypts server islands' props with, made once per app
   and kept (sealed) like Next.js's Server Actions key: the same value in every build, every
-  instance and every preview, so a page of one release can still load the server islands
+  production instance, so a page of one release can still load the server islands
   of the next. The app's own `ASTRO_KEY` (env or secret) wins.
 - **`PUBLIC_TIFFIN_URL`**, the app's URL (a preview's own), at build and run time, so
   browser code can read it (`import.meta.env.PUBLIC_TIFFIN_URL`), unless the app sets it.

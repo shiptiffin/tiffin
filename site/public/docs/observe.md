@@ -125,8 +125,8 @@ Rules are checked every 15 seconds. Built in, and editable:
 | `disk-full` | a disk is more than 85% full |
 | `memory-high` | memory is more than 90% used for 5 minutes |
 | `cert-expiring` | an HTTPS certificate expires within 72 hours and has not renewed |
-| `backup-stale` | the newest backup is more than 26 hours old |
-| `offsite-stale` | the newest copy of the backups off the box is more than 26 hours old (silent while copies are off) |
+| `backup-stale` | the newest backup is older than the scheduled interval plus one hour (7 hours by default) |
+| `offsite-stale` | no off-box recovery point within the same limit, including missing managed setup. Silent when you turn copies off |
 | `restore-drill-failed` | the last restore drill, of the local or the off-box copy, failed |
 | `error-spike` | a project's apps report more than 20 errors in 5 minutes |
 | `app-out-of-memory` | a project's apps were stopped for memory more than once in 24 hours (its limit is too small; see [sharing the box](https://shiptiffin.com/docs/concepts.md#sharing-the-box)) |

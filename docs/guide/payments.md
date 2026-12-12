@@ -227,10 +227,7 @@ active organization, not by email.
 
 ## Testing
 
-- **Previews use the project's secrets**, so a preview with a live key takes real
-  money. Each preview gets its own copy of the database unless the project sets
-  `previews: "shared"`; the secrets are shared either way. Use test keys while building.
-- **Sign-in mail from a preview** reaches real users like production's ([previews](auth.md#previews)). Sign in on a preview with an address you own.
+- Preview builds and instances do not receive production secrets. Test payments in a separate project with test keys and synthetic users. A database branch alone can contain production data.
 - **Test a live price** with a 100% promotion code (a coupon that makes the total zero). Checkout then reports `payment_status: "no_payment_required"` and the webhook grants access, which the handler above allows for.
 - **Webhook events go to production**, not to previews. The URL is the box's, so it stays the same when the app's domain changes. To try the handler first, send a test event from Stripe and read it with `tiffin hooks events show <id>`.
 

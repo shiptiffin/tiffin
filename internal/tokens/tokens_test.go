@@ -341,3 +341,26 @@ func TestRedact(t *testing.T) {
 		}
 	}
 }
+
+func TestDeployKeyIsNotAnApplyKey(t *testing.T) {
+	m, owner, _ := setup(t)
+	req := KeyRequest{Name: "ci", Projects: Projects{"shop"}, Access: LevelDeploy, TTL: time.Hour}
+	secret, _, err := m.CreateKey(t.Context(), owner, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := m.Authenticate(t.Context(), secret)
+	if err != nil || p.Access != LevelDeploy || p.Require(ScopeDeploy, "shop") != nil || p.Require(ScopePlan, "shop") != nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if p.BoxAdmin() || p.Require(ScopeDeploy, "other") == nil || p.Require(ScopeApplyReversible, "shop") == nil || p.Authorizer()(&change.Plan{Project: "shop", Risk: change.TierIrreversible}) == nil {
+		t.Fatal("deploy authority exceeded")
+	}
+	if _, _, err := m.CreateKey(t.Context(), p, req); err == nil {
+		t.Fatal("key delegation")
+	}
+	req.Projects = Projects{AllProjects}
+	if _, _, err := m.CreateKey(t.Context(), owner, req); err == nil {
+		t.Fatal("accepted wildcard deploy key")
+	}
+}

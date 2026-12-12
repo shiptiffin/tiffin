@@ -47,37 +47,10 @@ func (m *Module) RoutesLoaded() {
 	}
 }
 
-// PreviewHosts maps the hosts of a project's deployed web app previews to
-// their app. The auth module serves /api/auth on them; a preview's first
-// deploy and its deletion change the runtime's routes, and the route refresh
-// that follows is how it learns.
-func (m *Module) PreviewHosts(ctx context.Context, p *platform.Platform, project string) (map[string]string, error) {
-	r, err := m.rt()
-	if err != nil {
-		return nil, nil
-	}
-	states, err := r.st.allStates(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]string{}
-	for _, st := range states {
-		if st.Project != project || st.Preview == "" || isVersionEnv(st.Preview) || st.Live == "" || st.Stopped {
-			continue // old versions get no sign-in: their database is read-only
-		}
-		spec, err := r.appSpec(ctx, project, st.App)
-		if errors.Is(err, errNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if spec.Role == manifest.RoleWorker {
-			continue
-		}
-		out[previewHost(st.Preview, project, st.App, spec, p.AppsDomain())] = st.App
-	}
-	return out, nil
+// Do not register review hosts with the production identity service.
+// A separate test project can provide its own identity store.
+func (*Module) PreviewHosts(context.Context, *platform.Platform, string) (map[string]string, error) {
+	return nil, nil
 }
 
 // routeConflict is a route two apps claim; the first (by project, app) wins.
@@ -132,6 +105,7 @@ func (r *rt) routes(ctx context.Context) ([]edge.Route, []routeConflict, error) 
 			return
 		}
 		owner[key] = who
+		rt.Project, _, _ = strings.Cut(who, "/")
 		out = append(out, rt)
 		if rt.FileRoot == "" && env != "" {
 			table[rt.Host] = append(table[rt.Host], switchboard.Route{Prefix: rt.PathPrefix, Env: env})

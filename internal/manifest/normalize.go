@@ -40,7 +40,7 @@ var DefaultAuthMethods = []string{AuthEmail, AuthMagicLink}
 //   - an empty resources object is dropped (automatic)
 //   - web apps that set no routes get [<project>] for the main app and
 //     [<project>-<app>] for the others (see MainApp); workers get none
-//   - app git: branch "main", previews "same-repo", path without slashes at the ends
+//   - app git: branch "main", previews "off", path without slashes at the ends
 //   - builder "auto" is stored as absent; builder "static" becomes framework
 //     "static"; dockerfile "Dockerfile" is stored as absent; output and
 //     watch patterns are trimmed (watch keeps its order, without repeats)
@@ -145,7 +145,7 @@ func normalize(m *Manifest, onBox map[string][]string) []string {
 				gc.Branch = DefaultGitBranch
 			}
 			if gc.Previews == "" {
-				gc.Previews = PreviewsSameRepo
+				gc.Previews = PreviewsOff
 			}
 			gc.Path = strings.Trim(gc.Path, "/")
 			if gc.Path == "." {

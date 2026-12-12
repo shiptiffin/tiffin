@@ -40,22 +40,16 @@ Plainly, so you can decide what to trust it with.
   as root: a variable such as `PATH`, `DOCKER_CONFIG` or `LD_PRELOAD` can't reconfigure
   them. Each app's build caches are its own. What a build writes is checked before the
   box uses it (links must stay inside, no FIFOs or devices) and read with size caps.
-  Known gap: Railpack plans on the host (see [limits](https://shiptiffin.com/docs/limits.md#builds)).
+  Railpack uses a separate unprivileged systemd service (see [limits](https://shiptiffin.com/docs/limits.md#builds)).
 - **Only HTTPS leaves a local box,** and only to `127.0.0.1:8443` on your Mac. Postgres,
   Valkey and the rest are not reachable from outside the VM.
 - **API keys** are random 200-bit secrets; only their SHA-256 is stored. Each reaches
-  some projects (or all) with full or read access, and works for 30 days, 90 days (the
-  default), a year, or until revoked. A key is its own credential: the dashboard session
+  named projects or all projects. Choose read, deploy or full access. The dashboard starts with a one-day read key. A key is its own credential: the dashboard session
   that made it can end or expire and the key keeps working, like a GitHub or Vercel
   personal access token. Only a key with full access to all projects (or an owner or
   admin person) can create, list or revoke keys. See [API keys](https://shiptiffin.com/docs/agents.md#api-keys) and
   [Creating API keys in the dashboard](#creating-api-keys-in-the-dashboard).
-- **Agents and destructive changes.** By default, your agent can do what you can.
-  Claude Code asks you before anything destructive (Tiffin marks those tools
-  destructive); Tiffin records everything in History and can undo it. Give agents that
-  run unattended, or that should only touch one project, a narrower key: read access,
-  or only that project. Outside its reach a key gets `403 forbidden`; there is no
-  approval step to get around it. A key for some projects also gets no box-wide reports
+- **Agents and destructive changes.** Give each agent an explicit project key. Use read and plan for inspection, deploy for trusted releases, and grant full access briefly only when necessary. An agent with full access can delete data without a separate person approving the request. Keep owner credentials outside the agent’s operating system account. A key for some projects also gets no box-wide reports
   (the disk breakdown, the box's resources, backups and restore drills), and the
   observe overview, alerts and alert rules show it only its own projects' containers
   and alerts.

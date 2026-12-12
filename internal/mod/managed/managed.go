@@ -51,6 +51,7 @@ import (
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/licence"
+	"github.com/shiptiffin/tiffin/internal/mod/backup"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/sealbox"
 	"github.com/shiptiffin/tiffin/internal/tokens"
@@ -163,7 +164,7 @@ func checkLicence(cfg *platform.ManagedConfig) error {
 	return nil
 }
 
-// Report is what a check-in sends: version and health, whether the owner
+// Report is what a check-in sends: version, health, backup readiness, whether the owner
 // has signed in yet, and (only when the control plane asked) a fresh
 // one-time sign-in link. Nothing else.
 type Report struct {
@@ -178,7 +179,8 @@ type Report struct {
 	Signin  *Signin `json:"signin,omitempty"`
 	// BackupKey is the public half of the box's X25519 key: off-site
 	// credentials are sealed to it.
-	BackupKey string `json:"backupKey,omitempty"`
+	BackupKey string                `json:"backupKey,omitempty"`
+	Offsite   *backup.OffsiteReport `json:"offsite,omitempty"`
 }
 
 // Signin is a one-time owner sign-in link the box made for its hand-off.
@@ -216,6 +218,7 @@ func (m *Module) checkIn(ctx context.Context, p *platform.Platform, cfg *platfor
 		checks = p.Checks(ctx)
 	}
 	r := report(cfg.BoxID, p.Version, time.Since(m.started), checks)
+	r.Offsite = backup.ReportOffsite(ctx, p)
 	if m.key != nil {
 		r.BackupKey = sealbox.KeyText(m.key.PublicKey().Bytes())
 	}

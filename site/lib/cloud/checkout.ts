@@ -21,9 +21,10 @@
 // refused attempt is built again from the current parameters rather than
 // sent again as it was: what Stripe refused once, it refuses every time.
 import { randomBytes } from "node:crypto";
+import { monthlyCents } from "./money";
 import { StripeError } from "./stripe";
 
-export type CheckoutAttempt = { id: string; key: string; params: Record<string, unknown>; at: string };
+export type CheckoutAttempt = { id: string; key: string; params: Record<string, unknown>; at: string; track?: boolean };
 
 export type CheckoutBox = {
   id: string;
@@ -33,7 +34,7 @@ export type CheckoutBox = {
 };
 
 /** A hosted session has a url; an embedded one (ui_mode embedded_page) has a client_secret and no url. */
-export type Session = { id: string; url?: string | null; client_secret?: string | null; expires_at?: number };
+export type Session = { id: string; amount_subtotal?: number; total_details?: { amount_discount?: number }; currency?: string; url?: string | null; client_secret?: string | null; expires_at?: number };
 
 /**
  * Where the customer pays. Hosted: Stripe's own page, reached by a redirect
@@ -44,7 +45,7 @@ export type CheckoutMode = "hosted" | "embedded";
 export const modeOf = (params: Record<string, unknown> | undefined): CheckoutMode => (params?.ui_mode === "embedded_page" ? "embedded" : "hosted");
 
 /** What the browser needs to show the session: the url to go to (hosted) or the client secret to mount (embedded). */
-export type CheckoutHandle = { url: string | null; clientSecret: string | null };
+export type CheckoutHandle = { url: string | null; clientSecret: string | null; founding?: boolean };
 
 export interface CheckoutRepo<B extends CheckoutBox = CheckoutBox> {
   /** Runs fn under the box's row lock; what save writes is committed when fn returns, before Stripe is called. */
@@ -106,25 +107,42 @@ export async function checkoutHandle<B extends CheckoutBox>(
   mode: CheckoutMode,
   build: (b: B) => Promise<{ params: Record<string, unknown>; discounted: boolean }>,
   now: () => Date = () => new Date(),
+  options: { check?: (b: B) => void; track?: boolean } = {},
 ): Promise<CheckoutHandle> {
   // The expiry is fixed here, when the attempt is made, and saved with it.
   const expiring = (params: Record<string, unknown>) => ({ ...params, expires_at: Math.floor(now().getTime() / 1000) + CHECKOUT_TTL_SECONDS });
-  // A new attempt, saved: the given parameters, or (null) built again now.
-  const fresh = async (params: Record<string, unknown> | null) =>
+  // Stripe runs outside the lock. Concurrent refusals of one request must
+  // converge on one replacement key, even if the first tab already paid.
+  const fresh = async (refusedId: string, params: Record<string, unknown> | null) =>
     repo.locked(boxId, async (b, save) => {
+      options.check?.(b);
+      const current = b.checkout_attempt;
+      if (!current || modeOf(current.params) !== mode) throw new Error("Checkout changed in another tab. Reload to continue.");
+      const track = current.track === true && options.track !== false;
+      if (current.id !== refusedId) {
+        if (!attemptUsable(current, now())) throw new Error("Checkout expired in another tab. Reload to continue.");
+        if (current.track && !track) await save({ ...current, track });
+        return current;
+      }
       const id = randomBytes(9).toString("base64url");
-      const a: CheckoutAttempt = { id, key: `checkout:${boxId}:${id}`, params: expiring(params ?? (await build(b)).params), at: now().toISOString() };
+      const a: CheckoutAttempt = { id, track, key: `checkout:${boxId}:${id}`, params: expiring(params ?? (await build(b)).params), at: now().toISOString() };
       await save(a);
       return a;
     });
   type First = { url: string } | { attempt: CheckoutAttempt; discounted: boolean };
   const first = await repo.locked<First>(boxId, async (b, save) => {
+    options.check?.(b);
     const sameMode = modeOf(b.checkout_attempt?.params) === mode;
+    // A later opt-out also applies to an already open checkout. Only change the
+    // local analytics flag, leaving the Stripe request and its key untouched.
+    if (sameMode && options.track === false && b.checkout_attempt?.track) {
+      await save({ ...b.checkout_attempt, track: false });
+    }
     if (mode === "hosted" && sameMode && reusableCheckout(b, now())) return { url: b.checkout_url! };
     if (sameMode && attemptUsable(b.checkout_attempt, now())) return { attempt: b.checkout_attempt, discounted: Array.isArray(b.checkout_attempt.params.discounts) };
     const { params, discounted } = await build(b);
     const id = randomBytes(9).toString("base64url");
-    const a: CheckoutAttempt = { id, key: `checkout:${b.id}:${id}`, params: expiring(params), at: now().toISOString() };
+    const a: CheckoutAttempt = { id, track: options.track === true, key: `checkout:${b.id}:${id}`, params: expiring(params), at: now().toISOString() };
     await save(a);
     return { attempt: a, discounted };
   });
@@ -134,20 +152,31 @@ export async function checkoutHandle<B extends CheckoutBox>(
   try {
     cs = await stripe.createCheckout(attempt.params, attempt.key);
   } catch (e) {
+    if (!refusedRequest(e)) throw e; // outages and ambiguous outcomes must keep the original key
     if (first.discounted && couponProblem(e)) {
       // The founding coupon ran out between the check and the session: full price.
       const { discounts: _, ...params } = attempt.params;
-      attempt = await fresh(params);
-    } else if (refusedRequest(e)) {
+      attempt = await fresh(attempt.id, params);
+    } else {
       // The saved request never ran at Stripe (it would have answered with
       // its cached result), so no session exists for it: built again from
       // the current parameters, with a fresh expiry.
-      attempt = await fresh(null);
-    } else throw e; // an outage or a lost answer: the next try sends the same request
+      attempt = await fresh(attempt.id, null);
+    }
     cs = await stripe.createCheckout(attempt.params, attempt.key);
   }
   const expires = new Date((cs.expires_at ?? Number(attempt.params.expires_at)) * 1000);
   await repo.saveSession(boxId, attempt.id, cs, expires);
   if (mode === "embedded" ? !cs.client_secret : !cs.url) throw new Error(`Stripe made a ${mode} Checkout session without its ${mode === "embedded" ? "client secret" : "url"}`);
-  return { url: cs.url ?? null, clientSecret: cs.client_secret ?? null };
+  if (mode === "embedded") {
+    // The offer beside the form must describe this very session, including retries
+    // where the last founding coupon was taken. Stripe displays tax at payment.
+    const discount = cs.total_details?.amount_discount;
+    const foundingDiscount = monthlyCents(false) - monthlyCents(true);
+    if (cs.currency !== "usd" || cs.amount_subtotal !== monthlyCents(false) || (discount !== 0 && (discount !== foundingDiscount || !Array.isArray(attempt.params.discounts)))) {
+      throw new Error("Unexpected monthly amount in the payment session");
+    }
+    return { url: null, clientSecret: cs.client_secret!, founding: discount === foundingDiscount };
+  }
+  return { url: cs.url ?? null, clientSecret: null };
 }

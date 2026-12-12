@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Link from "next/link";
 import { ENTITY, jsonLd, pageMeta } from "@/lib/meta";
-import { regionalServers, regionalTotals } from "@/lib/regional-pricing";
+import { regionalServers } from "@/lib/regional-pricing";
 import { AgentSetup } from "./agent-setup";
 import { Art } from "./art";
 import { WatchDeploy } from "./watch-deploy";
@@ -55,8 +55,7 @@ function BoxDrawing() {
         <li className="tier tier-room">Room for the next one</li>
       </ol>
       <figcaption id="tin-caption" className="tin-caption">
-        Each project is a tier with the limit you give it. One that hits its limit is held there; the rest keep
-        running.
+        Projects share spare capacity. Set a budget for each busy app and check Usage to see when it reaches its limit.
       </figcaption>
     </figure>
   );
@@ -65,7 +64,7 @@ function BoxDrawing() {
 /* What's in the box: the plain name, then what it is underneath. */
 const PARTS = [
   ["Apps", "Next.js first, Hono, FastAPI and more", "Deploy from GitHub or with git push. Every deploy keeps its own address, and rolling back takes one step."],
-  ["Previews", "One per pull request", "Each pull request gets its own address and its own copy of the database."],
+  ["Previews", "Opt in for trusted branches", "Each preview gets its own address and a database branch by default."],
   ["Database", "Postgres 18", "One for each project, behind a connection pooler, with branches made in milliseconds."],
   ["KV", "Redis-compatible", "For caches, sessions, rate limits and counters."],
   ["Files", "S3-compatible", "Private or public buckets, with image resizing."],
@@ -135,10 +134,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "What happens when one project gets busy?",
     a: (
       <p>
-        Without a limit, it grows into what the box has free, and slows down rather than failing when the box is
-        busy. With a limit, it&rsquo;s held at it: its apps, database, cache and builds. Either way the other
-        projects keep running, the bills stay the same, and the project&rsquo;s Usage page shows when a limit held
-        it back. When the box itself is full, move to a bigger server in a click.
+        Projects can use spare capacity. Set CPU and memory budgets for busy projects and check Usage to see what reached a limit. The disk and network are shared, so heavy use can slow other apps. Our fee stays flat. Your provider can charge for extra capacity or bandwidth.
       </p>
     ),
   },
@@ -282,22 +278,25 @@ export default function Home() {
         <div className="wrap bb-inner">
           <div className="bb-copy">
             <h1 id="bb-title" className="bb-title">
-              Deploy all your apps on one server <span className="hero-mark">you own</span>.
+              Ship your next app on a server <span className="hero-mark">you own</span>.
             </h1>
             <p className="bb-lede">
-              Push from GitHub. Give each project its own Postgres database and resource budget.
-              ShipTiffin keeps the server updated, monitored and backed up, at any provider.
+              Push from GitHub. Get Postgres, sign-in, jobs and analytics in one dashboard.
+              We handle updates, monitoring and encrypted backups for $19 a month per server, plus your provider’s bill.
             </p>
             <div className="actions bb-actions">
               <Link className="btn btn-primary" href="/start">
                 Set up a managed server
               </Link>
+              <Link className="btn btn-quiet" href="#ways">Try free on Mac</Link>
               <WatchDeploy />
             </div>
             <p className="bb-fine">
-              With a 4 GB Hetzner server, the standard plan costs {regionalTotals} before tax.{" "}
-              <Link href="/pricing#servers">See server sizes</Link>,{" "}
-              <Link href="#ways">try it free on your Mac</Link> or <Link href="/open-source">self-host for free</Link>.
+              Bring Ubuntu or create a server at Hetzner.{" "}
+              <Link href="/pricing#servers">Compare total costs</Link> or <Link href="/open-source">self-host for free</Link>.
+            </p>
+            <p className="bb-evidence">
+              <Link href="/guides/how-many-apps-on-an-8gb-vps">How we fit 35 projects on 8 GB · 23 running containers</Link>
             </p>
           </div>
           <div className="bb-stage">

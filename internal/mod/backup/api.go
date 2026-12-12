@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -219,14 +220,26 @@ func (*Module) RegisterAPI(a huma.API, p *platform.Platform) {
 		if err != nil {
 			return nil, api.NewProblem(422, "validation", err.Error())
 		}
+		if at != nil && !slices.Contains(targets, TargetPostgres) {
+			return nil, api.NewProblem(422, "validation", "a point-in-time restore requires Postgres as a target")
+		}
 		if err := checkTargets(ctx, p, targets); err != nil {
 			return nil, api.NewProblem(422, "validation", err.Error())
+		}
+		if rec != nil {
+			if _, err := checkOffsiteSource(ctx, p, rec, targets); err != nil {
+				return nil, api.NewProblem(409, "precondition", err.Error())
+			}
 		}
 		preview, err := Preview(ctx, p, b, from, targets, at)
 		if err != nil {
 			return nil, err
 		}
-		if err := datakit.RequireConfirm(in.Body.Confirm, preview.Key(), preview); err != nil {
+		key := preview.Key()
+		if rec != nil {
+			key = []any{key, rec.destination, rec.systemID, b.Offsite.PostgresLabel}
+		}
+		if err := datakit.RequireConfirm(in.Body.Confirm, key, preview); err != nil {
 			return nil, err
 		}
 		audit := map[string]any{"session": pr.Session, "targets": targets, "from": from}
@@ -306,7 +319,7 @@ func (*Module) RegisterAPI(a huma.API, p *platform.Platform) {
 		if v := in.Body.DrillEveryDays; v != nil {
 			s.DrillEveryDays = *v
 		}
-		raw, _ := json.Marshal(s)
+		raw, _ := json.Marshal(savedSchedule{BackupSchedule: s, Version: 1})
 		if err := p.DB.KVPut(ctx, nsMeta, "schedule", raw); err != nil {
 			return nil, err
 		}

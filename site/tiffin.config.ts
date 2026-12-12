@@ -6,13 +6,14 @@ import { defineConfig } from "@shiptiffin/sdk";
 // - web: the Next.js site (home, sign-up list, privacy, terms) and the customer
 //   pages (/start, /account, /sign-in, /managed, /abuse, /admin) with their API:
 //   Stripe Checkout and webhooks, the Hetzner key check, managed boxes'
-//   check-ins, the monitor cron.
+//   check-ins, and signed fallback timers.
+// - operations: a separately supervised monitor and billing/mail worker.
 //
 // The worker that touches infrastructure is a separate project, "provisioner"
 // (cmd/tiffin-provisioner/tiffin.config.ts), so the Cloudflare token, the licence
 // signing key and the key that opens customers' Hetzner tokens never reach
 // this app. The website's Postgres holds the cloud_* tables; the worker
-// reaches it with this project's DATABASE_URL as its CONTROL_DATABASE_URL.
+// uses CONTROL_DATABASE_URL. See cmd/tiffin-provisioner/README.md for restricted access.
 // Mail goes through the box; accounts use the box's sign-in (services.auth).
 // Previews are off: a pull request's code would get this project's secrets.
 //
@@ -38,6 +39,13 @@ export default defineConfig({
       git: { repo: "shiptiffin/tiffin", branch: "main", path: "site", previews: "off" },
       watch: ["site/**"],
     },
+    operations: {
+      role: "worker",
+      builder: "dockerfile",
+      dockerfile: "control.Dockerfile",
+      git: { repo: "shiptiffin/tiffin", branch: "main", path: "site", previews: "off" },
+      watch: ["site/control*", "site/lib/cloud/**", "site/lib/early-access*.ts", "site/lib/form.ts", "site/emails/**", "site/package.json", "site/bun.lock", "site/vendor/**", "site/tsconfig.json"],
+    },
   },
   services: {
     auth: { methods: ["magic-link", "google", "github"], organizations: false },
@@ -50,6 +58,7 @@ export default defineConfig({
   // The name the sign-in emails and pages use (else the project name, "website").
   env: { APP_NAME: "ShipTiffin" },
   crons: {
+    outbox: { schedule: "*/2 * * * *", app: "web", path: "/api/cron/outbox", timeoutSeconds: 120 },
     monitor: { schedule: "*/5 * * * *", app: "web", path: "/api/cron/monitor", timeoutSeconds: 120 },
   },
   domains: { "shiptiffin.com": { www: "redirect" } },

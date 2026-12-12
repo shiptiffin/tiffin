@@ -164,7 +164,7 @@
 
 /* ---------- the motion ----------
    Packed is the default above. Everything here runs once, on load, and ends packed. */
-@media (prefers-reduced-motion: no-preference) {
+@media (prefers-reduced-motion: no-preference) and (min-width: 721px) {
   /* Parts: off screen on every side, peek in at the edges, then rush in and hit their tier. */
   .ht-peek {
     animation: ht-peek 240ms cubic-bezier(0.2, 0.7, 0.3, 1) both;

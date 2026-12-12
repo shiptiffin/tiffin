@@ -107,26 +107,6 @@ func (r *rt) previewBranch(ctx context.Context, project, preview string) string 
 	return previewBranchName(preview)
 }
 
-// useBranch points env's database variables at branch: each one that still
-// has the box's value for the main database (the app's own env and
-// secrets win) gets the branch's.
-func (r *rt) useBranch(ctx context.Context, project, branch string, env map[string]string) error {
-	main, err := postgres.ConnEnv(ctx, r.p, project, "", false)
-	if err != nil {
-		return err
-	}
-	br, err := postgres.ConnEnv(ctx, r.p, project, branch, false)
-	if err != nil {
-		return err
-	}
-	for k, v := range br {
-		if env[k] == main[k] {
-			env[k] = v
-		}
-	}
-	return nil
-}
-
 // ensurePreviewBranch makes a preview's database branch on its first
 // deploy. It returns the branch, or "" when the preview uses production's
 // database.

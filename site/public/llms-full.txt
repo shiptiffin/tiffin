@@ -49,9 +49,9 @@ C. Self-hosted: free. You make the box with the tiffin CLI in my Hetzner account
 
 A. Try it on this computer
 1. [You] Get the tiffin CLI (below) and check it with tiffin version
-2. [You] Run tiffin try. It makes a starter site in ./hello-tiffin (or the name I give), deploys it and opens the dashboard. Its last lines give the site's address, the dashboard's address and the project's folder. If it says Lima is missing, ask me first, then run tiffin try --yes only if I say yes.
+2. [Me] Run tiffin try in my terminal. It makes a starter site in ./hello-tiffin (or the name I give), deploys it and opens the dashboard. Its last lines give the site's address, the dashboard's address and the project's folder. If it says Lima is missing, explain the dependency so I can choose whether to install it.
 3. [Me] If macOS asks for my password, type it into that macOS dialog myself. It adds the box's certificate to my login keychain, so browsers trust the box. Never type it into the chat.
-4. [You] Connect the agent to the local box: claude mcp add -s user tiffin -- tiffin mcp (Codex: codex mcp add tiffin -- tiffin mcp). It uses the box's own agent key, so there is no key to paste.
+4. [Me] In Settings → API keys, create a project key and run the connection command privately.
 5. [You] Work on the project in its folder with the steps under "Then, for each app" below. The local box is for trying Tiffin. Custom domains do not work on it.
 6. When I am ready for a real server, follow B or C below to make that box, then run tiffin projects move <project> --from local --to <the new box's name>.
 
@@ -61,28 +61,27 @@ B. Managed
 3. [Me, you may advise] Pick a name, server size and location from the available options. Add an SSH public key or choose Continue without SSH. Select Continue to payment.
 4. [Me] Review both monthly charges: the ShipTiffin subscription and the server price billed by Hetzner. Pay with Stripe on this page and keep it open. Payment starts setup automatically, which takes about five minutes.
 5. [Me] Click Open your dashboard (it signs me in once), then add a passkey in the dashboard's Settings (on a Mac the page is called Touch ID / Face ID). From then on I sign in on the box itself.
-6. [Me] In Settings › API keys, create a key named for the agent. For one app, create the project in the dashboard if needed, then select that project and Full access. If I want the agent to create and manage projects across the box, explain that All projects with Full access gives it box admin access and let me choose.
+6. [Me] In Settings › API keys, create a key named for the agent. For one app, create the project in the dashboard if needed, then select that project and Read & plan. Choose Deploy to release trusted updates. If I want the agent to create and manage projects across the box, explain that All projects with Full access gives it box admin access and let me choose.
 7. [Me] Set TIFFIN_TOKEN locally to that key and TIFFIN_URL to https://dashboard.<name>.shiptiffin.app. Configure my client on my computer:
    - Claude Code: run claude mcp add -s user --transport http tiffin "$TIFFIN_URL/mcp" --header "Authorization: Bearer $TIFFIN_TOKEN" in my terminal.
    - Codex: run codex mcp add tiffin --url "$TIFFIN_URL/mcp" --bearer-token-env-var TIFFIN_TOKEN. Launch Codex with TIFFIN_TOKEN in its environment.
    - Cursor: in ~/.cursor/mcp.json use {"mcpServers": {"tiffin": {"url": "https://dashboard.<name>.shiptiffin.app/mcp", "headers": {"Authorization": "Bearer ${env:TIFFIN_TOKEN}"}}}}. Launch Cursor with TIFFIN_TOKEN in its environment.
    Reload the MCP connection or restart the client and tell you when it is ready.
 8. [You] Verify the MCP connection with whoami and status. For CLI deploys, get the CLI (below) and run tiffin whoami in an environment with TIFFIN_URL and TIFFIN_TOKEN set.
-On a server I already have (any provider, Ubuntu 26.04 or 24.04, a public IPv4 address, ports 80 and 443 open, SSH for me), steps 2 to 4 change. [Me] On /start choose "On a server you already have", pick a name and pay. The page shows a tiffin go-live command with a one-time code that works for an hour. [You] Get the tiffin CLI (below), then run that command with my server in place of root@YOUR_SERVER_IP. It installs Tiffin over my SSH connection and prints a one-time sign-in link for step 5. After it, tiffin mcp works on this computer as in C6, so steps 6 and 7 are optional.
+On a server I already have (any provider, Ubuntu 26.04 or 24.04, a public IPv4 address, ports 80 and 443 open, SSH for me), steps 2 to 4 change. [Me] On /start choose "On a server you already have", pick a name and pay. The page shows a tiffin go-live command with a one-time code that works for an hour. [Me] Get the tiffin CLI (below), then run that command with my server in place of root@YOUR_SERVER_IP. It installs Tiffin over my SSH connection and prints a one-time sign-in link for step 5. Complete steps 6 and 7 before connecting the agent.
 
 C. Self-hosted on Hetzner
 1. [You] Get the tiffin CLI (below) and check it with tiffin version
 2. [Me] Make a Hetzner project and a Read & Write API token as in B2, save the token in a file only I can read (for example ~/.config/tiffin/hcloud-token, chmod 600), and tell you the path, not the token.
-3. [You] Run: tiffin up --provider hetzner --name <name> --token-file <path> --dry-run
+3. [Me] Run: tiffin up --provider hetzner --name <name> --token-file <path> --dry-run
    Show me the server, its volume and the monthly price. [Me] Say yes, or ask for another size.
-4. [You] Run the same command without --dry-run. It takes a few minutes. Until the box has a domain, the dashboard is at https://dashboard.<server IP, dots as dashes>.sslip.io
-5. [You] Give me the one-time sign-in link tiffin up printed (tiffin login makes a new one). [Me] Open it, and add a passkey in the dashboard's Settings.
-6. [You] Run: claude mcp add -s user tiffin -- tiffin mcp (Codex: codex mcp add tiffin -- tiffin mcp)
-   It uses the box's own agent key, so there is no key to paste.
+4. [Me] Run the same command without --dry-run. It takes a few minutes. Until the box has a domain, the dashboard is at https://dashboard.<server IP, dots as dashes>.sslip.io
+5. [Me] Open the one-time sign-in link from my terminal and add a passkey.
+6. [Me] Create a project key in Settings → API keys and run its connection command privately.
 On any other Ubuntu 26.04 (or 24.04) server I can SSH into, use tiffin up --provider ssh --name <name> --host root@<ip> instead of steps 2 to 4 (read tiffin up --help first).
 
 The tiffin CLI
-- macOS or Linux (Windows: inside WSL): run curl -fsSL https://shiptiffin.com/install.sh | sh
+- macOS or Linux (Windows: inside WSL): install minisign first and inspect the installer, then run curl -fsSL https://shiptiffin.com/install.sh | sh
   It downloads the build for this computer from the signed release list, checks its sha256, and installs tiffin to /usr/local/bin or ~/.local/bin (it says if that needs adding to PATH).
 - tiffin up puts the Linux build of tiffin on the server by itself (it downloads it from the signed release list and checks it). --binary <file> picks one by hand.
 
@@ -110,9 +109,7 @@ When you're done, tell me what you set up, the addresses, and anything still wai
 | Connect GitHub | GitHub asks you to confirm in a browser. |
 | DNS records at your registrar, a mail provider's key | They need your login at that provider. |
 
-Everything else (connecting, projects, deploys, secrets, domains on the box, email
-settings, backups) the agent can do with its key. Each change is planned first and
-recorded, and most can be undone; your agent's client asks you before destructive tools run. See
+The agent can only act within its key’s permissions. Run owner setup, cross-box moves and any changes outside that scope yourself. See
 [working with agents](https://shiptiffin.com/docs/agents.md).
 
 ## Connecting an agent
@@ -148,8 +145,7 @@ VS Code (`.vscode/mcp.json`), which asks for the key once:
 }
 ```
 
-On the computer where you ran `tiffin up`, `claude mcp add -s user tiffin -- tiffin mcp` (or
-`codex mcp add tiffin -- tiffin mcp`) is enough: `tiffin mcp` finds the box and uses its own agent key. `/mcp?tools=all` lists every
+Local and remote agents require an explicit API key. `/mcp?tools=all` lists every
 operation as its own tool instead of the core set plus `run`.
 
 The CLI talks to any box with `TIFFIN_URL` (the dashboard address) and `TIFFIN_TOKEN` (the
@@ -162,7 +158,7 @@ One binary is the CLI, the MCP server and the box itself.
 - **macOS and Linux** (Windows: inside [WSL](https://learn.microsoft.com/windows/wsl/install)):
   `curl -fsSL https://shiptiffin.com/install.sh | sh`. It picks the build for your computer
   from [the signed release list](https://releases.shiptiffin.com/stable/manifest.json), checks
-  its sha256 (and the list's signature when `minisign` is installed), and installs `tiffin` to
+  its sha256 and requires a valid `minisign` signature, and installs `tiffin` to
   `/usr/local/bin` or `~/.local/bin`.
 - **The server's build.** `tiffin up` puts the Linux build on the server by itself: the
   binary running (on Linux, same CPU), a `tiffin-linux-<arch>` next to it, one it builds
@@ -193,6 +189,8 @@ Source: https://shiptiffin.com/docs/local.md
 `tiffin try` runs a full Tiffin box on your own computer and deploys a starter site to it.
 It needs no account, no card and no server. Use it to see what a box does before you rent
 one, then move the project to a server when it is ready.
+
+Install `minisign` first (`brew install minisign` on macOS or your Linux package manager). [Inspect the installer](https://shiptiffin.com/install.sh) and compare its public key with [the release keys](https://github.com/shiptiffin/tiffin/blob/main/internal/release/keys.go) from a trusted checkout. The installer requires a valid signature and matching SHA-256.
 
 ```bash
 curl -fsSL https://shiptiffin.com/install.sh | sh
@@ -239,14 +237,7 @@ To add a database, sign-in or a second app, edit `tiffin.config.ts`, run `tiffin
 then `tiffin apply --confirm <hash>`. [Apps and deploys](https://shiptiffin.com/docs/apps.md) and the service guides
 apply to the local box as they do to a server.
 
-Your coding agent can use the local box too:
-
-```bash
-claude mcp add -s user tiffin -- tiffin mcp    # Claude Code
-codex mcp add tiffin -- tiffin mcp             # Codex
-```
-
-`tiffin mcp` finds the box and uses its own agent key, so there is no key to paste.
+To connect an agent, create a project key in **Settings → API keys** and copy its connection command. Start with read and plan. Run `tiffin try` in your own terminal.
 
 ## What the local box can't do
 
@@ -306,6 +297,8 @@ A box is one Linux server you own, with Tiffin and every service on it.
 Pick one way. To try Tiffin first, use this computer: a box on a server is for real apps.
 
 ### On this computer, to try it (free)
+
+Install `minisign` first (`brew install minisign` on macOS or your Linux package manager). [Inspect the installer](https://shiptiffin.com/install.sh) and compare its public key with [the release keys](https://github.com/shiptiffin/tiffin/blob/main/internal/release/keys.go) from a trusted checkout. The installer requires a valid signature and matching SHA-256.
 
 ```bash
 curl -fsSL https://shiptiffin.com/install.sh | sh
@@ -387,21 +380,12 @@ Until a box has a domain of its own, a self-hosted box answers at
 
 ### A box you made with `tiffin up`
 
-Nothing to do. The computer that ran `tiffin up` remembers the box (in `~/.tiffin`) and
-every `tiffin` command talks to it. Check with `tiffin whoami`. Connect Claude Code:
-
-```bash
-claude mcp add -s user tiffin -- tiffin mcp
-```
-
-`tiffin mcp` uses the box's own agent key, so there is no key to paste. `-s user` makes
-it work in every folder; without it, Claude Code adds the server for the current folder
-only.
+The computer remembers the box. Run `tiffin whoami` in your own terminal to check. For an agent, open Settings → API keys, select a project and use the connection command shown with the key.
 
 ### A managed box, or a box from another computer
 
 Make an API key in the dashboard: **Settings › API keys → Create key**. For your own use,
-pick All projects and Full access (or one project, to keep it narrower). The key is shown
+select a project and choose only the access you need. The key is shown
 once. There is no saved login for a box you didn't make with `tiffin up`: the CLI reads
 the box's address and the key from two environment variables. Then install the CLI
 and point it at the box:
@@ -413,7 +397,7 @@ export TIFFIN_TOKEN=<key>
 tiffin whoami                                               # shows the key's name
 ```
 
-Put the two `export` lines in your shell profile (`~/.zshrc` or `~/.bashrc`) to keep them.
+Keep credentials outside shared shell profiles and agent transcripts.
 
 For your coding agent, make a second key named after it (for example `claude-code`). The
 dialog that shows a new key also shows the Claude Code line for your box:
@@ -425,11 +409,7 @@ claude mcp add -s user --transport http tiffin https://dashboard.<name>.shiptiff
 
 Codex, Cursor and VS Code: see [connecting an agent](https://shiptiffin.com/docs/agent-onboarding.md#connecting-an-agent).
 
-Each agent should have its own key, so History shows who did what. A key with full access
-to all projects can do what you can. Claude Code asks you before it runs anything
-destructive (deleting a database, say) unless you've allowed that tool, and most changes
-can be undone. For an agent that should only touch one project, or only read, make a
-narrower key: `tiffin tokens create --name ci --projects shop --access read`.
+Give each agent a separate key. Start with read and plan, or deploy access for trusted code. Full access across all projects includes box administration. [Check existing keys when upgrading](https://shiptiffin.com/docs/agents.md#api-keys).
 
 ## 3. Ship your first project
 
@@ -837,8 +817,7 @@ for seven days.
   in with a one-time link or a passkey.
 - **Agents, scripts and CI** use **API keys**. A key reaches some projects (`all`,
   which includes projects created later, or a list) with **full** access (read, plan
-  and apply any change, deleting data included) or **read** access (read and plan
-  only). It can expire after 30 or 90 days, or never.
+  and apply any change, deleting data included), **deploy** for releases to existing apps in named projects, or **read** for inspection and planning. Choose an expiry in Settings.
 - A key with full access to all projects is the box admin: it also manages keys,
   people and exports. No other key can manage keys.
 - Outside its reach a key gets `403 forbidden` with a plain reason ("this key is read
@@ -861,7 +840,7 @@ To have an agent set ShipTiffin up from nothing, give it the prompt in
 [set up ShipTiffin with your agent](https://shiptiffin.com/docs/agent-onboarding.md).
 
 ```bash
-claude mcp add -s user tiffin -- tiffin mcp    # stdio, on the computer that ran tiffin up: uses the box's agent key
+claude mcp add -e TIFFIN_TOKEN="$TIFFIN_TOKEN" -s user tiffin -- tiffin mcp
 claude mcp add -s user --transport http tiffin https://dashboard.<box domain>/mcp \
   --header "Authorization: Bearer <key>"       # any box (a ShipTiffin box too), nothing to install
 ```
@@ -883,10 +862,7 @@ explain that calling without a confirm hash only returns the plan.
 
 ## How it stays safe
 
-By default, your agent can do what you can. Claude Code asks you before anything
-destructive runs (unless you've allowed that tool); Tiffin records every change in
-History (who, which session, why) and can undo most of them. There is no second approval
-step on top: the plan's hash proves the plan was read, not that a person approved it.
+Create a separate key for each agent in **Settings → API keys**. Choose the project and start with read and plan access. MCP and detected agent shells require an explicit `TIFFIN_TOKEN`. A plan hash confirms the plan contents. It does not prove a person approved the change. Some changes cannot be undone.
 
 - Every change is plan, then apply with the plan's hash, so nothing is applied blind.
 - Irreversible steps (dropping a database or bucket) are marked as such in the plan,
@@ -903,23 +879,19 @@ A key has:
 
 - **projects**: `all` (every project, including ones created later) or a list, e.g.
   `shop, blog`;
-- **access**: `full` (read, plan and apply any change, deleting data included) or
-  `read` (read and plan only);
-- an expiry: 1, 30, 90 (the default) or 365 days, or never (`0`). A key made in the
-  dashboard keeps working after you sign out; one made by another key never outlives it.
+- **access** can be `read` (read and plan), `deploy` (also upload code and redeploy existing apps in named projects) or `full` (including deletion). Code you deploy can use the app’s credentials and data. Only grant deploy access to trusted code.
+- **expiry** can be one hour, 1, 30, 90 or 365 days, or never. The dashboard initially selects one day and switches to one hour for full access. The API defaults to 90 days. Deploy keys must expire. A key continues working after sign-out and cannot outlive a parent key.
 
 ```bash
-tiffin tokens create --name ci --projects shop --access full --expires-in-days 365
-tiffin tokens create --name dashboards --projects all --access read --expires-in-days 0
+tiffin tokens create --name ci --projects shop --access deploy --expires-in-days 1
+tiffin tokens create --name maintenance --projects shop --access full --expires-in-hours 1
 tiffin tokens list
 tiffin tokens revoke <id>
 ```
 
-The key `tiffin up` makes for `tiffin mcp` has full access to all projects: it is your
-own agent. Give anything that should only touch one project (an unattended cloud agent,
-a teammate's agent, CI) a narrower key, and an [always-on agent](https://shiptiffin.com/docs/always-on-agents.md#security)
-a read-only one. A key with full access to all projects is the
-box admin: it also manages keys, people and exports. No other key can manage keys.
+**Upgrading an existing box.** Older versions could create powerful agent keys automatically. The new CLI ignores saved agent credentials. Revoke unused `claude-code` and `local-agent` keys in Settings, then connect each client with its own key. Previously issued keys remain valid until revoked or expired. Only grant full access to all projects to a box administrator. It permits exports and creating other keys.
+
+Keep owner credentials and SSH access outside the agent’s OS account. Shell detection is a convenience, not a security boundary. Run setup and cross-box moves in your own terminal.
 
 Outside its reach, a call fails with `403 forbidden`, a plain reason ("this key is read
 only", "this key can only reach shop") and a hint. `tiffin whoami` shows the key's
@@ -928,7 +900,7 @@ projects and access.
 Over HTTP the shapes are:
 
 ```text
-POST /v1/tokens  {"name": "ci", "projects": "all" | ["shop"], "access": "full" | "read", "expiresInDays": 1 | 30 | 90 | 365 | 0}
+POST /v1/tokens  {"name": "ci", "projects": "all" | ["shop"], "access": "full" | "deploy" | "read", "expiresInDays": 1 | 30 | 90 | 365 | 0}
   → {"secret": "tfn_...", "key": {id, name, projects, access, admin, expiresAt, lastUsedAt, createdAt}}
 GET  /v1/tokens  → [key...]          DELETE /v1/tokens/{id}
 ```
@@ -956,7 +928,7 @@ domain (`blog.yourdomain.com`) and its email and backup settings without any set
 - JSON on stdout whenever stdout is not a terminal (`--json` forces it).
 - Exit codes: `0` ok, `1` error, `2` auth, `3` invalid input, `4` confirmation needed.
 - Never prompts. Auth from `TIFFIN_TOKEN`; agent session label from `TIFFIN_SESSION`; the model it runs (optional, shown beside its name in the Ledger) from `TIFFIN_MODEL`, e.g. `claude mcp add tiffin -e TIFFIN_MODEL=claude-opus-5-5 -- tiffin mcp`.
-- Run from an agent's shell, the CLI acts as the box's agent key (like `tiffin mcp`), so
+- Run from an agent's shell, the CLI requires a project API key (like `tiffin mcp`), so
   History names the agent, not you. Claude Code (`CLAUDECODE=1`) and Codex
   (`CODEX_THREAD_ID`) are detected, and their session IDs label the changes; other agents
   set `TIFFIN_AGENT=1`.
@@ -1030,8 +1002,10 @@ The steps for a server you already have are in the next section.
    choose **Continue without SSH**, then select **Continue to payment**.
 4. **Pay.** One subscription per box, by card, in Stripe's payment form inside the same
    page. The page is never left, so the token it holds in memory is still there when the
-   payment goes through, and setup starts at once. A second payment for the same box (two
-   tabs) is cancelled and refunded automatically. If you close the page between paying and
+   payment goes through, and setup starts at once. A stale tab must resume the original box.
+   If two payments still reach the same box, the extra subscription is cancelled
+   and its payment is refunded. If the founding offer ends while you are setting up,
+   you can review the new price before continuing. If you close the page between paying and
    setup starting, open /start again and paste the token once more: it was never stored.
 5. **Create.** A worker on ShipTiffin's own box makes the server, firewall, volume and a
    setup SSH key in your project (all labelled `tiffin-box=<name>` and
@@ -1108,7 +1082,7 @@ tiffin projects move <project> --from local --to <name>
   never sees. The worker clears it when the job ends, whether setup worked or not;
   anything older than two hours is wiped regardless. What stays is a fingerprint: the
   first 12 hex characters of its SHA-256.
-- **Never stored.** Nothing keeps your key past its job. A resize, or deleting the server,
+- **Temporary storage.** Only the encrypted value is saved with the job. The worker clears it when the job ends. A resize, or deleting the server,
   asks for a key again, uses it for that job and forgets it the same way.
 - **Every call is logged.** Each request ShipTiffin makes with your key (method, path,
   time, Hetzner's answer) is listed in your account, from the first check to the last
@@ -1178,7 +1152,10 @@ tiffin projects move <project> --from local --to <name>
   whether the subscription is active; until the owner first signs in it may also ask for a
   fresh sign-in link (above) and for the next check-in within minutes. A check-in counts only with the licence of the box's latest setup, sent from the
   box's own address. It also carries the public half of the box's off-site backup key, and
-  the answer the credentials sealed to it (below).
+  the answer the credentials sealed to it (below). Recent boxes also report whether
+  copying is pending, managed, disabled or using your own bucket, when the last copy
+  completed, the corresponding recovery point, whether the copy is stale, and whether
+  you marked the recovery passphrase as saved. The passphrase stays on your box.
 - **Support access** is yours to grant: support never logs in by default, and there is no
   button for it yet. Write to hello@shiptiffin.com and we arrange it with you by email: you
   add a temporary SSH key and open port 22 for us, and remove both afterwards.
@@ -1242,6 +1219,12 @@ Every backup set is also copied off the server, as on any box with
   they stay off until `tiffin backups offsite managed` (or the dashboard's button).
 - **Deleted 7 days after the box.** Deleting the server marks the box's folder; 7 days
   later the worker empties it, with credentials for that folder alone.
+
+Your account lists the last reported copy separately from the server's running status.
+Check **Backups** on the box before relying on a copy. Older boxes may show no report.
+For boxes reporting managed or pending copies, we email you if there is no first copy
+after eight hours, if the box reports a stale copy or if the recovery point is more
+than thirteen hours old. Allow for the time between check-ins.
 
 On the box, `tiffin restore <id> --from offsite` restores a copy like a local backup.
 After losing the server, write to hello@shiptiffin.com: the copies are in the lost box's
@@ -1320,10 +1303,12 @@ cancel the subscription.
   for, then ends as described above. The server and apps keep running in your Hetzner
   account; updates, monitoring and off-site backups stop; the address goes 30 days later.
   Until the month ends, **Keep subscription** undoes it.
-- **Delete the server** (it asks for a Hetzner token) removes the address first, then
-  deletes the server, its firewall and, if you tick it, its data volume: only what carries
-  the box's `shiptiffin-box` label. Its off-site backups are deleted 7 days later. It ends
-  the subscription at once. Your account shows the progress, then a single *Deleted* line,
+- **Delete the server** checks your Hetzner token against the recorded resources before
+  ending the subscription. The worker verifies the resource IDs and labels before
+  removing the address and deleting the server and firewall. The data volume stays by
+  default. Tick the additional confirmation to delete it. A retry keeps your original
+  choice. Existing managed copies expire seven days after deletion is confirmed.
+  A stopped deletion may leave billable resources. Check them at Hetzner before retrying. Your account shows the progress, then a single *Deleted* line,
   and you get an email saying what went. A deleted box stays deleted; a data volume you
   kept stays in your Hetzner project, billed by Hetzner, until you delete it there.
 
@@ -1447,27 +1432,21 @@ Some things only work on Node.js; set `runtime: "node"` for them:
 - **Static sites** may hold only folders, plain files and links inside the site (no
   FIFOs or devices). Text files over 32 MB, and anything past 512 MB in all, are served
   without a precompressed copy.
-- **Railpack plans on the box itself:** it reads your repository's files (and runs mise,
-  in its safe mode, to resolve versions) as root on the host, outside a container. Your
-  env never reaches its environment, but a bug in Railpack or mise parsing a repository
-  is a bug on the host. Planning in a container is planned.
+- **Railpack planning** runs in an unprivileged systemd service with a read-only source mount, resource limits and network restrictions. Planning fails if the service cannot start. IP filtering needs cgroup eBPF support. Version lookups can use public internet access with public DNS or Ubuntu’s local resolver. This does not isolate BuildKit or app networking. Only run trusted repositories.
 
 ## Deploys and changes
 
-- The box converges projects one at a time. An app whose new settings keep failing their
-  health check holds up other projects' changes for up to about 2 minutes per attempt;
-  its retries back off from 30 seconds to 30 minutes.
+- The box can advance another project while an app waits for its new instances
+  to pass health checks. Two projects can be in progress at once. Changes within
+  a project and shared writes still run in order. Two slow checks can hold up
+  other projects for about 2 minutes per attempt. Failed projects retry after
+  30 seconds, backing off to 30 minutes.
 - A workflow run that starts at the moment a new release takes over can find its release
   already stopped. It then runs on the new release from its first step, and its timeline
   says so.
 - A static preview's requests are counted from the edge's access log. While the box
   cannot read that log, a static preview expires 7 days after its last deploy, used or not.
-- **Earlier versions at their own addresses** read the database and KV read-only, but not
-  everything is: the project's files (buckets) take uploads and deletes as from
-  production (there are no read-only S3 keys yet), jobs and workflow runs an earlier
-  version starts run on production's workers, and an app's own credentials (a
-  `DATABASE_URL` it set itself, an outside service's API key) are left as they are. Open
-  an old version to look, not to work in it.
+- **Earlier versions have limited writes.** Managed database and KV access is read-only. Project overrides, secrets and managed file, mail and queue credentials are withheld. Previously built images may contain credentials or call external services. They are suitable only for trusted review.
 - An earlier version's disk folders start from its image, not from production's data.
   Sign-in doesn't work at version addresses (the auth engine is not routed there).
 - A version address's gate cookie lasts its hour: signing out of the dashboard doesn't end
@@ -1547,12 +1526,7 @@ Some things only work on Node.js; set `runtime: "node"` for them:
 
 ## GitHub
 
-- **Webhooks are handled as they arrive**, not from a durable inbox. GitHub does not resend
-  a failed delivery by itself: when the box answered one with an error (a 5xx), redeliver it
-  from the app's settings on GitHub (Advanced › Recent deliveries).
-- **Only production pushes are checked against their branch.** A pull request event that
-  arrives late can rebuild the preview of an older head; the next push to the pull request
-  fixes it.
+- **GitHub pushes and pull requests** enter a persistent inbox of up to 256 deliveries. Git checks the current branch or pull request before deployment. Retryable dispatch failures are retried for up to an hour. If a delivery gets a 5xx before the box saves it, redeliver it in GitHub's app settings under Advanced → Recent deliveries. A crash between queueing work and marking the receipt complete can cause another attempt.
 - **Final reports to GitHub** (status, deployment, comment) are retried for a day, then
   dropped.
 - **A shared GitHub App** acts only on the repositories the installer could push to when
@@ -1631,9 +1605,7 @@ is a network namespace per app, with box services on an address of their own):
 
 - **Sending** goes through a mail provider you bring (Resend, Postmark, SES, SendGrid,
   Mailgun, Brevo or any SMTP relay). Without one, mail goes to the dev inbox.
-- **Previews:** mail a preview's code sends always stays in the dev inbox, but the sign-in
-  mail auth sends for a preview (verification, magic links, codes, invites) goes out
-  through the relay like production's. See [Email](https://shiptiffin.com/docs/email.md#previews).
+- **Previews** receive no production SMTP credentials or sign-in routes. Use a local test project for email tests.
 - **Port 25 is blocked for apps:** their mail goes through the box (`SMTP_URL`).
 - **Hetzner blocks outbound port 465** on new servers (and 25). Use a relay on port 587
   with STARTTLS; Cloudflare Email Service's SMTP is on 465, so it doesn't work there.
@@ -1698,9 +1670,7 @@ is a network namespace per app, with box services on an address of their own):
   for rate limits and the audit log.
 - Browsers the box knows can't be forgotten one at a time, and the box doesn't name
   browsers beyond "Chrome on macOS".
-- **Previews share real users.** A preview signs in against the project's own accounts:
-  anyone who signs up on a preview is a user of the app, and a preview's emails reach
-  real people. Treat a preview of someone else's branch as you would deploying it.
+- **Previews** get no production sign-in routes. A database branch can still include production account data and uses the project's database role. Use a separate box and synthetic data for untrusted code.
 - **Auth tables live in the app's database**, so the app, and anyone with read-only SQL on
   the project, can read them: users' addresses, password hashes (scrypt), sessions'
   addresses and browsers. Nothing there works as a credential (reset and magic-link
@@ -2236,8 +2206,9 @@ See [managed boxes](https://shiptiffin.com/docs/managed.md). What is not done ye
   installing updates by itself; the signed releases stay where every box reads them, so an
   owner can still update by hand. Gating is a courtesy switch on a server the customer
   fully controls, not a lock.
-- **Monitoring is one place.** The checks run from ShipTiffin's own box every five minutes;
-  if that box is down, nobody is told. A box that misses its check-ins (every six hours)
+- **Monitoring runs from one server.** A separate worker checks boxes every five minutes
+  and processes billing and mail every two minutes. Signed timers back it up on the same
+  server. An outage of that server can delay alerts. A box that misses its check-ins (every six hours)
   for 36 hours gets one email.
 - **A box gone quiet loses its address after 72 hours.** A server deleted in the Hetzner
   console frees its IP for someone else, and the `shiptiffin.app` name must not follow it.
@@ -2283,10 +2254,10 @@ See [managed boxes](https://shiptiffin.com/docs/managed.md). What is not done ye
   admin action). Only a key a customer pastes lets a job reach Hetzner. It can't open a
   Hetzner key, sign a licence, or point an address anywhere the worker didn't record for
   that box (the worker's MAC over the addresses).
-- **The worker holds the website's database password.** Projects can't share a database
-  role, so the worker reaches the `cloud_*` tables with the website's `DATABASE_URL`
-  (`CONTROL_DATABASE_URL`). The worker is the more trusted side; a scoped role would need
-  the box's superuser and is planned with per-project grants.
+- **The provisioner needs database access.** By default it applies migrations at startup
+  using the website database owner's credentials. Restricted mode uses a dedicated login
+  with grants for provisioning, operational mail and readiness. The owner then runs
+  migrations separately. Both modes must be trusted to handle provisioning jobs.
 - **Releases come from one place.** Boxes and the worker read the signed manifest at
   `releases.shiptiffin.com` (`release.DefaultSource`; `CLOUD_RELEASE_SOURCE` overrides it
   for the worker). If that host is down, setup and updates wait; running boxes are unaffected.
@@ -2371,22 +2342,16 @@ Plainly, so you can decide what to trust it with.
   as root: a variable such as `PATH`, `DOCKER_CONFIG` or `LD_PRELOAD` can't reconfigure
   them. Each app's build caches are its own. What a build writes is checked before the
   box uses it (links must stay inside, no FIFOs or devices) and read with size caps.
-  Known gap: Railpack plans on the host (see [limits](https://shiptiffin.com/docs/limits.md#builds)).
+  Railpack uses a separate unprivileged systemd service (see [limits](https://shiptiffin.com/docs/limits.md#builds)).
 - **Only HTTPS leaves a local box,** and only to `127.0.0.1:8443` on your Mac. Postgres,
   Valkey and the rest are not reachable from outside the VM.
 - **API keys** are random 200-bit secrets; only their SHA-256 is stored. Each reaches
-  some projects (or all) with full or read access, and works for 30 days, 90 days (the
-  default), a year, or until revoked. A key is its own credential: the dashboard session
+  named projects or all projects. Choose read, deploy or full access. The dashboard starts with a one-day read key. A key is its own credential: the dashboard session
   that made it can end or expire and the key keeps working, like a GitHub or Vercel
   personal access token. Only a key with full access to all projects (or an owner or
   admin person) can create, list or revoke keys. See [API keys](https://shiptiffin.com/docs/agents.md#api-keys) and
   [Creating API keys in the dashboard](#creating-api-keys-in-the-dashboard).
-- **Agents and destructive changes.** By default, your agent can do what you can.
-  Claude Code asks you before anything destructive (Tiffin marks those tools
-  destructive); Tiffin records everything in History and can undo it. Give agents that
-  run unattended, or that should only touch one project, a narrower key: read access,
-  or only that project. Outside its reach a key gets `403 forbidden`; there is no
-  approval step to get around it. A key for some projects also gets no box-wide reports
+- **Agents and destructive changes.** Give each agent an explicit project key. Use read and plan for inspection, deploy for trusted releases, and grant full access briefly only when necessary. An agent with full access can delete data without a separate person approving the request. Keep owner credentials outside the agent’s operating system account. A key for some projects also gets no box-wide reports
   (the disk breakdown, the box's resources, backups and restore drills), and the
   observe overview, alerts and alert rules show it only its own projects' containers
   and alerts.
@@ -2778,11 +2743,7 @@ failed build or health check leaves the old version serving.
 - **Previews** sleep when idle and wake on the first request. Preview names may not start
   with `d-`, which is how [each version's own address](#every-versions-own-address)
   starts. Each preview gets its own
-  copy of the project's database (see below); it shares the cache, buckets, secrets and
-  users with production. Mail the app sends itself (through its `SMTP_URL`) is kept in the
-  dev inbox; sign-in mail the box sends for it (verification, magic links, one-time codes,
-  invites) goes out like production's, through the relay when there is one, so it reaches
-  real inboxes (see [Email](https://shiptiffin.com/docs/email.md#previews)). A preview keeps only its latest build (no rollback), and one nobody
+  database branch by default. It contains a copy of production data. Only run trusted code. Preview builds and instances exclude production environment overrides, stored secrets, cache, storage, queue, identity and mail credentials. Use a separate test project with test accounts and credentials for integration testing. A preview keeps only its latest build (no rollback), and one nobody
   requested or deployed to for 7 days is deleted, as if its pull request had closed;
   the next push or deploy builds it again.
 - **Start command:** an app runs its build's start command (package.json `start`); set
@@ -2837,14 +2798,14 @@ own address. Workers have none.
   earlier versions of a project run at once: opening a third puts the one used longest
   ago to sleep. They run in the project's share of the box, so their memory counts
   against its limits.
-- **Read-only.** An earlier version reads production's data but can't change it:
+- **Limited writes.** Earlier builds get read-only access to managed databases and KV.
   `DATABASE_URL` (and `DIRECT_DATABASE_URL`, `PG*`) use the project's read-only login
   (`p_<project>__read`), so **writes to the database fail** (Postgres says it can't run
   them in a read-only transaction), and the KV credentials (`REDIS_URL` and the REST
-  tokens) use the read-only KV user. `TIFFIN_READ_ONLY=1` tells the app. Its email goes to the dev inbox;
-  no crons, queue deliveries, workflow steps or workers reach it; sign-in pages don't
+  tokens) use the read-only KV user. `TIFFIN_READ_ONLY=1` tells the app. It gets no production SMTP credentials.
+  No crons, queue deliveries, workflow steps or workers reach it; sign-in pages don't
   work there. Its disk folders are its own, made from its image, and go when the version
-  is cleaned up. Everything else (env, secrets, files) is production's: see
+  is cleaned up. Managed file, queue, sign-in and project secrets are withheld. External calls and values already embedded in the image remain possible. See
   [the limits](https://shiptiffin.com/docs/limits.md#deploys-and-changes) for what is not read-only.
 - **Who can open them.** By default only people signed in to this box's dashboard. A
   visitor without the box's cookie for that address goes to the dashboard (`/gate`),
@@ -3211,7 +3172,7 @@ to the box instead, or connect GitHub.
 ## Deploy from GitHub
 
 Connect the box to GitHub once, and it deploys like Vercel: every push to an app's
-production branch goes live, every pull request gets a preview at its own address (with
+production branch goes live, opted-in pull requests get a preview at their own address (with
 one comment on the pull request, kept up to date), and closing the pull request removes
 the preview.
 
@@ -3242,7 +3203,7 @@ apps: {
 | `repo` | (required) | `owner/name` on GitHub |
 | `branch` | `"main"` | the production branch: every push to it deploys |
 | `path` | the top | the app's folder in the repository |
-| `previews` | `"same-repo"` | `"same-repo"`: a preview per pull request from a branch of this repository; `"forks"`: forks too; `"off"` |
+| `previews` | `"off"` | `"same-repo"`: a preview per pull request from a branch of this repository; `"forks"`: forks too; `"off"` |
 
 `tiffin pull` writes the block back, so the config round-trips.
 
@@ -3266,13 +3227,10 @@ or `[skip ci]` deploys nothing. On the app's page: the connected repository and 
 each version's commit (message, author, SHA), **Redeploy** and **Disconnect repo**.
 
 **Security.** Deliveries must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the
-app's webhook secret, compared in constant time); a delivery is handled once (by its
-signed content, so a replay under a new delivery id counts too; one that failed on the box's
-side can be redelivered), and events older than an hour are refused. Each clone uses a fresh token that can only read
+app's webhook secret, compared in constant time); push and pull request deliveries are saved before acknowledgement, deduplicated by their signed contents, and retried on dispatch failures for up to an hour. Git settings shows the queue and its oldest receipt. Each clone uses a fresh token that can only read
 that one repository, handed to git through its environment (never a file or the command
 line) and revoked as soon as the clone is done. **Pull requests from forks are not built**
-unless the app says `previews: "forks"`: a fork's code would run on your box with the
-project's env and secrets.
+unless the app says `previews: "forks"`: fork code still runs on your host and may access production data. Enable previews only for trusted code.
 
 **From the terminal or an agent** (every step is an API operation, so also an MCP tool):
 
@@ -3315,7 +3273,7 @@ Enterprise Server.
    on GitHub shows a pending, then green, `tiffin/…` check.
 3. Push a commit to the branch: a new version appears on the app's page within seconds of
    the push, with its message and author.
-4. Open a pull request: a preview comment appears, then updates with the address; open it.
+4. With `previews: "same-repo"` enabled, open a pull request: a preview comment appears, then updates with the address; open it.
    Push to the pull request: the same comment updates. Close it: the preview is removed
    and the comment says so.
 5. Settings › Git › Recently lists each delivery; GitHub's app settings › Advanced lists
@@ -3485,7 +3443,7 @@ Without the adapter's help:
 
 The app also gets `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, made once per app and used at
 build and run time, so Server Actions in a page from the previous release still work
-after a deploy. Previews share it; a duplicated or imported project gets its own. Set
+after a deploy. Each preview, duplicate or import gets a separate key. Set
 the variable (or `NEXT_ADAPTER_PATH`) yourself to use your own. Older Next.js versions
 ignore the adapter and build as before.
 
@@ -3570,7 +3528,7 @@ starts that output (`node .output/server/index.mjs`, `nuxt start`) is replaced b
 command with `exec`.
 
 - `NUXT_APP_SECRET` (sessions, `deriveSecret`) is made once per app and kept, sealed, the
-  same in every build, instance and preview; set it yourself to use your own.
+  same in each production build and instance. Previews use separate keys.
 - `NITRO_SHUTDOWN_TIMEOUT=25000`, inside the box's 30 seconds.
 - `/_nuxt/` and `/_fonts/` are served by the box for a year, except
   `/_nuxt/builds/latest.json`, which the app polls for new versions and is revalidated.
@@ -3647,7 +3605,7 @@ What the box gives an Astro server app, besides the env every app gets:
 
 - **`ASTRO_KEY`**, the key Astro encrypts server islands' props with, made once per app
   and kept (sealed) like Next.js's Server Actions key: the same value in every build, every
-  instance and every preview, so a page of one release can still load the server islands
+  production instance, so a page of one release can still load the server islands
   of the next. The app's own `ASTRO_KEY` (env or secret) wins.
 - **`PUBLIC_TIFFIN_URL`**, the app's URL (a preview's own), at build and run time, so
   browser code can read it (`import.meta.env.PUBLIC_TIFFIN_URL`), unless the app sets it.
@@ -4156,8 +4114,11 @@ tiffin restore latest --time "2026-10-07 14:32"   # Postgres to that moment (UTC
 tiffin backups schedule --incremental-every-hours 1 --retain-full 14
 ```
 
-Restore takes a safety backup first. Targets are `postgres` and `valkey` by default;
-add `--targets files` for buckets, mail and app disk folders, or `--targets all`.
+Restoring on a box with projects takes a safety backup first. The default targets
+are `postgres` and `valkey`. A list passed to `--targets` replaces those defaults.
+Use `--targets files` for buckets, mail and app disk folders alone, or
+`--targets postgres,valkey,files` for all three. Point-in-time restore requires
+`postgres`. The `all` option includes platform state and requires an empty box.
 
 **Point-in-time restore.** With `--time` (the API's `time`; RFC 3339, or `2026-10-07 14:32`
 read as UTC), the box restores the newest backup set that finished at or before that moment
@@ -4247,10 +4208,14 @@ What is copied, and how:
 - Copies keep **30 days** by default (`--retention-days`); older sets, and chunks no
   remaining set uses, are deleted once a day. The newest copy is never deleted.
 
-Copies run after the local backup, never inside it: a failing bucket does not stop local
-backups. It shows instead: the `offsite-backups` status check fails, and the
-`offsite-stale` alert fires, when the newest copy is more than 26 hours old. While copies
-are off, the check and the dashboard say "Backups only on this server".
+Copies run after the local backup. A failing bucket does not stop local backups.
+The `offsite-backups` check and default `offsite-stale` alert allow one hour
+beyond the scheduled backup interval (7 hours total by default). Copy age starts
+when the original backup began. Uploading an old set again cannot reset its age.
+Missing managed storage fails the health check after 15 minutes, or sooner
+when setup fails. The age alert follows the backup interval above. If you
+explicitly switch copies off, the dashboard shows that choice and suppresses
+off-box age warnings. Local age warnings still apply.
 
 **Restoring from the bucket.** On the same box, `tiffin restore <id> --from offsite`
 works like a local restore (Postgres from the bucket's repository, WAL from there too).
@@ -4269,8 +4234,13 @@ files and the platform state (projects, settings, secrets, deploy records, token
 people, and the box key). The new box keeps its own owner token, domain and backup
 settings, and its service restarts once to swap the state in. Until the restore, `set`
 reports the destination as `foreign` (it holds another cluster's backups) and copies
-are paused; afterwards the new box carries on copying into the same prefix. App images
-are not in backups: deploy the apps again (`tiffin deploy`).
+are paused. Restoring another cluster requires an empty box with both Postgres
+and platform state selected. The restore stops before downtime if the box cannot
+verify the selected Postgres backup and cluster. The previous local Postgres
+repository is kept under `/var/lib/tiffin/backups/previous-cluster-*/` for manual
+recovery, outside normal rotation. Check disk space and verify the new backups
+before removing old files. The new box resumes copying into the same prefix.
+Keep the source code separately and redeploy the apps (`tiffin deploy`).
 
 | Operation | What it does |
 |---|---|
@@ -4762,19 +4732,7 @@ Each provider only sends from domains you have verified with it. The project's
 
 ## Previews
 
-A preview deployment sends mail two ways, and they go to different places:
-
-| Mail | From a preview | Why |
-| --- | --- | --- |
-| What the app sends: its `SMTP_URL`, the SDK's `send`, any SMTP library | Always the dev inbox, even with a relay | The preview's `SMTP_URL` logs in as `<project>+<preview>`, and that mail is never relayed |
-| Sign-in mail the box's auth sends: verification, magic links, one-time codes, password resets, email changes, organization invites | Like production's: through the relay when there is one, so it reaches the real address; the dev inbox when there is none | Auth sends for every host of the project with the project's own mail settings; the people signing in on a preview are the app's real users |
-
-So a magic link asked for on a preview arrives in the user's real inbox once a relay is
-connected (it links back to the preview). Without a relay it lands in the dev inbox, and
-email sign-in still works on previews while production refuses it (`EMAIL_NOT_SET_UP`, see
-[Auth](https://shiptiffin.com/docs/auth.md)). An earlier version at [its own address](https://shiptiffin.com/docs/apps.md#every-versions-own-address)
-keeps all of its app's mail in the dev inbox, like a preview; mail to the reserved test
-domains above is captured whoever sends it.
+New previews and earlier version addresses receive no box SMTP credentials or production sign-in routes. To exercise these flows, deploy a separate test project on a local box with the dev inbox. External services called by code in the image are outside this restriction.
 
 ## Mail from the box
 
@@ -4990,7 +4948,7 @@ about app routes under it).
   **Settings › Email**. There is no shared sending. Until a relay is connected, production
   refuses those with `EMAIL_NOT_SET_UP` ("This app can't send email yet: connect a mail
   service in Settings › Email."), so nobody signs up with an address they don't own;
-  passkeys and sign-in providers keep working. Previews and local boxes keep the dev
+  passkeys and sign-in providers keep working. Local boxes keep the dev
   inbox, so testing just works. Plans warn, the Auth page shows a banner, and
   `authConfig()` reports `emailReady: false` so the app can hide those forms.
 - **The emails** carry the app's name (`APP_NAME`, else the project's) and its icon
@@ -5114,10 +5072,9 @@ providers.filter((p) => p.configured).map((p) => (
 
 Mail (verification, links, invites) goes through the project's email, which every
 project has. Until the box has a relay,
-production refuses email sign-up and links (`EMAIL_NOT_SET_UP`, see above); on previews and
-local boxes it lands in the dev inbox. Email + password sign-up needs a confirmed address:
+production refuses email sign-up and links (`EMAIL_NOT_SET_UP`, see above); on local boxes it lands in the dev inbox. Email + password sign-up needs a confirmed address:
 sign-up answers `{"token": null}` and no session until the user opens the link in the mail.
-Testing on a preview? The link is in `tiffin email messages list <project>` / `get`.
+Testing on a local box? The link is in `tiffin email messages list <project>` / `get`.
 If the mail service refuses an address for good (it bounced before, say), the request
 still answers as usual, so nobody can probe which addresses are refused; the box's log
 records it.
@@ -5451,25 +5408,7 @@ returns a valid access token, refreshing it first when it has expired, and
 
 ## Previews
 
-Sign-in works on previews (`<preview>--<name>.<domain>`) as on production: the box
-serves `/api/auth/*` on each preview's host from the moment it deploys until it is
-deleted, and the preview's `TIFFIN_AUTH_URL` and `TIFFIN_AUTH_HOST` name that host.
-
-- **Same users.** A preview signs in against the project's own accounts, so testers use
-  their real account and anyone who signs up on a preview is a user of the app.
-- **Own cookies.** Session cookies are host-only `__Host-tiffin.*` cookies (Secure,
-  `Path=/`, no `Domain`): a preview never sees production's cookies, signing in on a
-  preview doesn't sign you in on production, and no other app on the box can plant a
-  session in your app (browsers only take a `__Host-` cookie from its own host).
-- **Own passkeys.** A preview's host is its own passkey rpID; passkeys made on
-  production don't show up there (sign in another way, or add one on the preview).
-- **Emails** (verification, magic links, invites) sent from a preview link back to it,
-  and go out like production's, since they reach real users.
-- **Sign-in providers** work on previews with no setup, with the box's keys or the app's
-  own: a preview's sign-in comes back through the one redirect URI.
-
-Code in a preview runs with the project's auth like production's, so treat a preview of
-someone else's branch as you would deploying it.
+The box does not register preview addresses as production sign-in hosts. A preview gets no production authentication key. Its database branch may still contain production data. Use a separate test project with synthetic accounts to exercise sign-in, invites and email.
 
 ---
 
@@ -6402,6 +6341,11 @@ each page its real `lastmod`: when every page has the same date (usually the bui
 time, as many Next.js sitemaps do), the box can't tell which changed and sends only new
 and removed pages.
 
+If a sitemap index or one of its files fails, the box keeps the last complete
+snapshot. It waits for a successful read before comparing pages and sending
+removals. A failed robots check also pauses submissions. The next complete
+check picks up changes made during the interruption.
+
 In Next.js, `app/sitemap.ts`:
 
 ```ts
@@ -6424,11 +6368,16 @@ The box reads its own access log for the crawlers that matter: Googlebot, Bingbo
 Applebot and DuckDuckBot (search), OpenAI's OAI-SearchBot, Claude-SearchBot and
 PerplexityBot (AI search), ChatGPT-User, Claude-User and Perplexity-User (a page
 fetched for someone's question in a chat), and GPTBot and ClaudeBot (AI training).
-A bot counts only when it comes from the addresses its company publishes; anything
-else claiming to be Googlebot is counted apart, as a fake, and ignored. For each: when
-it last came, which page, how many pages in the last 7 days, how many answered with an
-error, and the last 10 errors with their address, path and status (`errorPaths`). The
-daily counts are kept for 16 months, for Analytics › Search.
+A bot counts when its name and network match the provider’s published list.
+Other claims are counted separately as unverified. Requests, distinct pages,
+errors and unverified claims use the same seven UTC dates including today.
+The box also reports the last visit and the last 10 errors with their address,
+path and status (`errorPaths`). Analytics › Search keeps daily counts for 16 months.
+
+If you want search visibility while asking training crawlers to stay away,
+use separate rules in your app’s `robots.txt` for the training agents. Those
+rules depend on crawler cooperation. [Protection](https://shiptiffin.com/docs/protection.md) controls
+requests before they reach your app.
 
 These are visits, not rankings: Googlebot reading a page does not mean Google shows
 it. For that, use Google Search Console.
@@ -6696,8 +6645,8 @@ Rules are checked every 15 seconds. Built in, and editable:
 | `disk-full` | a disk is more than 85% full |
 | `memory-high` | memory is more than 90% used for 5 minutes |
 | `cert-expiring` | an HTTPS certificate expires within 72 hours and has not renewed |
-| `backup-stale` | the newest backup is more than 26 hours old |
-| `offsite-stale` | the newest copy of the backups off the box is more than 26 hours old (silent while copies are off) |
+| `backup-stale` | the newest backup is older than the scheduled interval plus one hour (7 hours by default) |
+| `offsite-stale` | no off-box recovery point within the same limit, including missing managed setup. Silent when you turn copies off |
 | `restore-drill-failed` | the last restore drill, of the local or the off-box copy, failed |
 | `error-spike` | a project's apps report more than 20 errors in 5 minutes |
 | `app-out-of-memory` | a project's apps were stopped for memory more than once in 24 hours (its limit is too small; see [sharing the box](https://shiptiffin.com/docs/concepts.md#sharing-the-box)) |
@@ -7211,8 +7160,11 @@ Source: https://shiptiffin.com/docs/protection.md
 
 On by default:
 
-- **Rate limits** per IP for every app, a strict limit on sign-in endpoints, and a
-  generous one for the dashboard. Every write to a sign-in path counts, a Next.js Server
+- **Rate limits** apply per client address and project. Apps and aliases in one
+  project share an allowance. IPv6 addresses share a bucket within each /64.
+  Across the box one client gets at most four times the app limit for pages and
+  API calls. Sign-in endpoints have an additional limit and the dashboard has
+  its own allowance. Every write to a sign-in path counts, a Next.js Server
   Action posted from a page such as `/sign-in` included: no header can show a request is a
   real Server Action, and other frameworks ignore it.
   Fingerprinted build files (`/_next/static/...`, `main.3f9a2c1d.js`) count toward their own
@@ -7234,14 +7186,49 @@ On by default:
 - **Firewall:** only SSH and the edge ports are open (plus UDP 443 for HTTP/3 on a
   server); everything else the box runs is private.
 
-When you need them:
+## When traffic rises
 
-- **Under attack:** `tiffin protect under-attack --on --minutes 60` puts a small
-  proof-of-work challenge in front of every app (real browsers pass in a fraction of a
-  second) and tightens limits. It turns itself off. Clients that can't run JavaScript are
-  challenged too, whatever headers they send (a made-up `Authorization: Bearer` would
-  otherwise let any bot through): list the paths your API clients call as exempt, and
-  they stay rate limited instead (`PUT /v1/protect {challenge: {exemptPaths: ["/api/v1/"]}}`).
+Use **Protection › Recent app traffic** or `GET /v1/protect/traffic` to see the ten
+largest groups by response bytes. Groups combine host, route family and crawler
+purpose. The sample uses the last 512 KiB of the active access log, up to 15 minutes.
+It includes bots that Analytics filters out after the response. Time adds up request
+durations, including transfer time. Cache hits count only explicit `HIT` responses
+in `X-Cache` or `X-Nextjs-Cache`. An app can return 403 and 429 too. The report
+contains no visitor IPs, paths or headers.
+
+For a busy endpoint, add a per-address budget under **Protection**. This example
+for `PUT /v1/protect` allows 30 requests per minute to one exact path. Sending
+`budgets` replaces the whole list. The project and box limits still apply.
+
+```json
+{"budgets":[{"host":"shop.example.com","path":"/api/events","limit":{"requests":30,"windowSeconds":60},"exemptPost":true}]}
+```
+
+Use `exemptPost` only for endpoints that authenticate the caller themselves, such
+as a webhook that verifies a signature. It skips the browser check on that exact POST.
+Existing `challenge.exemptPaths` rules apply to path prefixes across all challenged hosts.
+
+**Under-attack mode** adds a browser proof of work and tighter limits. In Protection,
+select the affected app hosts and review which callbacks, crawlers and API clients
+might be interrupted. A successful browser check normally grants 24 hours of clearance.
+Clients without JavaScript may need an exemption. For one host, use
+`POST /v1/protect/under-attack` with this body.
+
+```json
+{"on":true,"minutes":60,"hosts":["shop.example.com"]}
+```
+
+An empty or omitted host list applies to every app, as does
+`tiffin protect under-attack --on --minutes 60`. The dashboard stays accessible.
+The emergency ends automatically. Persistent challenge rules stay in place.
+
+If a policy fails to load, the edge tries the previous working policy with the new
+routes. At first boot it uses default request limits. Check **Protection** for active
+and requested revisions and a degraded warning. A saved change takes effect once
+the edge confirms it. The box sends a notice through configured alert channels.
+
+## Optional controls
+
 - **WAF:** Coraza with the OWASP Core Rule Set, opt-in (`PUT /v1/protect {waf: true}`).
   It inspects the first 12.5 MB of a request body and passes the rest through, so
   uploads of any size still reach the app.
@@ -7352,8 +7339,7 @@ or `tiffin go-live` made. `--from <box>` names another, for example
 - **stops** the project here: its apps go down, its data stays (`tiffin projects start
   <project>` brings it back). Destroy it here once you are happy with the move.
 
-If the import fails, an app of it not starting included, nothing here changes. Agents get the same as the `project_move` tool
-of `tiffin mcp`, when the CLI knows more than one box.
+If the import fails, an app of it not starting included, nothing here changes. Run a cross-box move in the owner’s terminal with both boxes configured and without a TIFFIN_TOKEN override.
 
 ### Stop and start
 

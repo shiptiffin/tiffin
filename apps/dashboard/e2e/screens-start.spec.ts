@@ -37,7 +37,7 @@ const pages: Shot[] = [
     name: "new-first",
     url: "/new",
     before: (p) => p.route("**/v1/projects", (r) => r.fulfill({ json: [] })),
-    wait: (p) => p.getByText("Your tiffin is packed. Nothing in it yet.").waitFor(),
+    wait: (p) => p.getByText("Deploy your first app.").waitFor(),
     // The box isn't really empty: pick a starter whose name is free.
     act: async (p) => {
       await p.getByRole("radio", { name: /^Static site/ }).click();
@@ -49,7 +49,7 @@ const pages: Shot[] = [
     url: "/new",
     wait: (p) => p.getByRole("heading", { name: "What you’ll get" }).waitFor(),
     act: async (p) => {
-      await p.getByRole("radio", { name: /^Your GitHub repository/ }).click();
+      await p.getByRole("radio", { name: /^Import from GitHub/ }).click();
       await p.getByRole("button", { name: "Not on GitHub? Paste a public git URL" }).click();
       await p.getByPlaceholder("https://github.com/owner/repo").fill("https://github.com/vercel/next-learn");
       await p.getByRole("button", { name: /^Create (?!project$)/ }).waitFor();

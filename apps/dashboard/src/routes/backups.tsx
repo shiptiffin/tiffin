@@ -37,7 +37,7 @@ type Preview = {
 };
 type Schedule = { enabled: boolean; fullEveryHours: number; incrementalEveryHours: number; retainFull: number; drillEnabled: boolean; drillEveryDays: number };
 
-const targetCopy: Record<string, string> = { postgres: "Postgres", valkey: "Valkey", files: "Files (storage and mail)" };
+const targetCopy: Record<string, string> = { postgres: "Postgres", valkey: "Valkey", files: "Files, mail and app disks", platform: "Platform state" };
 const H = 3600_000;
 
 const every = (h: number) => (h === 1 ? "every hour" : h === 24 ? "every day" : h === 168 ? "every week" : h % 24 === 0 ? `every ${h / 24} days` : `every ${h} hours`);
@@ -60,7 +60,7 @@ export function BackupsPage() {
   const owner = me?.role === "owner" || me?.kind === "owner";
   const run = useMutation({
     mutationFn: (kind: "full" | "incremental") => mod.backupNow(kind),
-    onSuccess: () => toast({ title: "Backing up the whole box now. It shows in the history when it’s done." }),
+    onSuccess: () => toast({ title: "Local backup complete. Check the off-box copy below." }),
     onSettled: () => qc.invalidateQueries({ queryKey: ["backups"] }),
   });
   const [choosing, setChoosing] = useState(false);
@@ -82,6 +82,7 @@ export function BackupsPage() {
       <Page wide>
         <PageHeader eyebrow={healthCrumbs} title="Backups" />
         <ProblemNote className="mt-8" error={o.error} />
+        <Button className="mt-4" disabled={o.isFetching} onClick={() => void o.refetch()}>{o.isFetching ? "Checking…" : "Try again"}</Button>
       </Page>
     );
   const d = o.data;
@@ -89,7 +90,9 @@ export function BackupsPage() {
   const sch = d.schedule as Schedule;
   const now = o.dataUpdatedAt;
   const last = d.lastOkAt;
-  const stale = !last || now - new Date(last).getTime() > 26 * H;
+  const limit = Math.min(sch.fullEveryHours, sch.incrementalEveryHours || Infinity) + 1;
+  const stale = !!last && now - new Date(last).getTime() > limit * H;
+  const failed = list[0]?.status === "failed";
   const running = list.find((b) => b.status === "running");
   const ok = list.filter((b) => b.status === "ok");
   const lastFull = ok.find((b) => b.kind === "full");
@@ -98,23 +101,25 @@ export function BackupsPage() {
   const next = Math.min(nextFull, nextInc);
   const nextKind = next === nextFull ? "a full one" : "changes only";
   const nextWords = next <= now + 60_000 ? `The next one, ${nextKind}, is due now.` : `The next one, ${nextKind}, runs at about ${clock(new Date(next).toISOString())}${dayLabel(new Date(next).toISOString()) === "Today" ? "" : ` ${dayLabel(new Date(next).toISOString()).toLowerCase()}`}.`;
-  const restores = list.filter((b) => b.trigger === "pre-restore");
   const range = d.restorable;
   const days = groupByDay(list);
   const disk = res.data?.disks.data;
 
   let line: string;
   if (running) line = `Backing up now, started ${relative(running.startedAt, now)}.`;
-  else if (!last) line = "Nothing has been backed up yet.";
-  else line = `Backed up ${relative(last, now)}. ${sch.enabled ? nextWords : "Automatic backups are off."}`;
-  if (range && !running) line += ` You can restore to any moment since ${shortDate(range.earliest)}.`;
+  else if (!last) line = d.offsite?.lastOk ? "No local restore point yet." : "No restore point yet.";
+  else line = `Last local backup ${relative(last, now)}.`;
+  if (failed) line = `The latest backup failed. ${line} Check the error below, then run a backup.`;
+  if (stale) line += ` The latest local recovery point is over ${limit} hours old.`;
+  if (!running) line += sch.enabled ? (failed ? " Automatic backups are on." : ` ${nextWords}`) : " Automatic backups are off.";
+  if (range && !running) line += ` Postgres recovery starts on ${shortDate(range.earliest)} at ${clock(range.earliest)}. The box checks the selected time before restore.`;
   const ld = d.lastDrill as BackupDrill | null | undefined;
   const drillLine = !ld
     ? " No restore drill yet."
     : ld.status === "running"
       ? " A restore drill is running."
       : ld.status === "passed"
-        ? ` Last restore drill passed ${relative(ld.finishedAt ?? ld.startedAt, now)}, restored in ${secs(ld.seconds.restore)}.`
+        ? ` Last ${ld.source === "offsite" ? "off-box" : "local"} drill passed ${relative(ld.finishedAt ?? ld.startedAt, now)}. Test restore took ${secs(ld.seconds.restore)}.`
         : ` The last restore drill failed ${relative(ld.finishedAt ?? ld.startedAt, now)}.`;
 
   return (
@@ -138,32 +143,32 @@ export function BackupsPage() {
           )
         }
       />
-      <StateLine danger={(stale && !running) || ld?.status === "failed"}>
+      <StateLine danger={stale || failed || !sch.enabled || ld?.status === "failed"}>
         {line}
         {drillLine}
       </StateLine>
       {run.isError && <ProblemNote className="mt-6" error={run.error} />}
       {done && (
         <p className="mt-6 max-w-[48rem] text-[0.875rem] text-ink">
-          {done.time
-            ? `Restored the database to ${full(done.time)}, and the rest to backup ${done.backup}, the newest before it,`
-            : `Restored ${done.targets?.map((t) => targetCopy[t] ?? t).join(" and ")} from ${done.backup}`}{" "}
-          in {ms(done.durationMs)}. If that was a mistake, restore{" "}
-          <code className="ident">{done.safetyBackup}</code>: it’s what was there a moment ago.
+          {done.restarting ? "The box is restarting to finish restoring" : "Restored"}{" "}
+          {done.targets?.map((t) => targetCopy[t] ?? t).join(" and ")} from {done.backup}.
+          {done.time && ` Postgres was restored to ${full(done.time)}.`}
+          {done.safetyBackup && <> The previous state is in safety backup <code className="ident">{done.safetyBackup}</code>.</>}
+          {done.notes?.map((note) => <span className="block" key={note}>{cap(note)}</span>)}
         </p>
       )}
 
       <Group label="History" id="history" aside={list.length ? `keeps ${words(sch.retainFull)} full backups and what they need` : undefined}>
         {list.length === 0 ? (
           <Calm art="backups" title="Nothing backed up yet." className="border-y border-rule">
-            {owner ? "Back up now, so there’s something to go back to. After that the schedule takes over." : "The owner can take the first one."}
+              {owner ? "Choose Back up now to create your first recovery point." : "The owner can create the first backup."}
           </Calm>
         ) : (
           <Rows>
             {days.map((day, i) => (
               <DayRow key={day.key} day={day} open={i === 0 && (day.running || day.failed > 0)}>
                 {day.sets.map((b) => (
-                  <SetRow key={b.id} b={b} owner={owner} onRestore={() => setRestoring({ id: b.id })} />
+                  <SetRow key={b.id} b={b} owner={owner} onRestore={() => { setTargets(["postgres", "valkey"]); setRestoring({ id: b.id }); }} />
                 ))}
               </DayRow>
             ))}
@@ -171,7 +176,7 @@ export function BackupsPage() {
         )}
       </Group>
 
-      <OffsiteBlock o={d.offsite} owner={owner} now={now} />
+      <OffsiteBlock o={d.offsite} owner={owner} now={now} limit={limit} backups={ok} />
 
       {/* The settings, one step away. Open from the start when something there needs a look: a drill running or failed, a nearly full disk. */}
       <SettingsFold open={ld?.status === "running" || ld?.status === "failed" || (!!disk && disk.usedPercent >= 80)}>
@@ -203,7 +208,7 @@ export function BackupsPage() {
           </Rows>
         </Group>
 
-        <Group label="Restore drill" id="drill" aside={restores.length ? `last real restore ${relative(restores[0].startedAt, now)}` : undefined}>
+        <Group label="Restore drill" id="drill">
           <DrillBlock last={ld} owner={owner} hasBackup={!!ok[0]} />
         </Group>
       </SettingsFold>
@@ -215,6 +220,7 @@ export function BackupsPage() {
         range={range}
         onPick={(pick) => {
           setChoosing(false);
+          setTargets(["postgres", "valkey"]);
           setRestoring(pick);
         }}
       />
@@ -233,7 +239,7 @@ export function BackupsPage() {
               <div className="flex flex-wrap gap-x-5 gap-y-2">
                 {["postgres", "valkey", "files"].map((t) => (
                   <label key={t} className="flex items-center gap-2 text-[0.875rem] text-ink">
-                    <Checkbox checked={targets.includes(t)} onCheckedChange={(v) => setTargets((x) => (v === true ? [...x, t] : x.filter((y) => y !== t)))} />
+                    <Checkbox checked={targets.includes(t)} disabled={targets.includes(t) && (targets.length === 1 || (!!p.time && t === "postgres"))} onCheckedChange={(v) => setTargets((x) => (v === true ? [...x, t] : x.filter((y) => y !== t)))} />
                     {targetCopy[t]}
                   </label>
                 ))}
@@ -246,7 +252,7 @@ export function BackupsPage() {
               </p>
             )}
             <div className="border-y border-danger-rule py-3">
-              <p className="text-[0.875rem] font-[550] text-danger">Everything since {relative(p.time ?? p.takenAt)} is lost:</p>
+              <p className="text-[0.875rem] font-[550] text-danger">Later changes to the selected data will be lost across all projects.</p>
               <ul className="mt-2 flex flex-col gap-2 text-[0.84375rem]">
                 {p.overwrites.map((x) => (
                   <li key={x.target} className="text-ink-2">
@@ -319,7 +325,7 @@ function SetRow({ b, owner, onRestore }: { b: Backup; owner: boolean; onRestore:
             {b.offsite?.status === "ok" ? " · copied off the box" : b.offsite?.status === "failed" ? " · not copied off the box" : ""}
           </span>
         </span>
-        <span className="mt-0.5 block text-[0.8125rem] text-ink-3 sm:truncate">
+          <span className="mt-0.5 block break-words text-[0.8125rem] text-ink-3">
           {b.status === "running" ? (
             "Running…"
           ) : b.status === "failed" ? (
@@ -343,6 +349,9 @@ function SetRow({ b, owner, onRestore }: { b: Backup; owner: boolean; onRestore:
       ) : (
         <span />
       )}
+      {Object.entries(b.files ?? {}).map(([name, part]) => part.warning && (
+        <span key={name} className="col-span-full break-words text-xs text-warn-ink">{name} · {part.warning}</span>
+      ))}
     </li>
   );
 }
@@ -632,7 +641,7 @@ function DrillReceipt({ d }: { d: BackupDrill }) {
  * managed box copies to ShipTiffin's storage by itself: its passphrase,
  * made on the box, waits here until the owner says it's saved.
  */
-function OffsiteBlock({ o, owner, now }: { o?: BackupOffsite | null; owner: boolean; now: number }) {
+function OffsiteBlock({ o, owner, now, limit, backups }: { o?: BackupOffsite | null; owner: boolean; now: number; limit: number; backups: Backup[] }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -642,7 +651,7 @@ function OffsiteBlock({ o, owner, now }: { o?: BackupOffsite | null; owner: bool
   const test = useMutation({ mutationFn: mod.offsiteTest, onSuccess: setTested });
   const copy = useMutation({
     mutationFn: mod.offsiteCopy,
-    onSuccess: (c) => toast({ title: c.status === "ok" ? `Copied off the box: ${bytes(c.sentBytes)} sent.` : "Copying off the box now. It shows here when it’s done." }),
+    onSuccess: (c) => toast({ title: c.status === "failed" ? "Copy failed. Check the destination below." : c.status === "ok" ? `Copied off the box. ${bytes(c.sentBytes)} sent.` : "Copying off the box now. It shows here when it’s done." }),
     onSettled: refresh,
   });
   const on = !!o?.enabled;
@@ -650,10 +659,15 @@ function OffsiteBlock({ o, owner, now }: { o?: BackupOffsite | null; owner: bool
   const last = o?.lastOk;
   const failing = o?.lastCopy?.status === "failed" ? o.lastCopy : null;
   const expired = managed && !!o?.credentialsExpire && new Date(o.credentialsExpire).getTime() <= now;
-  const stale = on && (!o?.lastOkAt || now - new Date(o.lastOkAt).getTime() > 26 * H);
+  const recovery = last?.takenAt ?? backups.find((b) => b.id === last?.backup)?.startedAt;
+  const since = recovery ?? o?.lastOkAt ?? o?.setAt;
+  const stale = on && !!since && now - new Date(since).getTime() > limit * H;
+  const paused = o?.state === "foreign" || expired;
+  const status = !on ? (o?.managedMissing ? "setup incomplete" : "off") : paused ? "paused" : stale ? "overdue" : failing ? "copy failed" : last ? "on" : "waiting for first copy";
+  if (!o) return <Group label="Copies off the box" id="offsite"><p className="text-warn-ink">Off-box backup status is unavailable. Check the box connection.</p></Group>;
 
   return (
-    <Group label="Copies off the box" id="offsite" aside={on ? (o?.state === "foreign" || expired ? "paused" : "on") : "off"}>
+    <Group label="Copies off the box" id="offsite" aside={status}>
       {pass && (
         <div className="mb-4 max-w-[46rem] rounded-[10px] border border-brass bg-paper-raised px-4 py-3.5" role="alert">
           <p className="text-[0.9375rem] font-[550] text-ink">Keep this passphrase somewhere safe, off this server.</p>
@@ -673,14 +687,13 @@ function OffsiteBlock({ o, owner, now }: { o?: BackupOffsite | null; owner: bool
         <div className="border-y border-rule py-3.5">
           <p className="flex items-start gap-2 text-[0.9375rem] font-[550] text-warn-ink">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            Backups only on this server.
+            {backups.length ? "Backups only on this server." : "No off-box destination configured."}
           </p>
-          {o?.managedAvailable ? (
+          {o?.managedAvailable || o?.managedMissing ? (
             <p className="mt-1 max-w-[44rem] text-[0.84375rem] text-ink-2">{o.message}</p>
           ) : (
             <p className="mt-1 max-w-[44rem] text-[0.84375rem] text-ink-2">
-              They undo mistakes, not the loss of the machine: if it goes, they go with it. Copy every backup, encrypted, to a bucket you own (Cloudflare R2,
-              AWS S3, Hetzner Object Storage, MinIO), and a new box can bring everything back.
+              Losing this server also loses its local backups. Save encrypted copies in a bucket you own to recover your data on a replacement box.
             </p>
           )}
           {owner && !editing && (
@@ -688,7 +701,7 @@ function OffsiteBlock({ o, owner, now }: { o?: BackupOffsite | null; owner: bool
               {o?.managedAvailable && (
                 <UseManaged
                   onDone={(r) => {
-                    if (r.passphrase) setPass(r.passphrase);
+                    if (r.passphrase && !r.passphraseUnsaved) setPass(r.passphrase);
                     void refresh();
                   }}
                 />
@@ -702,15 +715,19 @@ function OffsiteBlock({ o, owner, now }: { o?: BackupOffsite | null; owner: bool
       ) : (
         <div className="border-y border-rule py-3.5">
           <p className={cn("text-[0.875rem]", stale || expired || o?.state === "foreign" ? "text-danger" : "text-ink")}>
-            <span className="font-[550]">Copies off the box: {expired ? "paused" : "on"}.</span>{" "}
             {o?.state === "foreign"
-              ? "Paused: this folder holds another box’s backups. Restore them (tiffin restore latest --from offsite), or choose another folder."
+              ? "This folder holds another box’s backups. Restore them on an empty box, or choose a different folder for this box."
               : expired
                 ? "ShipTiffin’s backup storage comes with the subscription, and its access ran out. Copies resume when the box next checks in with an active subscription; or use a bucket of your own."
                 : last
-                  ? `Last copied ${relative(last.finishedAt ?? last.startedAt, now)}, ${bytes(last.sentBytes)} sent (${bytes((last.files?.bytes ?? 0) + (last.postgresBytes ?? 0))} in the set’s changes and files).`
-                  : "The first copy runs after the next backup."}
+                  ? `Last copied ${relative(last.finishedAt ?? last.startedAt, now)}. ${bytes(last.sentBytes)} sent.`
+                  : "No copy has succeeded yet. Losing this server could mean losing its data."}
           </p>
+          {recovery && !paused && <p className="mt-1 text-[0.84375rem] text-ink-2">
+            Backup started {full(recovery)}.{last?.postgresAt && ` The separate Postgres backup finished ${full(last.postgresAt)}.`}
+          </p>}
+          {stale && !paused && <p role="alert" className="mt-1 text-[0.84375rem] text-danger">No fresh off-box backup in the last {limit} hours. Test the destination and retry the copy.</p>}
+          {managed && <p className="mt-1 max-w-[46rem] text-[0.84375rem] text-ink-2">If this server is lost, contact hello@shiptiffin.com to move the copies to a replacement box. Keep the passphrase private. You’ll need it to restore data and your source code to redeploy apps.</p>}
           <p className="ident mt-0.5 text-[0.71875rem] text-ink-3">
             {managed
               ? `ShipTiffin backup storage · encrypted with your passphrase · kept ${o?.retentionDays} days`
@@ -720,7 +737,7 @@ function OffsiteBlock({ o, owner, now }: { o?: BackupOffsite | null; owner: bool
           {o?.copying && <p className="mt-1.5 text-[0.8125rem] text-ink-2">Copying {o.copying} now…</p>}
           {owner && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button size="sm" onClick={() => copy.mutate()} disabled={copy.isPending || !!o?.copying || o?.state !== "active" || expired}>
+              <Button size="sm" onClick={() => copy.mutate()} disabled={!backups.length || copy.isPending || !!o?.copying || o?.state !== "active" || expired}>
                 {copy.isPending ? "Copying…" : "Copy now"}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => test.mutate()} disabled={test.isPending}>
@@ -795,8 +812,7 @@ function SavePassphrase({ onSaved }: { onSaved: () => void }) {
     <div className="mb-4 max-w-[46rem] rounded-[10px] border border-brass bg-paper-raised px-4 py-3.5" role="alert">
       <p className="text-[0.9375rem] font-[550] text-ink">Save your backup passphrase.</p>
       <p className="mt-1 text-[0.84375rem] text-ink-2">
-        Backups are copied off this server every night, encrypted with a passphrase this box made. Only you hold it: we can’t read the copies or recover
-        it. If the server is lost, a new box needs it to bring everything back. Keep it in a password manager.
+        The box encrypts off-server copies with this passphrase. We can’t read them or recover the passphrase for you. Keep it in a password manager on another device.
       </p>
       <div className="mt-2.5 flex flex-wrap items-center gap-3">
         {show.data ? (

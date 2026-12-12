@@ -2,6 +2,7 @@
 
 // One command, shown in full with a copy button. The text is in the page, so it can
 // be selected by hand without JavaScript.
+import { record } from "./visits";
 import { useEffect, useRef, useState } from "react";
 
 export function CopyLine({ text, label }: { text: string; label?: string }) {
@@ -13,6 +14,9 @@ export function CopyLine({ text, label }: { text: string; label?: string }) {
     try {
       await navigator.clipboard.writeText(text);
       setState("ok");
+      if (text.includes("shiptiffin.com/install.sh")) record("install_copied");
+      else if (text === "tiffin try") record("try_copied");
+      else if (text.startsWith("tiffin up ")) record("self_host_copied");
     } catch {
       setState("failed");
     }

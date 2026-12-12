@@ -308,7 +308,7 @@
           "pattern": "^/?([A-Za-z0-9._@()+-][A-Za-z0-9._@()+/ -]*)?$"
         },
         "previews": {
-          "description": "Which pull requests get a preview deploy at its own address. \"same-repo\": pull requests from branches of this repository. \"forks\": also pull requests from forks, whose code then runs on your box with the project's env and secrets. \"off\": no previews. Default \"same-repo\".",
+          "description": "Which pull requests get a preview deploy at its own address. \"same-repo\": pull requests from branches of this repository. \"forks\": also pull requests from forks, whose code then runs on your box and can access project data. \"off\": no previews. Default \"off\".",
           "enum": ["same-repo", "forks", "off"]
         }
       }

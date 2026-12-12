@@ -1,7 +1,12 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Check, Circle } from "lucide-react";
 import { useState } from "react";
-import { api } from "@/api/client";
+import { api, notOnBox } from "@/api/client";
+import { aq } from "@/api/access";
+import { mq } from "@/api/modules";
 import { useMe } from "@/lib/me";
+import { firstSteps, noWayBack } from "@/lib/recovery";
 import { ProblemNote } from "./problem";
 import { toast } from "./toast";
 import { Button } from "./ui/button";
@@ -38,18 +43,44 @@ function useRename(onDone?: () => void) {
   });
 }
 
-/**
- * The first visit only: the owner starts out called "Owner". One line to
- * give a real name (skippable, asked once). Settings › People can change it
- * any time (<RenameSelf>).
- */
+/** Keep recovery and the first deployment ahead of optional profile settings. */
+export function FirstSteps({ live }: { live: boolean }) {
+  const { role } = useMe();
+  const recovery = useQuery(aq.recovery);
+  const backups = useQuery({ ...mq.backups, enabled: role === "owner" && !!recovery.data, retry: false, staleTime: 30_000, refetchInterval: false });
+  if (role !== "owner" || !recovery.data || recovery.isError || notOnBox(backups.error)) return null;
+  const storage = backups.isSuccess ? backups.data.offsite : undefined;
+  const { steps, next } = firstSteps(recovery.data, live, storage);
+  if (steps.every((s) => s.done)) return <NameAsk />;
+  return (
+    <section aria-label="First steps" className="my-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[10px] border border-rule bg-paper-raised px-4 py-3 text-[0.8125rem]">
+      <ul className="flex flex-wrap gap-x-4 gap-y-1">
+        {steps.map(({ label, done }) => (
+          <li key={label} className="inline-flex items-center gap-1.5 text-ink-2">
+            {done ? <Check className="size-3.5 text-ok" aria-hidden /> : <Circle className="size-3 text-ink-4" aria-hidden />}
+            <span className="sr-only">{done ? "Done" : "Unconfirmed"}</span>
+            {label}
+          </li>
+        ))}
+      </ul>
+      {next && (
+        <Link className="font-[550] text-brass-ink hover:underline hover:underline-offset-4" to="/backups" hash="offsite">
+          {next}
+        </Link>
+      )}
+    </section>
+  );
+}
+
+/** Show only after a successful deploy. Settings › People can change it later. */
 export function NameAsk() {
   const { me, role } = useMe();
+  const recovery = useQuery(aq.recovery);
   const [hidden, setHidden] = useState(asked);
   const [name, setName] = useState("");
   const rename = useRename(() => setHidden(true));
   const isDefault = !!me?.person && (me.personName ?? "").toLowerCase() === "owner";
-  if (hidden || !isDefault || (role !== "owner" && role !== "admin")) return null;
+  if (hidden || !isDefault || !recovery.data || noWayBack(recovery.data) || (role !== "owner" && role !== "admin")) return null;
   return (
     <form
       className="mb-8 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[10px] border border-rule-2 bg-paper-raised px-4 py-3 shadow-raised"

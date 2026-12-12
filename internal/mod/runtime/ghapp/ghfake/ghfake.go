@@ -39,6 +39,7 @@ import (
 
 // Server is a fake GitHub.
 type Server struct {
+	pulls map[string]json.RawMessage
 	// URL is where the server is reached (set it after starting the listener).
 	URL string
 	// HookURL receives webhook deliveries (default: the app manifest's hook URL).
@@ -501,7 +502,7 @@ func (s *Server) PullRequestPayload(fullName, action string, number int, head st
 	if action == "closed" {
 		state = "closed"
 	}
-	return map[string]any{
+	payload := map[string]any{
 		"action": action, "number": number,
 		"pull_request": map[string]any{
 			"number": number, "title": "Change " + head, "html_url": fmt.Sprintf("%s/%s/pull/%d", s.URL, r.fullName, number), "state": state,
@@ -512,7 +513,15 @@ func (s *Server) PullRequestPayload(fullName, action string, number int, head st
 		"repository":   s.repoJSON(r, false),
 		"sender":       map[string]any{"login": "octocat", "type": "User"},
 		"installation": map[string]any{"id": s.installationFor(fullName)},
-	}, nil
+	}
+	raw, _ := json.Marshal(payload["pull_request"])
+	s.mu.Lock()
+	if s.pulls == nil {
+		s.pulls = map[string]json.RawMessage{}
+	}
+	s.pulls[fmt.Sprintf("%s/pulls/%d", fullName, number)] = raw
+	s.mu.Unlock()
+	return payload, nil
 }
 
 // PullRequest delivers a pull_request event.
@@ -979,6 +988,15 @@ func (s *Server) serveRepoAPI(w http.ResponseWriter, r *http.Request, rp *repo, 
 			return
 		}
 		writeJSON(w, 200, map[string]any{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(out + "\n"))})
+	case strings.HasPrefix(rest, "/pulls/"):
+		s.mu.Lock()
+		raw := s.pulls[rp.fullName+rest]
+		s.mu.Unlock()
+		if len(raw) == 0 {
+			fail(w, 404, "Not Found")
+			return
+		}
+		writeJSON(w, 200, raw)
 	case strings.HasPrefix(rest, "/compare/"):
 		spec, _ := url.PathUnescape(strings.TrimPrefix(rest, "/compare/"))
 		base, head, ok := strings.Cut(spec, "...")

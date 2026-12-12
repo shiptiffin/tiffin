@@ -536,7 +536,7 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 			if err := pr.Require(tokens.ScopeRead, ""); err != nil {
 				return nil, err
 			}
-			rs, err := m.store.Rules(ctx)
+			rs, err := m.store.effectiveRules(ctx, m.p)
 			if err != nil || pr.CanProject("*") {
 				return &struct{ Body []Rule }{rs}, err
 			}

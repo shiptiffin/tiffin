@@ -101,27 +101,21 @@ Some things only work on Node.js; set `runtime: "node"` for them:
 - **Static sites** may hold only folders, plain files and links inside the site (no
   FIFOs or devices). Text files over 32 MB, and anything past 512 MB in all, are served
   without a precompressed copy.
-- **Railpack plans on the box itself:** it reads your repository's files (and runs mise,
-  in its safe mode, to resolve versions) as root on the host, outside a container. Your
-  env never reaches its environment, but a bug in Railpack or mise parsing a repository
-  is a bug on the host. Planning in a container is planned.
+- **Railpack planning** runs in an unprivileged systemd service with a read-only source mount, resource limits and network restrictions. Planning fails if the service cannot start. IP filtering needs cgroup eBPF support. Version lookups can use public internet access with public DNS or Ubuntu’s local resolver. This does not isolate BuildKit or app networking. Only run trusted repositories.
 
 ## Deploys and changes
 
-- The box converges projects one at a time. An app whose new settings keep failing their
-  health check holds up other projects' changes for up to about 2 minutes per attempt;
-  its retries back off from 30 seconds to 30 minutes.
+- The box can advance another project while an app waits for its new instances
+  to pass health checks. Two projects can be in progress at once. Changes within
+  a project and shared writes still run in order. Two slow checks can hold up
+  other projects for about 2 minutes per attempt. Failed projects retry after
+  30 seconds, backing off to 30 minutes.
 - A workflow run that starts at the moment a new release takes over can find its release
   already stopped. It then runs on the new release from its first step, and its timeline
   says so.
 - A static preview's requests are counted from the edge's access log. While the box
   cannot read that log, a static preview expires 7 days after its last deploy, used or not.
-- **Earlier versions at their own addresses** read the database and KV read-only, but not
-  everything is: the project's files (buckets) take uploads and deletes as from
-  production (there are no read-only S3 keys yet), jobs and workflow runs an earlier
-  version starts run on production's workers, and an app's own credentials (a
-  `DATABASE_URL` it set itself, an outside service's API key) are left as they are. Open
-  an old version to look, not to work in it.
+- **Earlier versions have limited writes.** Managed database and KV access is read-only. Project overrides, secrets and managed file, mail and queue credentials are withheld. Previously built images may contain credentials or call external services. They are suitable only for trusted review.
 - An earlier version's disk folders start from its image, not from production's data.
   Sign-in doesn't work at version addresses (the auth engine is not routed there).
 - A version address's gate cookie lasts its hour: signing out of the dashboard doesn't end
@@ -201,12 +195,7 @@ Some things only work on Node.js; set `runtime: "node"` for them:
 
 ## GitHub
 
-- **Webhooks are handled as they arrive**, not from a durable inbox. GitHub does not resend
-  a failed delivery by itself: when the box answered one with an error (a 5xx), redeliver it
-  from the app's settings on GitHub (Advanced › Recent deliveries).
-- **Only production pushes are checked against their branch.** A pull request event that
-  arrives late can rebuild the preview of an older head; the next push to the pull request
-  fixes it.
+- **GitHub pushes and pull requests** enter a persistent inbox of up to 256 deliveries. Git checks the current branch or pull request before deployment. Retryable dispatch failures are retried for up to an hour. If a delivery gets a 5xx before the box saves it, redeliver it in GitHub's app settings under Advanced → Recent deliveries. A crash between queueing work and marking the receipt complete can cause another attempt.
 - **Final reports to GitHub** (status, deployment, comment) are retried for a day, then
   dropped.
 - **A shared GitHub App** acts only on the repositories the installer could push to when
@@ -285,9 +274,7 @@ is a network namespace per app, with box services on an address of their own):
 
 - **Sending** goes through a mail provider you bring (Resend, Postmark, SES, SendGrid,
   Mailgun, Brevo or any SMTP relay). Without one, mail goes to the dev inbox.
-- **Previews:** mail a preview's code sends always stays in the dev inbox, but the sign-in
-  mail auth sends for a preview (verification, magic links, codes, invites) goes out
-  through the relay like production's. See [Email](email.md#previews).
+- **Previews** receive no production SMTP credentials or sign-in routes. Use a local test project for email tests.
 - **Port 25 is blocked for apps:** their mail goes through the box (`SMTP_URL`).
 - **Hetzner blocks outbound port 465** on new servers (and 25). Use a relay on port 587
   with STARTTLS; Cloudflare Email Service's SMTP is on 465, so it doesn't work there.
@@ -352,9 +339,7 @@ is a network namespace per app, with box services on an address of their own):
   for rate limits and the audit log.
 - Browsers the box knows can't be forgotten one at a time, and the box doesn't name
   browsers beyond "Chrome on macOS".
-- **Previews share real users.** A preview signs in against the project's own accounts:
-  anyone who signs up on a preview is a user of the app, and a preview's emails reach
-  real people. Treat a preview of someone else's branch as you would deploying it.
+- **Previews** get no production sign-in routes. A database branch can still include production account data and uses the project's database role. Use a separate box and synthetic data for untrusted code.
 - **Auth tables live in the app's database**, so the app, and anyone with read-only SQL on
   the project, can read them: users' addresses, password hashes (scrypt), sessions'
   addresses and browsers. Nothing there works as a credential (reset and magic-link
@@ -890,8 +875,9 @@ See [managed boxes](managed.md). What is not done yet, or done the simple way:
   installing updates by itself; the signed releases stay where every box reads them, so an
   owner can still update by hand. Gating is a courtesy switch on a server the customer
   fully controls, not a lock.
-- **Monitoring is one place.** The checks run from ShipTiffin's own box every five minutes;
-  if that box is down, nobody is told. A box that misses its check-ins (every six hours)
+- **Monitoring runs from one server.** A separate worker checks boxes every five minutes
+  and processes billing and mail every two minutes. Signed timers back it up on the same
+  server. An outage of that server can delay alerts. A box that misses its check-ins (every six hours)
   for 36 hours gets one email.
 - **A box gone quiet loses its address after 72 hours.** A server deleted in the Hetzner
   console frees its IP for someone else, and the `shiptiffin.app` name must not follow it.
@@ -937,10 +923,10 @@ See [managed boxes](managed.md). What is not done yet, or done the simple way:
   admin action). Only a key a customer pastes lets a job reach Hetzner. It can't open a
   Hetzner key, sign a licence, or point an address anywhere the worker didn't record for
   that box (the worker's MAC over the addresses).
-- **The worker holds the website's database password.** Projects can't share a database
-  role, so the worker reaches the `cloud_*` tables with the website's `DATABASE_URL`
-  (`CONTROL_DATABASE_URL`). The worker is the more trusted side; a scoped role would need
-  the box's superuser and is planned with per-project grants.
+- **The provisioner needs database access.** By default it applies migrations at startup
+  using the website database owner's credentials. Restricted mode uses a dedicated login
+  with grants for provisioning, operational mail and readiness. The owner then runs
+  migrations separately. Both modes must be trusted to handle provisioning jobs.
 - **Releases come from one place.** Boxes and the worker read the signed manifest at
   `releases.shiptiffin.com` (`release.DefaultSource`; `CLOUD_RELEASE_SOURCE` overrides it
   for the worker). If that host is down, setup and updates wait; running boxes are unaffected.

@@ -17,9 +17,9 @@ C. Self-hosted: free. You make the box with the tiffin CLI in my Hetzner account
 
 A. Try it on this computer
 1. [You] Get the tiffin CLI (below) and check it with tiffin version
-2. [You] Run tiffin try. It makes a starter site in ./hello-tiffin (or the name I give), deploys it and opens the dashboard. Its last lines give the site's address, the dashboard's address and the project's folder. If it says Lima is missing, ask me first, then run tiffin try --yes only if I say yes.
+2. [Me] Run tiffin try in my terminal. It makes a starter site in ./hello-tiffin (or the name I give), deploys it and opens the dashboard. Its last lines give the site's address, the dashboard's address and the project's folder. If it says Lima is missing, explain the dependency so I can choose whether to install it.
 3. [Me] If macOS asks for my password, type it into that macOS dialog myself. It adds the box's certificate to my login keychain, so browsers trust the box. Never type it into the chat.
-4. [You] Connect the agent to the local box: claude mcp add -s user tiffin -- tiffin mcp (Codex: codex mcp add tiffin -- tiffin mcp). It uses the box's own agent key, so there is no key to paste.
+4. [Me] In Settings → API keys, create a project key and run the connection command privately.
 5. [You] Work on the project in its folder with the steps under "Then, for each app" below. The local box is for trying Tiffin. Custom domains do not work on it.
 6. When I am ready for a real server, follow B or C below to make that box, then run tiffin projects move <project> --from local --to <the new box's name>.
 
@@ -29,28 +29,27 @@ B. Managed
 3. [Me, you may advise] Pick a name, server size and location from the available options. Add an SSH public key or choose Continue without SSH. Select Continue to payment.
 4. [Me] Review both monthly charges: the ShipTiffin subscription and the server price billed by Hetzner. Pay with Stripe on this page and keep it open. Payment starts setup automatically, which takes about five minutes.
 5. [Me] Click Open your dashboard (it signs me in once), then add a passkey in the dashboard's Settings (on a Mac the page is called Touch ID / Face ID). From then on I sign in on the box itself.
-6. [Me] In Settings › API keys, create a key named for the agent. For one app, create the project in the dashboard if needed, then select that project and Full access. If I want the agent to create and manage projects across the box, explain that All projects with Full access gives it box admin access and let me choose.
+6. [Me] In Settings › API keys, create a key named for the agent. For one app, create the project in the dashboard if needed, then select that project and Read & plan. Choose Deploy to release trusted updates. If I want the agent to create and manage projects across the box, explain that All projects with Full access gives it box admin access and let me choose.
 7. [Me] Set TIFFIN_TOKEN locally to that key and TIFFIN_URL to https://dashboard.<name>.shiptiffin.app. Configure my client on my computer:
    - Claude Code: run claude mcp add -s user --transport http tiffin "$TIFFIN_URL/mcp" --header "Authorization: Bearer $TIFFIN_TOKEN" in my terminal.
    - Codex: run codex mcp add tiffin --url "$TIFFIN_URL/mcp" --bearer-token-env-var TIFFIN_TOKEN. Launch Codex with TIFFIN_TOKEN in its environment.
    - Cursor: in ~/.cursor/mcp.json use {"mcpServers": {"tiffin": {"url": "https://dashboard.<name>.shiptiffin.app/mcp", "headers": {"Authorization": "Bearer ${env:TIFFIN_TOKEN}"}}}}. Launch Cursor with TIFFIN_TOKEN in its environment.
    Reload the MCP connection or restart the client and tell you when it is ready.
 8. [You] Verify the MCP connection with whoami and status. For CLI deploys, get the CLI (below) and run tiffin whoami in an environment with TIFFIN_URL and TIFFIN_TOKEN set.
-On a server I already have (any provider, Ubuntu 26.04 or 24.04, a public IPv4 address, ports 80 and 443 open, SSH for me), steps 2 to 4 change. [Me] On /start choose "On a server you already have", pick a name and pay. The page shows a tiffin go-live command with a one-time code that works for an hour. [You] Get the tiffin CLI (below), then run that command with my server in place of root@YOUR_SERVER_IP. It installs Tiffin over my SSH connection and prints a one-time sign-in link for step 5. After it, tiffin mcp works on this computer as in C6, so steps 6 and 7 are optional.
+On a server I already have (any provider, Ubuntu 26.04 or 24.04, a public IPv4 address, ports 80 and 443 open, SSH for me), steps 2 to 4 change. [Me] On /start choose "On a server you already have", pick a name and pay. The page shows a tiffin go-live command with a one-time code that works for an hour. [Me] Get the tiffin CLI (below), then run that command with my server in place of root@YOUR_SERVER_IP. It installs Tiffin over my SSH connection and prints a one-time sign-in link for step 5. Complete steps 6 and 7 before connecting the agent.
 
 C. Self-hosted on Hetzner
 1. [You] Get the tiffin CLI (below) and check it with tiffin version
 2. [Me] Make a Hetzner project and a Read & Write API token as in B2, save the token in a file only I can read (for example ~/.config/tiffin/hcloud-token, chmod 600), and tell you the path, not the token.
-3. [You] Run: tiffin up --provider hetzner --name <name> --token-file <path> --dry-run
+3. [Me] Run: tiffin up --provider hetzner --name <name> --token-file <path> --dry-run
    Show me the server, its volume and the monthly price. [Me] Say yes, or ask for another size.
-4. [You] Run the same command without --dry-run. It takes a few minutes. Until the box has a domain, the dashboard is at https://dashboard.<server IP, dots as dashes>.sslip.io
-5. [You] Give me the one-time sign-in link tiffin up printed (tiffin login makes a new one). [Me] Open it, and add a passkey in the dashboard's Settings.
-6. [You] Run: claude mcp add -s user tiffin -- tiffin mcp (Codex: codex mcp add tiffin -- tiffin mcp)
-   It uses the box's own agent key, so there is no key to paste.
+4. [Me] Run the same command without --dry-run. It takes a few minutes. Until the box has a domain, the dashboard is at https://dashboard.<server IP, dots as dashes>.sslip.io
+5. [Me] Open the one-time sign-in link from my terminal and add a passkey.
+6. [Me] Create a project key in Settings → API keys and run its connection command privately.
 On any other Ubuntu 26.04 (or 24.04) server I can SSH into, use tiffin up --provider ssh --name <name> --host root@<ip> instead of steps 2 to 4 (read tiffin up --help first).
 
 The tiffin CLI
-- macOS or Linux (Windows: inside WSL): run curl -fsSL https://shiptiffin.com/install.sh | sh
+- macOS or Linux (Windows: inside WSL): install minisign first and inspect the installer, then run curl -fsSL https://shiptiffin.com/install.sh | sh
   It downloads the build for this computer from the signed release list, checks its sha256, and installs tiffin to /usr/local/bin or ~/.local/bin (it says if that needs adding to PATH).
 - tiffin up puts the Linux build of tiffin on the server by itself (it downloads it from the signed release list and checks it). --binary <file> picks one by hand.
 

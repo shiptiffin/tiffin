@@ -371,7 +371,9 @@ export const mod2 = {
   // protection
   protect: () => request<ProtectStatus>("GET", "/v1/protect"),
   setProtect: (patch: ProtectPatch) => request<ProtectStatus>("PUT", "/v1/protect", patch),
-  underAttack: (on: boolean, minutes?: number) => request<ProtectStatus>("POST", "/v1/protect/under-attack", { on, ...(minutes ? { minutes } : {}) }),
+  underAttack: (on: boolean, minutes?: number, hosts?: string[]) =>
+    request<ProtectStatus>("POST", "/v1/protect/under-attack", { on, ...(minutes ? { minutes } : {}), ...(hosts?.length ? { hosts } : {}) }),
+  protectTraffic: () => arr(request<S["ProtectTraffic"][] | null>("GET", "/v1/protect/traffic")),
   decisions: () => arr(request<ProtectDecision[] | null>("GET", "/v1/protect/decisions")),
   protectAlerts: () => arr(request<ProtectAlert[] | null>("GET", "/v1/protect/alerts?limit=50")),
   ban: (ip: string, duration: string, reason: string) => request<unknown>("POST", "/v1/protect/bans", { ip, duration, reason }),

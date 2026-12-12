@@ -54,6 +54,7 @@ export type BoxBilling = {
   stripeSubscriptionId: string | null;
   /** Whether the founding price applies now: the bound subscription's discount is running. The claim on the offer is in cloud_founding_claims. */
   founding: boolean;
+  trackCheckout?: boolean;
 };
 
 export type BillingPatch = Partial<
@@ -219,24 +220,26 @@ export async function handleEvent(repo: BillingRepo, stripe: BillingStripe, ev: 
     if (!sub || (sub.metadata?.box_id && sub.metadata.box_id !== box.id)) return { handled: true };
 
     const patch: BillingPatch = {};
-    if (box.stripeSubscriptionId && box.stripeSubscriptionId !== sub.id) {
-      const bound = await stripe.getSubscription(box.stripeSubscriptionId);
-      if (bound && LIVE.has(bound.status)) {
-        // A second subscription for a box that has one: cancel it now and
-        // refund its first invoice (the outbox does it, retrying until done).
+    if (box.stripeSubscriptionId !== sub.id) {
+      // A renewal page can still be open when its owner closes the box.
+      // Never bind that new subscription. Use the same outbox identity as
+      // duplicate checkouts so a change of box status cannot refund twice.
+      const closed = UNMANAGED.has(box.status);
+      const bound = !closed && box.stripeSubscriptionId ? await stripe.getSubscription(box.stripeSubscriptionId) : null;
+      if (closed || (bound && LIVE.has(bound.status))) {
         if (LIVE.has(sub.status) || sub.status === "incomplete") {
-          if (await r.outbox(box.id, "stripe_cancel_refund", `duplicate:${sub.id}`, { subscription: sub.id, why: "duplicate" })) {
-            await r.log(box.id, "duplicate subscription: cancelling it and refunding its first invoice", sub.id, { bound: bound.id });
-            await r.outbox(box.id, "duplicate_refunded", sub.id);
+          if (await r.outbox(box.id, "stripe_cancel_refund", `duplicate:${sub.id}`, { subscription: sub.id, why: closed ? "closed" : "duplicate" })) {
+            const reason = closed ? "checkout after closure" : "duplicate subscription";
+            await r.log(box.id, `${reason}: cancelling it and refunding its first invoice`, sub.id, { bound: box.stripeSubscriptionId });
           }
         }
         return { handled: true };
       }
-      // The bound subscription is over: a live new one replaces it (Renew); anything else is ignored.
-      if (!LIVE.has(sub.status)) return { handled: true };
-      patch.stripeSubscriptionId = sub.id;
-      await r.log(box.id, "renewed: a new subscription replaces the ended one", sub.id, { previous: box.stripeSubscriptionId });
-    } else if (!box.stripeSubscriptionId) {
+      if (box.stripeSubscriptionId) {
+        // Only a live new subscription replaces an ended one (Renew).
+        if (!LIVE.has(sub.status)) return { handled: true };
+        await r.log(box.id, "renewed: a new subscription replaces the ended one", sub.id, { previous: box.stripeSubscriptionId });
+      }
       patch.stripeSubscriptionId = sub.id;
     }
 
@@ -267,6 +270,9 @@ export async function handleEvent(repo: BillingRepo, stripe: BillingStripe, ev: 
       if (on && box.status === "awaiting_payment") {
         patch.status = "paid";
         await r.outbox(box.id, "paid", "");
+        // This transition is locked and durable regardless of whether the webhook
+        // or browser arrived first. No visitor data is copied to the queue.
+        if (box.trackCheckout) await r.outbox(box.id, "checkout_completed", sub.id);
       }
       if (on && box.extrasPausedAt) {
         patch.extrasPausedAt = null;

@@ -1,5 +1,6 @@
 // Small helpers for the control plane's route handlers.
-import { rateLimiter } from "../early-access-box";
+import { quota } from "./quota";
+import { readText } from "./body";
 
 export const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -17,13 +18,13 @@ export function sameOrigin(req: Request): boolean {
   }
 }
 
-export const checkLimit = rateLimiter(20, 10 * 60_000); // Hetzner key checks per account
-export const actionLimit = rateLimiter(60, 10 * 60_000);
-export const abuseLimit = rateLimiter(5, 60 * 60_000);
+export const checkLimit = quota("check", 20, 10 * 60_000); // Hetzner key checks per account
+export const actionLimit = quota("action", 60, 10 * 60_000);
+export const abuseLimit = quota("abuse", 5, 60 * 60_000);
 
 export async function readJson<T>(req: Request, max = 16_384): Promise<T | null> {
-  const text = await req.text();
-  if (text.length > max) return null;
+  const text = await readText(req, max);
+  if (text === null) return null;
   try {
     return JSON.parse(text) as T;
   } catch {

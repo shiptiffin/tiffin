@@ -11,10 +11,11 @@ import { pageMeta } from "@/lib/meta";
 import { foundingCoupon, signupOpen, stripePublishable } from "@/lib/cloud/config";
 import { boxesFor, foundingCount, latestJob, pendingBox, type BoxRow } from "@/lib/cloud/db";
 import { FOUNDING_LIMIT } from "@/lib/cloud/stripe";
+import { unavailableServices } from "@/lib/cloud/readiness";
 import { currentAccount } from "@/lib/cloud/session";
 import { MESSAGES, type ErrorCode } from "@/lib/form";
 import { SignInForm } from "../sign-in/sign-in-form";
-import { Frame, StartFlow } from "./start-flow";
+import { Frame, ServerCheck, StartFlow } from "./start-flow";
 import { Waitlist } from "./waitlist";
 import "../cloud.css";
 
@@ -27,7 +28,7 @@ export const metadata: Metadata = pageMeta({
 
 export const dynamic = "force-dynamic";
 
-type Search = { error?: string; box?: string; new?: string };
+type Search = { provider?: string; error?: string; box?: string; new?: string };
 
 export default async function Start({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams;
@@ -35,15 +36,32 @@ export default async function Start({ searchParams }: { searchParams: Promise<Se
     const code = sp.error && sp.error in MESSAGES ? (sp.error as ErrorCode) : undefined;
     return <Waitlist code={code} />;
   }
+  const paused = (await unavailableServices()).length > 0;
+  const provider = sp.provider === "own" || sp.provider === "hetzner" ? sp.provider : null;
   const acct = await currentAccount();
   if (!acct) {
     return (
       <Frame
         step={0}
-        title="Create your account"
-        sub="Then you pick a server you already have, at any provider, or a new one at Hetzner, name your box and pay; it is ready about five minutes later. No password: sign in with your email, Google or GitHub. Want to see a box first? Run tiffin try on your Mac: it is free and needs no account."
+        steps={["Account", "Server", "Pay", "Set up", "Open"]}
+        title="Set up your managed box"
+        sub="Choose where to run it. Sign in to continue and review the cost before you pay."
       >
-        <SignInForm next="/start" />
+        {paused && <p className="cp-err" role="status">New subscriptions are temporarily paused while we verify setup and backups. You can still sign in.</p>}
+        <div className="cp-options" aria-label="Server choice">
+          <a className="cp-option cp-where" href="/start?provider=own" aria-current={provider === "own" ? "true" : undefined}>
+            <b>Use my own server</b>
+            <small>Any provider. Start with a fresh Ubuntu 24.04 or 26.04 server with a public IPv4 address. You run one command over SSH.</small>
+          </a>
+          <a className="cp-option cp-where" href="/start?provider=hetzner" aria-current={provider === "hetzner" ? "true" : undefined}>
+            <b>Create a new Hetzner server</b>
+            <small>We set it up in your Hetzner account using a temporary API token. Hetzner bills you separately for the server.</small>
+          </a>
+        </div>
+        {provider && <p className="cp-ok" role="status">Selected {provider === "own" ? "your own server" : "a new Hetzner server"}. You can change this before paying.</p>}
+        {provider === "own" && <ServerCheck />}
+        <SignInForm next={provider ? `/start?provider=${provider}` : "/start"} />
+        <p className="cp-hint"><a href="/docs/local">Try it free on a Mac</a> without signing in or renting a server.</p>
       </Frame>
     );
   }
@@ -59,6 +77,12 @@ export default async function Start({ searchParams }: { searchParams: Promise<Se
     if (active > 0 && !sp.new) redirect("/account");
     // The box-to-be: one unpaid row per account, used again until it is paid. The
     // Hetzner calls made with the customer's key before payment are recorded on it.
+    if (paused) return (
+      <Frame step={1} steps={["Account", "Server", "Pay", "Set up", "Open"]} title="New subscriptions are temporarily paused">
+        <p>We’re checking setup and backup services. You haven’t been charged. Please try again shortly.</p>
+        <p><a href="/account">View my account</a> · <a href="/docs/local">Try it on a Mac</a></p>
+      </Frame>
+    );
     current = await pendingBox(acct.id, acct.email);
   }
 
@@ -67,6 +91,7 @@ export default async function Start({ searchParams }: { searchParams: Promise<Se
   const founding = current.status === "awaiting_payment" && coupon != null && (await foundingCount()) < FOUNDING_LIMIT;
   return (
     <StartFlow
+      initialProvider={provider}
       box={{ id: current.id, name: current.name, status: current.status, fingerprint: current.token_fingerprint, provider: current.provider }}
       job={job && { status: job.status, steps: job.steps, error: job.error }}
       pay={{ publishableKey: stripePublishable(), founding }}

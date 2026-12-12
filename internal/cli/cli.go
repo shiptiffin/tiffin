@@ -169,9 +169,20 @@ func (a *app) root() *cobra.Command {
 	if t := codexThread(env); a.session == "" && len(t) >= 8 {
 		a.session = "codex:" + t[len(t)-8:] // Codex thread IDs are UUIDv7: the start is the time, the end is random
 	}
-	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		a.started = true
 		a.homeExplicit = env("TIFFIN_HOME") != "" || cmd.Flags().Changed("home")
+		if a.agentRun() {
+			top := cmd
+			for top.Parent() != nil && top.Parent() != root {
+				top = top.Parent()
+			}
+			switch top.Name() {
+			case "owner", "bootstrap-link", "up", "down", "try", "go-live", "provision", "install-units", "serve":
+				return &exitError{ExitAuth, "ask the box owner to run this setup command in their own terminal"}
+			}
+		}
+		return nil
 	}
 	root.CompletionOptions.HiddenDefaultCmd = true
 

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { rateLimiter } from "./early-access-box";
 import {
   DETAILS_FOR_MS,
   RESEND_AFTER_MS,
@@ -311,14 +310,6 @@ test("the HTML email escapes what it shows", async () => {
   await signUp(ok({ email: "ada@example.com" }), s.deps);
   expect(s.sent[0]!.html).not.toContain("<script");
   expect(s.sent[0]!.html).toContain("Confirm my email");
-});
-
-test("rate limiter: five per window per key", () => {
-  const allow = rateLimiter(5, 1000);
-  for (let i = 0; i < 5; i++) expect(allow("1.2.3.4", 0)).toBe(true);
-  expect(allow("1.2.3.4", 500)).toBe(false);
-  expect(allow("5.6.7.8", 500)).toBe(true);
-  expect(allow("1.2.3.4", 1001)).toBe(true);
 });
 
 describe("step 2: tell us more", () => {

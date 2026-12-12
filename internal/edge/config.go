@@ -76,6 +76,7 @@ type Config struct {
 // except fingerprinted build assets, which are cached for a year (see
 // hashedAsset).
 type Route struct {
+	Project string `json:",omitempty"` // project for shared per-client traffic budgets across its app hosts
 	// Host is the route's host. Empty: a box path, served on every host
 	// but the dashboard's ahead of its own routes (PathPrefix and an
 	// upstream required), such as /_tiffin/vitals.
@@ -926,7 +927,6 @@ func buildConfig(c Config) obj {
 		// so it never installs itself into the OS trust store either.
 		cas["local"] = obj{"install_trust": false}
 		apps["tls"] = c.acmeTLS()
-		apps["events"] = certEvents()
 	}
 	out := obj{
 		"admin":   obj{"disabled": true, "config": obj{"persist": false}},

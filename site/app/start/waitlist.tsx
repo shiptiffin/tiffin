@@ -9,7 +9,7 @@ export function Waitlist({ code }: { code?: ErrorCode }) {
       <div className="wrap ea-grid">
         <div className="ea-copy">
           <p className="kicker">Get started</p>
-          <h1 className="h2">Sign-up opens this week.</h1>
+          <h1 className="h2">Join the managed hosting waitlist.</h1>
           <p className="section-sub">Leave your email and we&rsquo;ll send your link.</p>
           <ol className="ea-next">
             <li>
@@ -21,10 +21,9 @@ export function Waitlist({ code }: { code?: ErrorCode }) {
               <p>As soon as sign-up opens. Nothing else in between.</p>
             </li>
             <li>
-              <h2>Have a Hetzner Cloud account ready</h2>
+              <h2>Choose where to host</h2>
               <p>
-                Setup asks for an API key from a Hetzner project made just for ShipTiffin. Your box is ready about 5
-                minutes later.
+                Bring a fresh Ubuntu server from your provider or create one in your own Hetzner account.
               </p>
             </li>
           </ol>

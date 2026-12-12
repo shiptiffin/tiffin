@@ -432,7 +432,7 @@ function Trouble() {
   return status.data && !status.data.ok ? (
     <span className="flex items-center gap-1.5 font-[550] text-danger">
       <span className="size-1.5 rounded-full bg-danger" />
-      needs a look
+      Check failed
     </span>
   ) : null;
 }
@@ -466,17 +466,17 @@ function NoWayBackBanner() {
     <div role="status" className="relative z-20 border-b border-rule">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm sm:px-8 lg:px-12">
         <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn" />
-        <span className="text-ink-2">You have no way back in when this session ends.</span>
+        <span className="text-ink-2">Save a way to sign back in before this session ends.</span>
         {webauthnSupported() ? (
           <Link to="/welcome/passkey" search={path === "/" ? {} : { next: path }} className={cn("ml-auto", link)}>
             Add {passkeyWords().button}
           </Link>
+        ) : role === "owner" ? (
+          <Link to="/settings/server-access" className={cn("ml-auto", link)}>
+            Add an SSH key
+          </Link>
         ) : (
-          role === "owner" && (
-            <Link to="/settings/server-access" className={cn("ml-auto", link)}>
-              Add an SSH key
-            </Link>
-          )
+          <span className="font-[550] text-ink">Ask the owner for a fresh sign-in link and open it in a browser that supports passkeys.</span>
         )}
       </div>
     </div>

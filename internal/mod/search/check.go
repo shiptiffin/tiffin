@@ -44,8 +44,9 @@ type Checks struct {
 // SitemapCheck is what the box read from the sitemap.
 type SitemapCheck struct {
 	Check
-	URL   string `json:"url,omitempty" doc:"Where the sitemap is (from robots.txt, else /sitemap.xml)"`
-	Pages int    `json:"pages" doc:"Pages it lists on this host"`
+	missing bool   // only a confirmed 404 may send the home page alone
+	URL     string `json:"url,omitempty" doc:"Where the sitemap is (from robots.txt, else /sitemap.xml)"`
+	Pages   int    `json:"pages" doc:"Pages it lists on this host"`
 	// Children: the sitemaps an index lists on this host. Google often
 	// reports an index as read with no pages found, so each is also
 	// submitted on its own.
@@ -103,9 +104,11 @@ func (m *Module) check(ctx context.Context, host string, o pingOpts) (*hostRecor
 	old := m.snapshot(ctx, host)
 	var send []string
 	switch {
+	case !c.Robots.OK:
+		// A site-wide opt-out or an unreadable policy pauses publication.
 	case len(o.urls) > 0:
 		send = o.urls
-	case !sc.OK && old == nil && reason == ReasonLive:
+	case sc.missing && c.Home.OK && old == nil && reason == ReasonLive:
 		send = []string{base + "/"} // no sitemap: the home page, once
 	case !sc.OK:
 		// Keep the last snapshot: the next good read compares against it.
@@ -121,7 +124,7 @@ func (m *Module) check(ctx context.Context, host string, o pingOpts) (*hostRecor
 		ping = m.submit(ctx, host, key, send)
 		ping.At, ping.Reason = now, reason
 	}
-	if sc.OK && len(o.urls) == 0 && (ping == nil || ping.OK) {
+	if c.Robots.OK && sc.OK && len(o.urls) == 0 && (ping == nil || ping.OK) {
 		m.saveSnapshot(ctx, host, pages)
 	}
 
@@ -332,6 +335,7 @@ func (m *Module) keyFile(ctx context.Context, base, key string) Check {
 }
 
 type urlset struct {
+	XMLName  xml.Name
 	URLs     []entry `xml:"url"`
 	Sitemaps []entry `xml:"sitemap"`
 }
@@ -347,7 +351,7 @@ func (m *Module) sitemap(ctx context.Context, base string, named []string) (map[
 	host := strings.TrimPrefix(base, "https://")
 	first := base + "/sitemap.xml"
 	for _, s := range named {
-		if u, err := url.Parse(s); err == nil && strings.EqualFold(u.Host, host) {
+		if u, err := url.Parse(s); err == nil && u.Scheme == "https" && u.User == nil && strings.EqualFold(u.Host, host) {
 			first = s
 			break
 		}
@@ -355,63 +359,78 @@ func (m *Module) sitemap(ctx context.Context, base string, named []string) (map[
 	sc := SitemapCheck{URL: first}
 	pages := map[string]string{}
 	queue := []string{first}
-	seen := map[string]bool{}
-	read := 0
-	for len(queue) > 0 && read < maxSitemaps+1 && len(pages) < maxURLs {
+	seen := map[string]bool{first: true}
+	// A partial list would turn every URL in a missing child into an
+	// apparent removal. Publish only complete reads, including at the caps.
+	fail := func(detail string) (map[string]string, SitemapCheck) {
+		sc.Detail = detail
+		return nil, sc
+	}
+	for len(queue) > 0 {
 		u := queue[0]
 		queue = queue[1:]
-		if seen[u] {
-			continue
-		}
-		seen[u] = true
-		read++
-		status, _, body, err := m.get(ctx, u, maxFile)
+		status, _, body, err := m.get(ctx, u, maxFile+1)
 		if err != nil {
-			if read == 1 {
-				sc.Detail = "Could not be read: " + short(err)
-				return nil, sc
-			}
-			continue
+			return fail("Could not read a sitemap: " + short(err))
 		}
 		if status != 200 {
-			if read == 1 {
-				if status == 404 {
-					sc.Detail = "No sitemap at " + strings.TrimPrefix(u, base) + ". Without one, only the home page is sent, once."
-				} else {
-					sc.Detail = fmt.Sprintf("Answers %d.", status)
-				}
-				return nil, sc
+			if u == first && status == 404 {
+				sc.missing = true
+				return fail("No sitemap at " + strings.TrimPrefix(u, base) + ". Only an indexable home page can be sent.")
 			}
-			continue
+			return fail(fmt.Sprintf("A sitemap answered %d. Keeping the previous list.", status))
 		}
-		if len(body) > 2 && body[0] == 0x1f && body[1] == 0x8b {
-			if zr, err := gzip.NewReader(bytes.NewReader(body)); err == nil {
-				body, _ = io.ReadAll(io.LimitReader(zr, maxFile))
+		if len(body) > maxFile {
+			return fail("A sitemap exceeds 50 MB. Keeping the previous list.")
+		}
+		if len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b {
+			zr, err := gzip.NewReader(bytes.NewReader(body))
+			if err != nil {
+				return fail("A compressed sitemap is unreadable. Keeping the previous list.")
+			}
+			body, err = io.ReadAll(io.LimitReader(zr, maxFile+1))
+			zr.Close()
+			if err != nil || len(body) > maxFile {
+				return fail("A compressed sitemap is incomplete or too large. Keeping the previous list.")
 			}
 		}
 		var us urlset
 		if err := xml.Unmarshal(body, &us); err != nil {
-			if read == 1 {
-				sc.Detail = "Not valid XML: " + short(err)
-				return nil, sc
-			}
-			continue
+			return fail("Not valid XML: " + short(err))
+		}
+		if us.XMLName.Local != "urlset" && us.XMLName.Local != "sitemapindex" {
+			return fail("Expected a sitemap or sitemap index. Keeping the previous list.")
 		}
 		for _, s := range us.Sitemaps {
-			if su, err := url.Parse(strings.TrimSpace(s.Loc)); err == nil && strings.EqualFold(su.Host, host) {
-				queue = append(queue, su.String())
-				if read == 1 && len(sc.Children) < maxSitemaps {
-					sc.Children = append(sc.Children, su.String())
-				}
+			su, err := url.Parse(strings.TrimSpace(s.Loc))
+			if err != nil || su.Host == "" {
+				return fail("A child sitemap address is invalid. Keeping the previous list.")
+			}
+			if !strings.EqualFold(su.Host, host) || seen[su.String()] {
+				continue
+			}
+			if su.Scheme != "https" || su.User != nil {
+				return fail("A child sitemap needs a public HTTPS address. Keeping the previous list.")
+			}
+			if len(seen) >= maxSitemaps+1 {
+				return fail("More than 50 child sitemaps. Keeping the previous list.")
+			}
+			seen[su.String()] = true
+			queue = append(queue, su.String())
+			if u == first {
+				sc.Children = append(sc.Children, su.String())
 			}
 		}
 		for _, e := range us.URLs {
 			loc := strings.TrimSpace(e.Loc)
 			pu, err := url.Parse(loc)
-			if err != nil || pu.Scheme != "https" || !strings.EqualFold(pu.Host, host) || len(pages) >= maxURLs {
+			if err != nil || pu.Scheme != "https" || pu.User != nil || !strings.EqualFold(pu.Host, host) {
 				continue
 			}
 			pages[loc] = strings.TrimSpace(e.Lastmod)
+			if len(pages) > maxURLs {
+				return fail("More than 50,000 pages. Keeping the previous list.")
+			}
 		}
 	}
 	sc.OK, sc.Pages = true, len(pages)

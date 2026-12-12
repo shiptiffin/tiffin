@@ -22,8 +22,7 @@ const sections: Section[] = [
     body: (
       <>
         <p>
-          ShipTiffin sets up Tiffin servers (&ldquo;boxes&rdquo;) in our customers&rsquo; own Hetzner Cloud
-          accounts and keeps them updated: one server per customer, with a dashboard on the box and apps at
+          ShipTiffin sets up Tiffin servers (&ldquo;boxes&rdquo;) in customers&rsquo; own hosting accounts and keeps them updated. Each box runs on one server, with a dashboard on the box and apps at
           addresses under shiptiffin.app or the customer&rsquo;s own domains. In this policy &ldquo;ShipTiffin&rdquo;, &ldquo;we&rdquo; and &ldquo;us&rdquo; mean the
           operator of this service, and &ldquo;you&rdquo; means anyone who uses it or visits this website.
         </p>
@@ -43,9 +42,9 @@ const sections: Section[] = [
         </p>
         <h3 id="hetzner-key">Your Hetzner API key</h3>
         <p>
-          To create your box, you give us an API key for a Hetzner Cloud project. We use it to create the server,
+          For a new Hetzner server, you give us an API key for a Hetzner Cloud project. We use it to create the server,
           its disk and its firewall, and we forget it once setup is done; resizing later asks you for a key again,
-          used for that resize and then forgotten. We never store it. While a job holds it, it is sealed so that only our setup worker can open it, not
+          used for that resize and then forgotten. While a job holds it, it is sealed so that only our setup worker can open it, not
           the website you gave it to. We keep a list of each call we made to Hetzner with your key, which you can
           see in your account. Revoke the key in Hetzner whenever you like.
         </p>
@@ -53,13 +52,12 @@ const sections: Section[] = [
         <p>
           Every six hours a managed box tells us its Tiffin version, how long it has run, the names of any
           failing checks, and (from the request itself) the address it called from, which we compare with the
-          server&rsquo;s. Nothing about your projects, data or visitors.
+          server&rsquo;s. It also reports backup status, the latest copy and recovery times, and whether you marked your recovery passphrase saved. The passphrase stays on your box.
         </p>
         <h3>How your box is used</h3>
         <p>
           Measurements of the box and its projects: CPU, memory, disk and network use, how many requests each app
-          serves and how fast, whether services are healthy. We use them to run the service, plan capacity and,
-          once pricing exists, to bill you.
+          serves and how fast, whether services are healthy. These measurements help you plan capacity and diagnose issues. The managed fee is per box.
         </p>
         <h3>Logs</h3>
         <p>
@@ -82,8 +80,7 @@ const sections: Section[] = [
         <p>What you send us, and our replies.</p>
         <h3>This website</h3>
         <p>
-          shiptiffin.com runs on a Tiffin box. It counts visits the way every Tiffin box does: without cookies or
-          scripts, from the request itself. A visitor is a hash of the IP address and browser with a salt that
+          shiptiffin.com runs on a Tiffin box. It counts visits the way every Tiffin box does: without analytics cookies. Requests count page loads. First-party browser code counts page changes, demo playback, setup choices and command copies, and reports performance measurements. A visitor is a hash of the IP address and browser with a salt that
           changes daily and is deleted after 48 hours; the IP address and browser are not stored with the count.
           Browsers that send Global Privacy Control are not counted.
         </p>
@@ -220,7 +217,7 @@ const sections: Section[] = [
         <h3 id="google-store">How we store and protect it</h3>
         <ul>
           <li>
-            <strong>Where it lives:</strong> on the customer&rsquo;s own box, a server in their own Hetzner account
+            <strong>Where it lives:</strong> on the customer&rsquo;s own box, in their hosting account
             that runs for that one customer only. It is not copied to a central ShipTiffin database.
           </li>
           <li>
@@ -276,7 +273,7 @@ const sections: Section[] = [
           </li>
           <li>
             The companies that process data for us only as needed to run the service: Hetzner (hosting this website;
-            customers&rsquo; boxes run in their own Hetzner accounts), Cloudflare (DNS) and SendGrid (delivering ShipTiffin&rsquo;s own email, such as
+            customers can also use their own provider), Stripe (billing), Cloudflare (DNS and encrypted backups) and SendGrid (delivering ShipTiffin&rsquo;s own email, such as
             notices to your email address). See <a href="#providers">Who helps us run it</a>.
           </li>
           <li>When the law requires it, or to protect the security of the service and the people who use it.</li>
@@ -300,7 +297,7 @@ const sections: Section[] = [
           </li>
           <li>
             When an account is removed, the Google user data stored with it is deleted. A box lives in its
-            owner&rsquo;s Hetzner account: deleting the server there deletes everything on it.
+            owner&rsquo;s hosting account. Retained volumes and encrypted copies have separate lifetimes.
           </li>
           <li>
             To have your Google user data deleted, email {mail} from the address you signed in with, and tell us
@@ -396,8 +393,7 @@ const sections: Section[] = [
             <tr>
               <td>Hetzner</td>
               <td>
-                The server this website runs on. Your box runs in your own Hetzner account, under your agreement with
-                Hetzner; we create it there with the key you give us.
+                The server this website runs on. If you choose Hetzner, we create a server in your account with the key you provide. You can also bring an existing Ubuntu server.
               </td>
             </tr>
             <tr>
@@ -408,10 +404,14 @@ const sections: Section[] = [
               </td>
             </tr>
             <tr>
+              <td>Stripe</td>
+              <td>Processes payments and subscriptions, including billing details and transaction identifiers.</td>
+            </tr>
+            <tr>
               <td>Cloudflare</td>
               <td>
                 DNS for shiptiffin.com and shiptiffin.app, and forwarding of mail sent to our shiptiffin.com
-                addresses to our inbox. Traffic to your box does not pass through its proxy.
+                addresses to our inbox. Cloudflare R2 holds encrypted copies for managed backups. Traffic to your box does not pass through its proxy.
               </td>
             </tr>
             <tr>
@@ -426,7 +426,7 @@ const sections: Section[] = [
         <p style={{ marginTop: 16 }}>
           HTTPS certificates come from Let&rsquo;s Encrypt; like every public certificate, they publish the domain
           names they cover. If you connect GitHub to deploy your code, GitHub shares the repositories you choose
-          with your box. When we add a payment provider, we will list it here first.
+          with your box.
         </p>
       </>
     ),
@@ -437,11 +437,9 @@ const sections: Section[] = [
     body: (
       <>
         <p>
-          The dashboard sets one cookie when you sign in: a session cookie that keeps you signed in for up to 12
-          hours. It is HttpOnly, Secure and SameSite=Strict, so scripts cannot read it and other sites cannot use
-          it. This website sets no cookies at all.
+          The box dashboard uses a session cookie for up to seven days. This website uses cookies to keep you signed in and complete authentication. Stripe may use cookies to process payments and prevent fraud.
         </p>
-        <p>We use no advertising cookies, trackers or third-party analytics.</p>
+        <p>Our visit counts use no advertising cookies or third-party analytics.</p>
         <p>
           Apps that customers host on ShipTiffin may set their own cookies. Those are the customer&rsquo;s, under
           the customer&rsquo;s own policy.
@@ -463,7 +461,8 @@ const sections: Section[] = [
           Visit counts: 365 days by default (you can change it per project). They hold no IP addresses and no
           cookies; the daily salt behind them is deleted after 48 hours.
         </li>
-        <li>Data in your apps: on your server, until you delete it or delete the server in Hetzner.</li>
+        <li>App data stays on your server and any volumes you keep. Retained volumes may continue to incur provider charges.</li>
+        <li>Managed encrypted backups are kept for 30 days. We schedule removal 30 days after service ends, or seven days after confirmed box deletion. Copies in your own bucket follow your settings.</li>
         <li>Deleted databases and buckets: kept for 7 days in case you change your mind, then gone.</li>
         <li>Your Hetzner API key: forgotten once the setup, resize or deletion it was given for is done.</li>
         <li>Email you send us: as long as we need it to help you, and no longer than we have to.</li>
@@ -553,7 +552,7 @@ export default function Privacy() {
   return (
     <LegalPage
       title="Privacy policy"
-      updated="17 November 2026"
+      updated="11 December 2026"
       updatedIso="2026-11-17"
       intro="What we collect, why, how we handle Google user data, who helps us run the service, and how to have it deleted. In plain words, because you should be able to read it."
       sections={sections}

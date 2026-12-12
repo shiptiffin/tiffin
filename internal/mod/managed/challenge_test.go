@@ -28,7 +28,7 @@ func challengeRecord(v string) []libdns.Record {
 type call struct{ Auth, BoxID, Op, Value string }
 
 // controlPlane answers /api/box/acme with states in turn (the last one repeats).
-func controlPlane(t *testing.T, status int, states ...string) (*httptest.Server, *[]call) {
+func controlPlane(t *testing.T, status int, states ...string) (*httptest.Server, func() []call) {
 	t.Helper()
 	var mu sync.Mutex
 	var calls []call
@@ -55,7 +55,11 @@ func controlPlane(t *testing.T, status int, states ...string) (*httptest.Server,
 		_ = json.NewEncoder(w).Encode(map[string]string{"state": st, "error": map[string]string{"failed": "the box was set up again since"}[st]})
 	}))
 	t.Cleanup(srv.Close)
-	return srv, &calls
+	return srv, func() []call {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]call(nil), calls...)
+	}
 }
 
 func testChallenge(t *testing.T, url string) *challengeDNS {
@@ -74,10 +78,10 @@ func TestChallengeWaitsUntilPublished(t *testing.T) {
 	if _, err := d.AppendRecords(context.Background(), "shiptiffin.app.", challengeRecord(answer)); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 3 {
-		t.Fatalf("calls: %+v", *calls)
+	if len(calls()) != 3 {
+		t.Fatalf("calls: %+v", calls())
 	}
-	for _, c := range *calls {
+	for _, c := range calls() {
 		if c.Auth != "Bearer "+d.licence || c.BoxID != "box_1" || c.Op != "set" || c.Value != answer {
 			t.Fatalf("call: %+v", c)
 		}
@@ -85,7 +89,8 @@ func TestChallengeWaitsUntilPublished(t *testing.T) {
 	if _, err := d.DeleteRecords(context.Background(), "shiptiffin.app.", challengeRecord(answer)); err != nil {
 		t.Fatal(err)
 	}
-	if last := (*calls)[len(*calls)-1]; last.Op != "remove" || last.Value != answer {
+	all := calls()
+	if last := all[len(all)-1]; last.Op != "remove" || last.Value != answer {
 		t.Fatalf("remove: %+v", last)
 	}
 }
@@ -102,11 +107,11 @@ func TestChallengeFailures(t *testing.T) {
 	}
 	srv, calls := controlPlane(t, http.StatusOK, "pending")
 	d := testChallenge(t, srv.URL)
-	d.wait = 30 * time.Millisecond
+	d.wait = 150 * time.Millisecond
 	if _, err := d.AppendRecords(ctx, "shiptiffin.app.", challengeRecord(answer)); err == nil || !strings.Contains(err.Error(), "in time") {
 		t.Fatalf("never published: %v", err)
 	}
-	if len(*calls) < 2 {
+	if len(calls()) < 2 {
 		t.Fatal("it did not ask again while waiting")
 	}
 }
@@ -135,8 +140,8 @@ func TestChallengeServesOnlyItsOwnName(t *testing.T) {
 	if _, err := d.AppendRecords(ctx, "example.com.", challengeRecord(answer)); err == nil {
 		t.Error("published in another zone")
 	}
-	if len(*calls) != 0 {
-		t.Fatalf("the control plane was asked: %+v", *calls)
+	if len(calls()) != 0 {
+		t.Fatalf("the control plane was asked: %+v", calls())
 	}
 }
 

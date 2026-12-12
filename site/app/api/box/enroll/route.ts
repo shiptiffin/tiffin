@@ -3,15 +3,16 @@
 // (lib/cloud/enroll.ts). It asks from its own public IPv4 address: that is
 // the address its shiptiffin.app name is pointed at. The answer is JSON
 // whatever the status: {state: pending | ready | failed | refused, ...}.
+import { readText } from "@/lib/cloud/body";
 import { clientIP } from "@shiptiffin/sdk/analytics";
 import { tablesReady } from "@/lib/cloud/db";
 import { enrollAsk } from "@/lib/cloud/enroll";
-import { rateLimiter } from "@/lib/early-access-box";
+import { quota } from "@/lib/cloud/quota";
 
 export const dynamic = "force-dynamic";
 
 // Per address: a run asks to start once, then every two seconds for a few minutes.
-const limit = rateLimiter(400, 10 * 60_000);
+const limit = quota("enroll", 400, 10 * 60_000);
 
 const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
@@ -19,11 +20,12 @@ export async function POST(request: Request) {
   if (!(await tablesReady())) return answer({ state: "refused", error: "Not ready. Try again in a minute." }, 503);
   // The address the server's request came from (the last X-Forwarded-For entry is our edge's own).
   const ip = clientIP(request);
-  if (!limit(ip ?? "unknown")) return answer({ state: "refused", error: "Too many requests. Wait a few minutes." }, 429);
-  const text = await request.text();
+  if (!(await limit(ip ?? "unknown"))) return answer({ state: "refused", error: "Too many requests. Wait a few minutes." }, 429);
+  const text = await readText(request, 1024);
+  if (text === null) return answer({ state: "refused", error: "Request too large." }, 413);
   let body: Record<string, unknown> = {};
   try {
-    if (text.length <= 1024) body = JSON.parse(text || "{}");
+    body = JSON.parse(text || "{}");
   } catch {}
   try {
     const out = await enrollAsk(body.code, body.op, ip);

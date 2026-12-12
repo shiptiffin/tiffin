@@ -2,8 +2,11 @@
 
 On by default:
 
-- **Rate limits** per IP for every app, a strict limit on sign-in endpoints, and a
-  generous one for the dashboard. Every write to a sign-in path counts, a Next.js Server
+- **Rate limits** apply per client address and project. Apps and aliases in one
+  project share an allowance. IPv6 addresses share a bucket within each /64.
+  Across the box one client gets at most four times the app limit for pages and
+  API calls. Sign-in endpoints have an additional limit and the dashboard has
+  its own allowance. Every write to a sign-in path counts, a Next.js Server
   Action posted from a page such as `/sign-in` included: no header can show a request is a
   real Server Action, and other frameworks ignore it.
   Fingerprinted build files (`/_next/static/...`, `main.3f9a2c1d.js`) count toward their own
@@ -25,14 +28,49 @@ On by default:
 - **Firewall:** only SSH and the edge ports are open (plus UDP 443 for HTTP/3 on a
   server); everything else the box runs is private.
 
-When you need them:
+## When traffic rises
 
-- **Under attack:** `tiffin protect under-attack --on --minutes 60` puts a small
-  proof-of-work challenge in front of every app (real browsers pass in a fraction of a
-  second) and tightens limits. It turns itself off. Clients that can't run JavaScript are
-  challenged too, whatever headers they send (a made-up `Authorization: Bearer` would
-  otherwise let any bot through): list the paths your API clients call as exempt, and
-  they stay rate limited instead (`PUT /v1/protect {challenge: {exemptPaths: ["/api/v1/"]}}`).
+Use **Protection › Recent app traffic** or `GET /v1/protect/traffic` to see the ten
+largest groups by response bytes. Groups combine host, route family and crawler
+purpose. The sample uses the last 512 KiB of the active access log, up to 15 minutes.
+It includes bots that Analytics filters out after the response. Time adds up request
+durations, including transfer time. Cache hits count only explicit `HIT` responses
+in `X-Cache` or `X-Nextjs-Cache`. An app can return 403 and 429 too. The report
+contains no visitor IPs, paths or headers.
+
+For a busy endpoint, add a per-address budget under **Protection**. This example
+for `PUT /v1/protect` allows 30 requests per minute to one exact path. Sending
+`budgets` replaces the whole list. The project and box limits still apply.
+
+```json
+{"budgets":[{"host":"shop.example.com","path":"/api/events","limit":{"requests":30,"windowSeconds":60},"exemptPost":true}]}
+```
+
+Use `exemptPost` only for endpoints that authenticate the caller themselves, such
+as a webhook that verifies a signature. It skips the browser check on that exact POST.
+Existing `challenge.exemptPaths` rules apply to path prefixes across all challenged hosts.
+
+**Under-attack mode** adds a browser proof of work and tighter limits. In Protection,
+select the affected app hosts and review which callbacks, crawlers and API clients
+might be interrupted. A successful browser check normally grants 24 hours of clearance.
+Clients without JavaScript may need an exemption. For one host, use
+`POST /v1/protect/under-attack` with this body.
+
+```json
+{"on":true,"minutes":60,"hosts":["shop.example.com"]}
+```
+
+An empty or omitted host list applies to every app, as does
+`tiffin protect under-attack --on --minutes 60`. The dashboard stays accessible.
+The emergency ends automatically. Persistent challenge rules stay in place.
+
+If a policy fails to load, the edge tries the previous working policy with the new
+routes. At first boot it uses default request limits. Check **Protection** for active
+and requested revisions and a degraded warning. A saved change takes effect once
+the edge confirms it. The box sends a notice through configured alert channels.
+
+## Optional controls
+
 - **WAF:** Coraza with the OWASP Core Rule Set, opt-in (`PUT /v1/protect {waf: true}`).
   It inspects the first 12.5 MB of a request body and passes the rest through, so
   uploads of any size still reach the app.

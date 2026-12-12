@@ -66,6 +66,11 @@ each page its real `lastmod`: when every page has the same date (usually the bui
 time, as many Next.js sitemaps do), the box can't tell which changed and sends only new
 and removed pages.
 
+If a sitemap index or one of its files fails, the box keeps the last complete
+snapshot. It waits for a successful read before comparing pages and sending
+removals. A failed robots check also pauses submissions. The next complete
+check picks up changes made during the interruption.
+
 In Next.js, `app/sitemap.ts`:
 
 ```ts
@@ -88,11 +93,16 @@ The box reads its own access log for the crawlers that matter: Googlebot, Bingbo
 Applebot and DuckDuckBot (search), OpenAI's OAI-SearchBot, Claude-SearchBot and
 PerplexityBot (AI search), ChatGPT-User, Claude-User and Perplexity-User (a page
 fetched for someone's question in a chat), and GPTBot and ClaudeBot (AI training).
-A bot counts only when it comes from the addresses its company publishes; anything
-else claiming to be Googlebot is counted apart, as a fake, and ignored. For each: when
-it last came, which page, how many pages in the last 7 days, how many answered with an
-error, and the last 10 errors with their address, path and status (`errorPaths`). The
-daily counts are kept for 16 months, for Analytics › Search.
+A bot counts when its name and network match the provider’s published list.
+Other claims are counted separately as unverified. Requests, distinct pages,
+errors and unverified claims use the same seven UTC dates including today.
+The box also reports the last visit and the last 10 errors with their address,
+path and status (`errorPaths`). Analytics › Search keeps daily counts for 16 months.
+
+If you want search visibility while asking training crawlers to stay away,
+use separate rules in your app’s `robots.txt` for the training agents. Those
+rules depend on crawler cooperation. [Protection](https://shiptiffin.com/docs/protection.md) controls
+requests before they reach your app.
 
 These are visits, not rankings: Googlebot reading a page does not mean Google shows
 it. For that, use Google Search Console.

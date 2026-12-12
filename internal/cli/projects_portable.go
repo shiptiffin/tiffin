@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"filippo.io/age"
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/boxfile"
 	"github.com/shiptiffin/tiffin/internal/dnskit"
@@ -704,11 +703,12 @@ func (a *app) moveClients(ctx context.Context, from, to string) (src, dst *clien
 			sort.Strings(names)
 			return nil, &exitError{ExitInvalid, "no box named " + name + " in " + a.boxesPath() + hintOf("boxes this CLI knows: "+orDefault(strings.Join(names, ", "), "none")+"; create one with tiffin up")}
 		}
-		tok := bx.Token
-		if a.token == "" && a.agentRun() && bx.AgentToken != "" {
-			tok = bx.AgentToken
+		// A single token cannot authorize two boxes. Never forward it or
+		// silently substitute the saved owner credential for an agent.
+		if a.agentRun() || a.token != "" {
+			return nil, &exitError{ExitAuth, "a cross-box move requires the owner to run it with both named boxes and no TIFFIN_TOKEN"}
 		}
-		return a.boxClient(bx, tok)
+		return a.boxClient(bx, bx.Token)
 	}
 	if from != "" && from == to {
 		return nil, nil, "", &exitError{ExitInvalid, "--from and --to are the same box"}
@@ -737,67 +737,6 @@ func (a *app) moveClients(ctx context.Context, from, to string) (src, dst *clien
 		return nil, nil, "", err
 	}
 	return src, dst, orDefault(fromName, "this box"), nil
-}
-
-// addMoveTool gives `tiffin mcp` a project_move tool when this CLI knows
-// another box: a move spans two boxes, so no single box's API can offer it.
-// It acts as each box's agent key.
-func (a *app) addMoveTool(srv *sdk.Server, current string, bx *boxConfig) {
-	f, err := a.loadBoxes()
-	if err != nil || bx == nil || bx.AgentToken == "" {
-		return
-	}
-	var others []string
-	for n, b := range f.Boxes {
-		if n != current && b.AgentToken != "" {
-			others = append(others, n)
-		}
-	}
-	if len(others) == 0 {
-		return
-	}
-	sort.Strings(others)
-	to, _ := json.Marshal(others)
-	schema := json.RawMessage(`{"type":"object","properties":{` +
-		`"project":{"type":"string","pattern":"^[a-z][a-z0-9-]{0,39}$","description":"The project to move"},` +
-		`"to":{"type":"string","enum":` + string(to) + `,"description":"The box to move it to"},` +
-		`"updateDns":{"type":"boolean","description":"Let the new box set custom domains' DNS records where its DNS provider holds the zone"}},` +
-		`"required":["project","to"],"additionalProperties":false}`)
-	t, d := true, false
-	srv.AddTool(&sdk.Tool{Name: "project_move", Title: "Move a project to another box", InputSchema: schema,
-		Description: "Moves a project from this box (" + current + ") to another box this CLI knows: its export streams straight into an import " +
-			"there (database, files, cache, secrets, settings, History, apps), then the project here is stopped (not destroyed). Returns the " +
-			"apps' old and new addresses, custom domains (and their DNS records), and the next step: destroying it here once the move is checked. " +
-			"Takes as long as copying the project's data.",
-		Annotations: &sdk.ToolAnnotations{Title: "Move a project to another box", DestructiveHint: &t, OpenWorldHint: &d}},
-		func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-			var in struct {
-				Project   string `json:"project"`
-				To        string `json:"to"`
-				UpdateDNS bool   `json:"updateDns"`
-			}
-			fail := func(msg string) *sdk.CallToolResult {
-				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: msg}}}
-			}
-			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil || in.Project == "" || f.Boxes[in.To] == nil {
-				return fail("pass {\"project\": \"...\", \"to\": one of " + string(to) + "}"), nil
-			}
-			src, err := a.boxClient(bx, bx.AgentToken)
-			if err != nil {
-				return fail(err.Error()), nil
-			}
-			dst, err := a.boxClient(f.Boxes[in.To], f.Boxes[in.To].AgentToken)
-			if err != nil {
-				return fail(err.Error()), nil
-			}
-			src.session, dst.session = orDefault(a.session, "mcp:project_move"), orDefault(a.session, "mcp:project_move")
-			res, err := moveProject(ctx, src, dst, moveOptions{project: in.Project, fromName: current, toName: in.To, updateDNS: in.UpdateDNS})
-			if err != nil {
-				return fail(err.Error()), nil
-			}
-			raw, _ := json.Marshal(res)
-			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: string(raw)}}}, nil
-		})
 }
 
 func (a *app) projectMoveCmd() *cobra.Command {

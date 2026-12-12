@@ -80,6 +80,12 @@ export async function render(
   switch (kind) {
     case "paid":
       return mails.paid(box);
+    case "backup_overdue":
+      return {
+        to: box.email,
+        subject: `Check off-site backups for ${box.name ?? "your box"}`,
+        text: `Your box has not reported a recent off-site recovery point. Open Backups in the dashboard to check the latest copy and save your recovery passphrase. Please keep an independent export until copying is confirmed. ${ACCOUNT}`,
+      };
     case "ready":
       return mails.ready(box);
     case "setup_failed":

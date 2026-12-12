@@ -11,7 +11,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!sameOrigin(request)) return problem(403, "Cross-site request refused.");
   const acct = await currentAccount({ fresh: true });
   if (!acct) return problem(401, "Sign in first.");
-  if (!actionLimit(acct.id)) return problem(429, "Too many tries. Wait a few minutes.");
+  if (!(await actionLimit(acct.id))) return problem(429, "Too many tries. Wait a few minutes.");
   const body = await readJson<{ token?: string }>(request);
   if (!body) return problem(400, "Bad request.");
   try {

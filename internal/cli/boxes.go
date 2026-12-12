@@ -21,8 +21,8 @@ import (
 type boxConfig struct {
 	Provider   string    `json:"provider"`
 	URL        string    `json:"url"`
-	Token      string    `json:"token"`      // owner token: stays on this computer
-	AgentToken string    `json:"agentToken"` // what `tiffin mcp` gives agents
+	Token      string    `json:"token"`                // owner token: stays on this computer
+	AgentToken string    `json:"agentToken,omitempty"` // legacy only, never used for authentication
 	CAFile     string    `json:"caFile"`
 	Build      string    `json:"build"`
 	CreatedAt  time.Time `json:"createdAt"`

@@ -41,8 +41,10 @@ The steps for a server you already have are in the next section.
    choose **Continue without SSH**, then select **Continue to payment**.
 4. **Pay.** One subscription per box, by card, in Stripe's payment form inside the same
    page. The page is never left, so the token it holds in memory is still there when the
-   payment goes through, and setup starts at once. A second payment for the same box (two
-   tabs) is cancelled and refunded automatically. If you close the page between paying and
+   payment goes through, and setup starts at once. A stale tab must resume the original box.
+   If two payments still reach the same box, the extra subscription is cancelled
+   and its payment is refunded. If the founding offer ends while you are setting up,
+   you can review the new price before continuing. If you close the page between paying and
    setup starting, open /start again and paste the token once more: it was never stored.
 5. **Create.** A worker on ShipTiffin's own box makes the server, firewall, volume and a
    setup SSH key in your project (all labelled `tiffin-box=<name>` and
@@ -119,7 +121,7 @@ tiffin projects move <project> --from local --to <name>
   never sees. The worker clears it when the job ends, whether setup worked or not;
   anything older than two hours is wiped regardless. What stays is a fingerprint: the
   first 12 hex characters of its SHA-256.
-- **Never stored.** Nothing keeps your key past its job. A resize, or deleting the server,
+- **Temporary storage.** Only the encrypted value is saved with the job. The worker clears it when the job ends. A resize, or deleting the server,
   asks for a key again, uses it for that job and forgets it the same way.
 - **Every call is logged.** Each request ShipTiffin makes with your key (method, path,
   time, Hetzner's answer) is listed in your account, from the first check to the last
@@ -189,7 +191,10 @@ tiffin projects move <project> --from local --to <name>
   whether the subscription is active; until the owner first signs in it may also ask for a
   fresh sign-in link (above) and for the next check-in within minutes. A check-in counts only with the licence of the box's latest setup, sent from the
   box's own address. It also carries the public half of the box's off-site backup key, and
-  the answer the credentials sealed to it (below).
+  the answer the credentials sealed to it (below). Recent boxes also report whether
+  copying is pending, managed, disabled or using your own bucket, when the last copy
+  completed, the corresponding recovery point, whether the copy is stale, and whether
+  you marked the recovery passphrase as saved. The passphrase stays on your box.
 - **Support access** is yours to grant: support never logs in by default, and there is no
   button for it yet. Write to hello@shiptiffin.com and we arrange it with you by email: you
   add a temporary SSH key and open port 22 for us, and remove both afterwards.
@@ -253,6 +258,12 @@ Every backup set is also copied off the server, as on any box with
   they stay off until `tiffin backups offsite managed` (or the dashboard's button).
 - **Deleted 7 days after the box.** Deleting the server marks the box's folder; 7 days
   later the worker empties it, with credentials for that folder alone.
+
+Your account lists the last reported copy separately from the server's running status.
+Check **Backups** on the box before relying on a copy. Older boxes may show no report.
+For boxes reporting managed or pending copies, we email you if there is no first copy
+after eight hours, if the box reports a stale copy or if the recovery point is more
+than thirteen hours old. Allow for the time between check-ins.
 
 On the box, `tiffin restore <id> --from offsite` restores a copy like a local backup.
 After losing the server, write to hello@shiptiffin.com: the copies are in the lost box's
@@ -331,10 +342,12 @@ cancel the subscription.
   for, then ends as described above. The server and apps keep running in your Hetzner
   account; updates, monitoring and off-site backups stop; the address goes 30 days later.
   Until the month ends, **Keep subscription** undoes it.
-- **Delete the server** (it asks for a Hetzner token) removes the address first, then
-  deletes the server, its firewall and, if you tick it, its data volume: only what carries
-  the box's `shiptiffin-box` label. Its off-site backups are deleted 7 days later. It ends
-  the subscription at once. Your account shows the progress, then a single *Deleted* line,
+- **Delete the server** checks your Hetzner token against the recorded resources before
+  ending the subscription. The worker verifies the resource IDs and labels before
+  removing the address and deleting the server and firewall. The data volume stays by
+  default. Tick the additional confirmation to delete it. A retry keeps your original
+  choice. Existing managed copies expire seven days after deletion is confirmed.
+  A stopped deletion may leave billable resources. Check them at Hetzner before retrying. Your account shows the progress, then a single *Deleted* line,
   and you get an email saying what went. A deleted box stays deleted; a data volume you
   kept stays in your Hetzner project, billed by Hetzner, until you delete it there.
 

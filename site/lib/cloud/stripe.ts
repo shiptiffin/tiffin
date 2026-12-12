@@ -2,6 +2,7 @@
 // encoded as Stripe's API wants, and the webhook signature check. Test mode
 // until the owner says otherwise; the keys come from the project's secrets.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { monthlyCents } from "./money";
 
 export const STRIPE_API = "https://api.stripe.com/v1";
 /**
@@ -43,6 +44,26 @@ export function formEncode(obj: Record<string, unknown>, prefix = ""): string {
 
 export type Stripe = ReturnType<typeof stripeClient>;
 
+type Price = {
+  id: string;
+  active: boolean;
+  currency: string;
+  unit_amount: number | null;
+  billing_scheme: string;
+  transform_quantity?: unknown;
+  recurring: { interval: string; interval_count: number; usage_type: string } | null;
+};
+
+type Coupon = {
+  valid: boolean;
+  times_redeemed: number;
+  max_redemptions: number | null;
+  amount_off: number | null;
+  currency: string | null;
+  duration: string;
+  duration_in_months: number | null;
+};
+
 export function stripeClient(secretKey: string, base = process.env.STRIPE_API_BASE || STRIPE_API) {
   async function req<T = any>(method: "GET" | "POST" | "DELETE", path: string, params?: Record<string, unknown>, idempotencyKey?: string): Promise<T> {
     let url = base.replace(/\/+$/, "") + path;
@@ -63,26 +84,33 @@ export function stripeClient(secretKey: string, base = process.env.STRIPE_API_BA
     return json as T;
   }
 
-  let priceCache: { id: string; at: number } | null = null;
+  let priceCache: { id: string; fixed: string; at: number } | null = null;
 
   return {
     req,
     /** The monthly price: STRIPE_PRICE_MONTHLY, else the active price with lookup key box_monthly_v1. */
     async monthlyPrice(): Promise<string> {
-      const fixed = process.env.STRIPE_PRICE_MONTHLY?.trim();
-      if (fixed) return fixed;
-      if (priceCache && Date.now() - priceCache.at < 10 * 60_000) return priceCache.id;
-      const list = await req<{ data: { id: string }[] }>("GET", "/prices", { lookup_keys: [PRICE_LOOKUP_KEY], active: true, limit: 1 });
-      const id = list.data[0]?.id;
-      if (!id) throw new StripeError(`No active Stripe price with lookup key ${PRICE_LOOKUP_KEY}`, 500);
-      priceCache = { id, at: Date.now() };
-      return id;
+      const fixed = process.env.STRIPE_PRICE_MONTHLY?.trim() || "";
+      if (priceCache?.fixed === fixed && Date.now() - priceCache.at < 10 * 60_000) return priceCache.id;
+      // The Checkout subtotal alone can't distinguish monthly from annual
+      // billing. Verify both price sources before creating a subscription.
+      const p = fixed
+        ? await req<Price>("GET", `/prices/${encodeURIComponent(fixed)}`)
+        : (await req<{ data: Price[] }>("GET", "/prices", { lookup_keys: [PRICE_LOOKUP_KEY], active: true, limit: 1 })).data[0];
+      if (!p?.id || (fixed && fixed !== p.id) || !p.active || p.currency !== "usd" || p.unit_amount !== monthlyCents(false) ||
+          p.billing_scheme !== "per_unit" || p.transform_quantity != null || p.recurring?.interval !== "month" ||
+          p.recurring.interval_count !== 1 || p.recurring.usage_type !== "licensed") {
+        throw new StripeError("Configured Stripe price does not match the advertised monthly plan", 500);
+      }
+      priceCache = { id: p.id, fixed, at: Date.now() };
+      return p.id;
     },
     /** Whether the founding coupon can still be redeemed (valid and under its own limit). */
     async couponOpen(coupon: string): Promise<boolean> {
       try {
-        const c = await req<{ valid: boolean; times_redeemed: number; max_redemptions: number | null }>("GET", `/coupons/${encodeURIComponent(coupon)}`);
-        return c.valid && (c.max_redemptions == null || c.times_redeemed < c.max_redemptions);
+        const c = await req<Coupon>("GET", `/coupons/${encodeURIComponent(coupon)}`);
+        return c.valid === true && c.currency === "usd" && c.amount_off === monthlyCents(false) - monthlyCents(true) &&
+          c.duration === "repeating" && c.duration_in_months === 24 && (c.max_redemptions == null || c.times_redeemed < c.max_redemptions);
       } catch {
         return false;
       }

@@ -45,7 +45,7 @@
         "repo": "acme/shop",
         "branch": "main",
         "path": "apps/web",
-        "previews": "same-repo"
+        "previews": "off"
       }
     }
   },

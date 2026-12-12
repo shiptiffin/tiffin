@@ -5,7 +5,7 @@ import { cancelHow, openedVia, requestFrom, signInCallbacks } from "./track";
 
 describe("signInCallbacks", () => {
   test("lands on /sign-in/done, which goes on to the same next", () => {
-    for (const next of ["/start", "/account", "/api/cloud/boxes/box_1/open", "/start?new=1"]) {
+    for (const next of ["/start", "/account", "/api/cloud/boxes/box_1/open", "/start?new=1", "/start?provider=own", "/start?provider=hetzner"]) {
       const { callbackURL, newUserCallbackURL } = signInCallbacks(next);
       for (const to of [callbackURL, newUserCallbackURL]) {
         const u = new URL(to, "https://shiptiffin.com");
@@ -64,4 +64,31 @@ describe("event props", () => {
     expect(cancelHow("delete-server")).toBe("delete_server");
     for (const a of ["resume", "resize", "new-signin", "forget-signin"]) expect(cancelHow(a)).toBeNull();
   });
+});
+
+test.skipIf(!process.env.TIFFIN_QUOTA_TEST_DB)("committed milestones deduplicate across monitors and require consent and copy evidence", async () => {
+  const postgres = (await import("postgres")).default;
+  const { queueMilestones } = await import("./db");
+  const db = postgres(process.env.TIFFIN_QUOTA_TEST_DB!, { prepare: false });
+  try {
+    await db.begin(async tx => {
+      await tx`create temporary table cloud_boxes (id text, status text, stripe_subscription_id text, checkout_attempt jsonb, ready_at timestamptz, backup_report jsonb) on commit drop`;
+      await tx`create temporary table cloud_outbox (box_id text, kind text, key text, status text default 'queued', created_at timestamptz default now(), unique (box_id,kind,key)) on commit drop`;
+      await tx`insert into cloud_boxes values
+        ('one','active','s1','{"track":true}',now(),'{"state":"managed"}'),
+        ('two','failed','s2','{"track":true}',null,null),
+        ('three','active','s3','{"track":false}',now(),null),
+        ('four','active','s4','{"track":true}',now(),null)`;
+      await tx`insert into cloud_outbox (box_id, kind, key) values ('one','checkout_completed','s1'), ('two','checkout_completed','s2'), ('three','checkout_completed','s3'), ('one','setup_failed','1')`;
+      expect(await queueMilestones(tx)).toBe(3);
+      expect(await queueMilestones(tx)).toBe(0);
+      await tx`update cloud_boxes set backup_report='{"state":"custom","lastCopyAt":"2026-10-08T12:00:00.000Z"}' where id='one'`;
+      expect(await queueMilestones(tx)).toBe(0);
+      await tx`update cloud_boxes set backup_report='{"state":"managed","lastCopyAt":"2026-10-08T12:00:00.000Z"}' where id='one'`;
+      expect(await queueMilestones(tx)).toBe(1);
+      expect(await queueMilestones(tx)).toBe(0);
+      const rows = await tx`select box_id,kind from cloud_outbox where key='' order by box_id, kind`;
+      expect(rows.map(r => [r.box_id, r.kind])).toEqual([["one","box_live"],["one","box_setup_failed"],["one","first_managed_backup"],["two","box_setup_failed"]]);
+    });
+  } finally { await db.end(); }
 });

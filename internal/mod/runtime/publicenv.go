@@ -106,7 +106,7 @@ func (r *rt) rebuildIfStale(ctx context.Context, d *Deploy, spec *manifest.App) 
 	if d.PublicEnv == "" || spec.Role == manifest.RoleWorker {
 		return false // built before the box kept track, or no browser code
 	}
-	all, err := r.p.ProjectEnv(ctx, d.Project, d.App)
+	all, err := r.environment(ctx, d.Project, d.App, d.Preview)
 	if err != nil {
 		return false
 	}

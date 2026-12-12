@@ -6,6 +6,7 @@
 // checkout.session.async_payment_failed, customer.subscription.created,
 // customer.subscription.updated, customer.subscription.deleted, invoice.paid,
 // invoice.payment_failed and charge.refunded.
+import { readText } from "@/lib/cloud/body";
 import { after } from "next/server";
 import { drainOutbox, stripe } from "@/lib/cloud/actions";
 import { handleEvent, type StripeEvent } from "@/lib/cloud/billing";
@@ -17,8 +18,9 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
   if (!secret) return new Response("webhooks are not set up", { status: 503 });
-  const raw = await request.text();
-  if (raw.length > 512_000 || !verifyStripeSignature(raw, request.headers.get("stripe-signature"), secret)) {
+  const raw = await readText(request, 512_000);
+  if (raw === null) return new Response("too big", { status: 413 });
+  if (!verifyStripeSignature(raw, request.headers.get("stripe-signature"), secret)) {
     return new Response("bad signature", { status: 400 });
   }
   let ev: StripeEvent;

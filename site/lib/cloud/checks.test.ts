@@ -370,6 +370,17 @@ describe("outbox", () => {
     last_heartbeat_at: null, extras_paused_at: null, kill_reason: null, stripe_subscription_id: "sub_1", status: "queued", box_status: "active" as string | null,
     created_at: new Date("2026-10-08T12:00:00Z"),
   });
+  test("managed milestones send only a fixed event name and time, and respect a later opt-out", async () => {
+    const st = new MemOutbox();
+    const names = ["checkout_completed", "box_live", "box_setup_failed", "first_managed_backup"];
+    st.rows.push(...names.map((kind, i) => ({ ...row(i, kind, { private: "secret" }), analytics_allowed: true })));
+    st.rows.push({ ...row(5, "box_live"), analytics_allowed: false }, row(6, "box_setup_failed"));
+    const calls: unknown[][] = [];
+    const analytics = async (...args: unknown[]) => { calls.push(args); return true; };
+    expect(await drain(st, { analytics })).toMatchObject({ done: 4, dropped: 2 });
+    expect(calls).toEqual(names.map(name => [name, undefined, { at: st.rows[0]!.created_at }]));
+    expect(await drain(st, { analytics })).toMatchObject({ done: 0 });
+  });
   test("sends, retries with backoff while the mail server is down, gives up after ten tries", async () => {
     const st = new MemOutbox();
     st.rows.push(row(1, "ready"), row(2, "setup_failed", { error: "apt failed" }));

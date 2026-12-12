@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { offsiteSoon, OFFSITE_PENDING_SECONDS, renewable } from "./actions";
+import { checkCheckoutBox, offsiteSoon, OFFSITE_PENDING_SECONDS, renewable } from "./actions";
 import { checkoutHandle, checkoutUrl, type CheckoutAttempt, type CheckoutBox, type CheckoutRepo, type Session } from "./checkout";
 import { StripeError } from "./stripe";
 
@@ -38,7 +38,7 @@ class FakeStripe {
     // As Stripe answers: a hosted session has a url, an embedded one a client secret and no url.
     const cs: Session =
       params.ui_mode === "embedded_page"
-        ? { id: `cs_${n}`, url: null, client_secret: `cs_${n}_secret_x`, expires_at: Number(params.expires_at) }
+        ? { currency: "usd", amount_subtotal: 1900, total_details: { amount_discount: params.discounts ? 700 : 0 }, id: `cs_${n}`, url: null, client_secret: `cs_${n}_secret_x`, expires_at: Number(params.expires_at) }
         : { id: `cs_${n}`, url: `https://checkout.stripe.test/c/${n}`, expires_at: Number(params.expires_at) };
     this.sessions.push(cs);
     this.cache.set(key, { params: json, result: cs });
@@ -176,9 +176,71 @@ describe("The payment form inside /start", () => {
   const embedded = async () => ({ ...(await build()), params: { ...(await build()).params, ui_mode: "embedded_page", redirect_on_completion: "never" } });
   const form = () => checkoutHandle(repo, stripe, "box_1", "embedded", embedded, clock);
 
+  for (const reason of ["coupon loss", "request refusal"] as const) {
+    test(`two tabs seeing the same ${reason} reuse one replacement and its quote`, async () => {
+      const { params } = await embedded();
+      repo.box.checkout_attempt = { id: "old", key: "checkout:box_1:old", params, at: now.toISOString(), track: true };
+      if (reason === "coupon loss") stripe.couponGone = true;
+      else {
+        repo.box.checkout_attempt.params.legacy = true;
+        stripe.refused = "legacy";
+      }
+      const load = (track: boolean) => checkoutHandle(repo, stripe, "box_1", "embedded", embedded, clock, { track });
+      const create = stripe.createCheckout.bind(stripe);
+      let other: Awaited<ReturnType<typeof load>> | undefined;
+      let replacement: string | undefined;
+      // The first call is in flight outside the row lock. Let another tab
+      // finish replacing that same attempt before the first refusal arrives.
+      stripe.createCheckout = async (p, key) => {
+        stripe.createCheckout = create;
+        other = await load(false);
+        replacement = repo.box.checkout_attempt?.id;
+        return create(p, key);
+      };
+      const current = await load(true);
+      expect(current).toEqual(other);
+      expect(current.founding).toBe(reason !== "coupon loss");
+      expect(replacement).not.toBe("old");
+      expect(repo.box.checkout_attempt?.id).toBe(replacement);
+      expect(repo.box.checkout_attempt?.track).toBe(false);
+      expect(stripe.sessions).toHaveLength(1);
+    });
+  }
+
+  test("the replacement lock checks whether another tab has paid before retrying", async () => {
+    let paid = false;
+    stripe.createCheckout = async () => {
+      paid = true;
+      throw new StripeError("request refused", 400);
+    };
+    const check = () => { if (paid) throw new Error("already paid"); };
+    await expect(checkoutHandle(repo, stripe, "box_1", "embedded", embedded, clock, { check })).rejects.toThrow("already paid");
+  });
+
+  test("an ambiguous coupon error does not replace a possibly completed request", async () => {
+    let calls = 0;
+    stripe.createCheckout = async () => {
+      calls++;
+      throw new StripeError("coupon service unavailable", 503);
+    };
+    await expect(form()).rejects.toThrow("coupon service unavailable");
+    expect(calls).toBe(1);
+    expect(repo.box.checkout_attempt?.params.discounts).toEqual([{ coupon: "FOUNDING" }]);
+  });
+
+  test("a later privacy opt-out applies to the original checkout without recreating it", async () => {
+    const load = (track: boolean) => checkoutHandle(repo, stripe, "box_1", "embedded", embedded, clock, { track });
+    const session = await load(true);
+    expect(repo.box.checkout_attempt?.track).toBe(true);
+    expect(await load(false)).toEqual(session);
+    expect(await load(true)).toEqual(session);
+    expect(repo.box.checkout_attempt?.track).toBe(false);
+    expect(stripe.sessions.length).toBe(1);
+  });
+
   test("gives the client secret and stores no url; asking again gets the same session, its secret never stored", async () => {
     const a = await form();
-    expect(a).toEqual({ url: null, clientSecret: "cs_1_secret_x" });
+    expect(a).toEqual({ url: null, clientSecret: "cs_1_secret_x", founding: true });
     expect(repo.box.checkout_url).toBeNull();
     expect(repo.box.checkout_session_id).toBe("cs_1");
     expect(JSON.stringify(repo.box)).not.toContain("secret_x");
@@ -227,4 +289,24 @@ test("a new paid box waiting for its first off-site credentials checks in again 
   expect(offsiteSoon(fresh, false, "key", false, now)).toBeUndefined(); // not paid
   expect(offsiteSoon(fresh, true, null, false, now)).toBeUndefined(); // no key yet
   expect(offsiteSoon({ ready_at: new Date("2026-10-08T19:00:00Z") }, true, "key", false, now)).toBeUndefined(); // past its first day
+});
+
+test("A later tab cannot start payment after its exact box has been paid", async () => {
+  const b = { id: "box_1", user_id: "u", status: "awaiting_payment" as const, first_paid_at: null, plan_status: "none", refunded_at: null };
+  checkCheckoutBox(b, "u", "box_1", false);
+  expect(() => checkCheckoutBox(b, "u", "box_2", false)).toThrow();
+  expect(() => checkCheckoutBox(b, "another", "box_1", false)).toThrow();
+  await url();
+  const check = () => checkCheckoutBox({ ...b, status: "paid" }, "u", "box_1", false);
+  await expect(checkoutHandle(repo, stripe, b.id, "hosted", build, clock, { check })).rejects.toThrow("another tab");
+  expect(stripe.calls).toBe(1);
+});
+
+test("A coupon lost during checkout cannot leave a founding offer beside a full-price form", async () => {
+  stripe.couponGone = true;
+  const embedded = async () => ({ ...(await build()), params: { ...(await build()).params, ui_mode: "embedded_page" } });
+  const cs = await checkoutHandle(repo, stripe, "box_1", "embedded", embedded, clock);
+  expect(cs.founding).toBe(false);
+  stripe.sessions[0]!.amount_subtotal = 2500;
+  await expect(checkoutHandle(repo, stripe, "box_1", "embedded", embedded, clock)).rejects.toThrow("Unexpected monthly");
 });

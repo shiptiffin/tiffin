@@ -1317,7 +1317,9 @@ func TestLogs(t *testing.T) {
 	if reqs != 3 {
 		t.Fatalf("want 3 request lines, got %d in %+v", reqs, lines)
 	}
-	if got := h.r.readLogs("shop", "api", "", "", time.Time{}, 2); len(got) != 2 || got[1].Text != lines[len(lines)-1].Text {
+	// Health checks can append a GET / between reads. The limited result
+	// must end at the same line or a later one, in chronological order.
+	if got := h.r.readLogs("shop", "api", "", "", time.Time{}, 2); len(got) != 2 || got[1].Time.Before(lines[len(lines)-1].Time) || got[1].Time.Before(got[0].Time) {
 		t.Fatalf("limit keeps the newest lines: %+v", got)
 	}
 	if got := h.r.readLogs("shop", "api", "", "dep_OTHER", time.Time{}, 0); len(got) != 0 {
@@ -1327,8 +1329,10 @@ func TestLogs(t *testing.T) {
 	if len(polled) < 3 {
 		t.Fatalf("follow saw %d lines", len(polled))
 	}
-	if again := f.poll(); len(again) != 0 {
-		t.Fatalf("follow repeated lines: %+v", again)
+	for _, line := range f.poll() {
+		if strings.HasPrefix(line.Text, "GET /api/req-") {
+			t.Fatalf("follow repeated request: %+v", line)
+		}
 	}
 	since, err := parseSince("5m", time.Now())
 	if err != nil || time.Since(since) < 4*time.Minute {
@@ -1762,7 +1766,7 @@ func TestAPI(t *testing.T) {
 	}
 }
 
-func TestPreviewMailGoesToTheDevInbox(t *testing.T) {
+func TestPreviewDoesNotInheritProductionMail(t *testing.T) {
 	h := newHarness(t)
 	h.mf.Env["SMTP_URL"] = "smtp://p_shop:secret@127.0.0.1:2525"
 	h.apply()
@@ -1777,16 +1781,15 @@ func TestPreviewMailGoesToTheDevInbox(t *testing.T) {
 	if got[""] != "smtp://p_shop:secret@127.0.0.1:2525" {
 		t.Errorf("production SMTP_URL changed: %q", got[""])
 	}
-	if !strings.Contains(got["mail-test"], "p_shop+mail-test:secret@") {
-		t.Errorf("preview SMTP_URL not routed to the dev inbox: %q", got["mail-test"])
+	if got["mail-test"] != "" {
+		t.Errorf("preview inherited production SMTP credentials: %q", got["mail-test"])
 	}
 	if v, _, _ := h.p.DB.KVGet(context.Background(), "runtime", "host-ip"); string(v) != "127.0.0.1" {
 		t.Errorf("host-ip %q", v)
 	}
 }
 
-// Auth on previews: the auth module learns their hosts from PreviewHosts,
-// and a preview's auth env names its own host.
+// A preview cannot act as a production sign-in host.
 func TestPreviewAuth(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -1798,8 +1801,8 @@ func TestPreviewAuth(t *testing.T) {
 		t.Fatalf("no previews yet: %v %v", hosts, err)
 	}
 	h.deploy("api", "feat-a", map[string]string{"index.ts": "pv"})
-	const host = "feat-a--shop-api.tiffin.localhost"
-	if hosts, _ := h.m.PreviewHosts(ctx, h.p, "shop"); len(hosts) != 1 || hosts[host] != "api" {
+
+	if hosts, _ := h.m.PreviewHosts(ctx, h.p, "shop"); len(hosts) != 0 {
 		t.Fatalf("preview hosts: %v", hosts)
 	}
 	got := map[string]map[string]string{}
@@ -1811,7 +1814,7 @@ func TestPreviewAuth(t *testing.T) {
 	if got[""]["TIFFIN_AUTH_HOST"] != "shop-api.tiffin.localhost" {
 		t.Errorf("production auth env changed: %v", got[""])
 	}
-	if e := got["feat-a"]; e["TIFFIN_AUTH_URL"] != "https://"+host+":8443/api/auth" || e["TIFFIN_AUTH_HOST"] != host {
+	if e := got["feat-a"]; e["TIFFIN_AUTH_URL"] != "" || e["TIFFIN_AUTH_HOST"] != "" {
 		t.Errorf("preview auth env: %v", e)
 	}
 	if err := h.r.deletePreview(ctx, "shop", "api", "feat-a"); err != nil {

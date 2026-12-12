@@ -100,9 +100,10 @@ type ghConn struct {
 
 // ghState is the runtime's GitHub bookkeeping in memory.
 type ghState struct {
-	mu    sync.Mutex
-	conn  *ghConn
-	repos map[int64]cachedRepos
+	dispatch sync.Mutex
+	mu       sync.Mutex
+	conn     *ghConn
+	repos    map[int64]cachedRepos
 	// HTTP is the client for GitHub (tests and GitHub Enterprise with a
 	// private CA set their own).
 	HTTP *http.Client

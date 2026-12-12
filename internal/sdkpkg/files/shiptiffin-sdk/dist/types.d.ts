@@ -173,9 +173,9 @@ export interface GitConfig {
     /** The app's folder inside the repository (monorepos), e.g. "apps/web". Default: the top. */
     path?: string;
     /**
-     * Which pull requests get a preview. "same-repo" (default): branches of this
-     * repository. "forks": also forks, whose code then runs with the project's
-     * env and secrets. "off": none.
+     * Which pull requests get a preview. "same-repo": branches of this
+     * repository. "forks": also forks, whose code can access project data.
+     * "off" (default): none.
      */
     previews?: "same-repo" | "forks" | "off";
 }

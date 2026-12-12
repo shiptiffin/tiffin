@@ -173,7 +173,11 @@ func TestNextAppsGetAStableKeyAndAnImageCache(t *testing.T) {
 	// Next.js embeds the key at `next build`: every build gets the one its
 	// instances run with.
 	h.bld.mu.Lock()
-	for _, d := range []*Deploy{d1, d2, pv} {
+	pvKey := h.bld.envs[pv.ID][nextKeyEnv]
+	if pvKey == "" || pvKey == k1 {
+		t.Error("preview needs its own key")
+	}
+	for _, d := range []*Deploy{d1, d2} {
 		if got := h.bld.envs[d.ID][nextKeyEnv]; got != k1 {
 			t.Errorf("build of %s: key %q, want the app's", d.ID, got)
 		}
@@ -184,7 +188,11 @@ func TestNextAppsGetAStableKeyAndAnImageCache(t *testing.T) {
 		if c.spec.Labels["tiffin.app"] != "api" {
 			continue
 		}
-		if c.spec.Env[nextKeyEnv] != k1 {
+		wantKey := k1
+		if c.spec.Labels["tiffin.preview"] == "pr-1" {
+			wantKey = pvKey
+		}
+		if c.spec.Env[nextKeyEnv] != wantKey {
 			t.Fatal("the key changed across deploys or previews")
 		}
 		mounts = append(mounts, c.spec.Mounts...)

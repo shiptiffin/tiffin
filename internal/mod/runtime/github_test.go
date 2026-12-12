@@ -684,7 +684,7 @@ func TestGitHubRebuildsPushInterruptedByRestart(t *testing.T) {
 	if err := g.r.recover(ctx); err != nil {
 		t.Fatal(err)
 	}
-	g.r.retryInterrupted(ctx)
+	g.r.retryInterrupted(ctx, g.r.interrupted)
 	d := g.waitFor("site", func(d *Deploy) bool { return d.ID != cut.ID && d.Commit == sha })
 	if d.Status != StatusLive || d.Trigger != "redeploy" {
 		t.Fatalf("rebuilt: %+v", d)
@@ -832,5 +832,105 @@ func TestGitHubPreviewRemovedWhenNoLongerChanged(t *testing.T) {
 	g.f.Commit("octo/shop", "api-only", map[string]string{"api/main.go": "package main // only"}, "api only")
 	if dl, _ := g.f.PullRequest("octo/shop", "opened", 5, "api-only", false); !strings.Contains(dl.Reply, "not built (nothing under its watch paths changed)") {
 		t.Fatalf("pr 5: %+v", dl)
+	}
+}
+
+func TestGitHubInboxRestartAndStalePR(t *testing.T) {
+	g := newGHHarness(t)
+	ctx := t.Context()
+	g.connect()
+	const repo = "octo/shop"
+	if _, err := g.f.AddRepo(repo, false, map[string]string{"web/index.html": "v1"}); err != nil {
+		t.Fatal(err)
+	}
+	g.connectSite(manifest.Git{Repo: repo, Branch: "main", Path: "web", Previews: manifest.PreviewsSameRepo})
+	conn, err := g.r.github(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := g.f.PullRequestPayload(repo, "opened", 11, "main", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.f.Commit(repo, "main", map[string]string{"web/index.html": "v2"}, "newer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.f.PullRequestPayload(repo, "synchronize", 11, "main", false); err != nil {
+		t.Fatal(err)
+	}
+	if dl, err := g.f.Deliver("pull_request", late); err != nil || dl.Status != 202 || !strings.Contains(dl.Reply, "head changed") {
+		t.Fatalf("late PR %+v %v", dl, err)
+	}
+	payload, _ := g.f.PushPayload(repo, "main")
+	raw, _ := json.Marshal(payload)
+	item, err := newInboxItem("push", raw, conn.Cred.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := deliveryKey("push", raw)
+	if added, err := g.r.saveInbox(ctx, key, item); err != nil || !added {
+		t.Fatalf("receipt %v %v", added, err)
+	}
+	if added, err := g.r.saveInbox(ctx, key, item); err != nil || added {
+		t.Fatalf("duplicate %v %v", added, err)
+	}
+	// Re-enter via the startup drain, with no in-memory worker or HTTP request.
+	g.r.resumeInbox(ctx)
+	if d := g.waitFor("site", func(d *Deploy) bool { return d.Commit == payload["after"] }); d.Status != StatusLive {
+		t.Fatalf("recovery: %+v", d)
+	}
+	if _, ok, err := g.p.DB.KVGet(ctx, nsGitHubInbox, key); err != nil || ok {
+		t.Fatal("receipt not drained")
+	}
+	if added, err := g.r.saveInbox(ctx, key, item); err != nil || added {
+		t.Fatal("completed receipt reaccepted")
+	}
+}
+
+func TestGitHubRetryResumesAfterEnqueuedApp(t *testing.T) {
+	g := newGHHarness(t)
+	g.connect()
+	ctx := t.Context()
+	const repo = "octo/shop"
+	if _, err := g.f.AddRepo(repo, false, map[string]string{"web/index.html": "v1"}); err != nil {
+		t.Fatal(err)
+	}
+	g.connectSite(manifest.Git{Repo: repo, Branch: "main", Path: "web"})
+	conn, err := g.r.github(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := g.f.PushPayload(repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(payload)
+	item, err := newInboxItem("push", raw, conn.Cred.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.key = deliveryKey("push", raw)
+	if added, err := g.r.saveInbox(ctx, item.key, item); err != nil || !added {
+		t.Fatalf("save %v %v", added, err)
+	}
+	// First app made it to the queue, but dispatch never marked the
+	// delivery complete. A new worker must re-read the checkpoint.
+	if status, msg := g.r.onPush(ctx, conn, &item); status != 202 || len(item.Enqueued) != 1 {
+		t.Fatalf("first dispatch %d %s", status, msg)
+	}
+	g.r.resumeInbox(ctx)
+	g.waitFor("site", func(d *Deploy) bool { return d.Commit == payload["after"] })
+	ds, err := g.r.st.listDeploys(ctx, "shop", "site", "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, d := range ds {
+		if d.Commit == payload["after"] {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("got %d deploys of the same delivery", count)
 	}
 }

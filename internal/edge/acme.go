@@ -262,18 +262,11 @@ func (c Config) acmeTLS() obj {
 	if a.RenewInterval > 0 {
 		automation["renew_interval"] = int64(a.RenewInterval)
 	}
-	t := obj{"automation": automation}
+	t := obj{"automation": automation, "disable_storage_clean": true}
 	if len(automate) > 0 {
 		t["certificates"] = obj{"automate": automate}
 	}
 	return t
-}
-
-func certEvents() obj {
-	return obj{"subscriptions": []obj{{
-		"events":   []string{"cert_obtaining", "cert_obtained", "cert_failed"},
-		"handlers": []obj{{"handler": eventsModuleName}},
-	}}}
 }
 
 // ---- certificate source (the domains module) ----
@@ -504,20 +497,21 @@ func issuerName(c *x509.Certificate) string {
 // ---- Caddy modules ----
 
 const (
-	permModuleName   = "tiffin"
-	eventsModuleName = "tiffin_certs"
-	dnsModuleName    = "tiffin"
+	permModuleName = "tiffin"
+	dnsModuleName  = "tiffin"
 )
 
 func init() {
 	caddy.RegisterModule(askGate{})
-	caddy.RegisterModule(certEventSink{})
+	caddy.RegisterModule(certEventSink{}) // snapshots from earlier releases
 	caddy.RegisterModule(dnsProvider{})
 }
 
 // askGate is the on-demand TLS permission: a certificate only for hosts in
 // the current route table (see Config.Allowed).
-type askGate struct{}
+type askGate struct {
+	cleaned chan struct{}
+}
 
 func (askGate) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{ID: "tls.permission." + permModuleName, New: func() caddy.Module { return new(askGate) }}
@@ -537,8 +531,64 @@ func (askGate) CertificateAllowed(_ context.Context, name string) error {
 // certEventSink feeds certmagic's events into recordEvent.
 type certEventSink struct{}
 
+// Subscribe while provisioning the TLS permission, before Caddy can start
+// certificate automation. A JSON subscription is bound later in events.Start,
+// which can race with the first certificate being issued by tls.Start.
+func (g *askGate) Provision(ctx caddy.Context) error {
+	events, err := ctx.App("events")
+	if err != nil {
+		return fmt.Errorf("load certificate events: %w", err)
+	}
+	app := events.(*caddyevents.App)
+	// Earlier snapshots have a JSON subscription and Caddy's own cleaner.
+	if len(app.Subscriptions) > 0 {
+		return nil
+	}
+	if err := app.Subscribe(&caddyevents.Subscription{
+		Events:   []string{"cert_obtaining", "cert_obtained", "cert_failed"},
+		Handlers: []caddyevents.Handler{certEventSink{}},
+	}); err != nil {
+		return err
+	}
+	// Caddy 2.11.9 assigns its storage ticker after starting issuance,
+	// while events copy TLS (including the ticker). Keep the same cleaning
+	// policy on the config lifetime without writing to the live TLS app.
+	store := ctx.Storage()
+	opts := certmagic.CleanStorageOptions{
+		Logger: ctx.Logger(), Interval: 24 * time.Hour, OCSPStaples: true,
+		ExpiredCerts: true, ExpiredCertGracePeriod: 14 * 24 * time.Hour,
+	}
+	if id, err := caddy.InstanceID(); err == nil {
+		opts.InstanceID = id.String()
+	}
+	g.cleaned = make(chan struct{})
+	go func() {
+		defer close(g.cleaned)
+		tick := time.NewTicker(opts.Interval)
+		defer tick.Stop()
+		for {
+			if err := certmagic.CleanStorage(ctx, store, opts); err != nil && ctx.Err() == nil {
+				opts.Logger.Sugar().Warnw("clean certificate storage", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return nil
+}
+
+func (g *askGate) Cleanup() error {
+	if g.cleaned != nil {
+		<-g.cleaned
+	}
+	return nil
+}
+
 func (certEventSink) CaddyModule() caddy.ModuleInfo {
-	return caddy.ModuleInfo{ID: "events.handlers." + eventsModuleName, New: func() caddy.Module { return new(certEventSink) }}
+	return caddy.ModuleInfo{ID: "events.handlers.tiffin_certs", New: func() caddy.Module { return new(certEventSink) }}
 }
 
 func (certEventSink) Handle(_ context.Context, e caddy.Event) error {
@@ -595,6 +645,8 @@ func (d *dnsProvider) DeleteRecords(ctx context.Context, zone string, recs []lib
 // Interface guards
 var (
 	_ caddytls.OnDemandPermission = askGate{}
+	_ caddy.Provisioner           = (*askGate)(nil)
+	_ caddy.CleanerUpper          = (*askGate)(nil)
 	_ caddyevents.Handler         = certEventSink{}
 	_ certmagic.DNSProvider       = (*dnsProvider)(nil)
 	_ caddy.Provisioner           = (*dnsProvider)(nil)

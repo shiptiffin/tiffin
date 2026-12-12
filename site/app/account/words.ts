@@ -11,7 +11,7 @@ export function goneLines(b: { name: string | null; deletedAt: Date | null; data
   const list = `${what.slice(0, -1).join(", ")} and ${what.at(-1)}`;
   const when = b.deletedAt ? `Deleted on ${shortDay(b.deletedAt)}. ` : "";
   return [
-    `${when}${list} are gone; nothing is billed.`,
+    `${when}${list} are gone.`,
     ...(b.dataDeleted ? [] : ["Its data volume stays in your Hetzner project, and Hetzner bills it until you delete it there."]),
   ];
 }

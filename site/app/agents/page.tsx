@@ -49,7 +49,7 @@ const VSCODE = [
   "}",
 ].join("\n");
 
-const LOCAL = ["claude mcp add -s user tiffin -- tiffin mcp", "codex mcp add tiffin -- tiffin mcp"].join("\n");
+const LOCAL = ["claude mcp add -e TIFFIN_TOKEN=<key> -s user tiffin -- tiffin mcp", "codex mcp add tiffin --env TIFFIN_TOKEN=<key> -- tiffin mcp"].join("\n");
 
 const CLI = ["export TIFFIN_URL=https://dashboard.<box domain>", "export TIFFIN_TOKEN=<key>", "tiffin whoami"].join("\n");
 
@@ -263,8 +263,7 @@ export default function Agents() {
           <li>
             <h3 className="agents-h3">A box you made with tiffin up</h3>
             <p>
-              On that computer, <code>tiffin mcp</code> finds the box and uses its own agent key, so there is no key to
-              paste.
+              Create a key for the project in Settings → API keys. Start with Read &amp; plan. Copy the connection command from the dashboard and run it privately.
             </p>
             <Snippet title="Terminal" code={LOCAL} />
           </li>

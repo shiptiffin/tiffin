@@ -16,13 +16,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!sameOrigin(request)) return problem(403, "Cross-site request refused.");
   const acct = await currentAccount({ fresh: true });
   if (!acct) return problem(401, "Sign in first.");
-  if (!actionLimit(acct.id)) return problem(429, "Too many tries. Wait a few minutes.");
+  if (!(await actionLimit(acct.id))) return problem(429, "Too many tries. Wait a few minutes.");
   const body = await readJson<{ name?: unknown }>(request, 1024);
   if (!body) return problem(400, "Bad request.");
   try {
     const { code, name, expires, paidNow } = await enrollBox(acct, (await params).id, body);
     if (paidNow) {
-      void track("checkout_completed", undefined, { request });
       after(() => drainOutbox().catch((e) => console.error("outbox", e instanceof Error ? e.message : e)));
     }
     void track("box_enroll_code", undefined, { request });

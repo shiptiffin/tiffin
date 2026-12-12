@@ -42,7 +42,8 @@ import (
 // that an edge of the previous version would misread bumps it. 2: the
 // switchboard's address may be a Unix socket ("unix/<path>"). 3: the
 // deploy-address gate (tiffin_gate) and the switchboard's Gone pages.
-const Protocol = 3
+// 4: project-scoped traffic keys and protected fallbacks.
+const Protocol = 4
 
 // Socket paths in the platform directory.
 const (
@@ -70,7 +71,7 @@ type Snapshot struct {
 type Ack struct {
 	Version uint64 `json:"version"`
 	// Fallback says why Caddy refused the protected config, when the edge
-	// serves the unprotected one instead.
+	// serves a previous protected policy or baseline limits instead.
 	Fallback string `json:"fallback,omitempty"`
 }
 

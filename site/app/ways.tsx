@@ -25,6 +25,7 @@ export function Ways() {
               server.
             </p>
             <div className="way-cmds">
+              <p className="way-verify">First install <code>minisign</code> with Homebrew. <a href="/install.sh">Inspect the installer</a>.</p>
               <CopyLine text="curl -fsSL https://shiptiffin.com/install.sh | sh" label="the install command" />
               <CopyLine text="tiffin try" />
             </div>
@@ -36,8 +37,7 @@ export function Ways() {
             <p className="way-tag">$19 a month · managed</p>
             <h3>Go live on any server</h3>
             <p>
-              Bring an Ubuntu server from any provider and run one command, or have us make one at Hetzner. We keep it
-              updated, monitored and backed up.
+              Bring an Ubuntu server from any provider and run one command, or have us make one at Hetzner. We handle updates, monitoring and encrypted backup copies. Save your recovery passphrase.
             </p>
             <div className="way-cmds">
               <div className="copy-line copy-line-static">
@@ -50,9 +50,8 @@ export function Ways() {
               </div>
             </div>
             <p className="way-more">
-              <Link className="btn btn-primary" href="/start">
-                Set up a managed server
-              </Link>
+              <Link href="/start?provider=own">Use my server</Link>{" · "}
+              <Link href="/start?provider=hetzner">Create at Hetzner</Link>
             </p>
           </li>
           <li className="way">
@@ -63,6 +62,7 @@ export function Ways() {
               off-server backups are yours to set up.
             </p>
             <div className="way-cmds">
+              <a href="/docs/quickstart">Install the verified CLI first</a>
               <CopyLine text="tiffin up --provider ssh --name shop --host root@your-server" />
             </div>
             <p className="way-more">

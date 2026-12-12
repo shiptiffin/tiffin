@@ -137,7 +137,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			return nil, unavailable(err)
 		}
 		pr := api.PrincipalFrom(ctx)
-		if err := pr.Require(tokens.ScopeApplyReversible, in.Project); err != nil {
+		if err := pr.Require(tokens.ScopeDeploy, in.Project); err != nil {
 			return nil, err
 		}
 		if in.Body == nil || len(in.Body.Files) == 0 {
@@ -554,8 +554,8 @@ func (m *Module) uploadMiddleware(a huma.API) func(huma.Context, func(huma.Conte
 			writeProblem(hctx, problem(422, "validation", "invalid project or app name", ""))
 			return
 		}
-		if err := pr.Require(tokens.ScopeApplyReversible, project); err != nil {
-			writeProblem(hctx, problem(403, "forbidden", err.Error(), "Deploying needs a key with full access to this project."))
+		if err := pr.Require(tokens.ScopeDeploy, project); err != nil {
+			writeProblem(hctx, problem(403, "forbidden", err.Error(), "Deploying needs a key with deploy or full access to this project."))
 			return
 		}
 		prebuilt := hctx.Query("prebuilt") == "true"

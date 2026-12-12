@@ -547,11 +547,13 @@ func (c *chunkReader) Read(p []byte) (int, error) {
 
 // offsiteSet is a set's record in the destination (sets/<id>/info).
 type offsiteSet struct {
-	Backup   Backup      `json:"backup"`
-	Box      string      `json:"box"`
-	Version  string      `json:"tiffinVersion"`
-	CopiedAt time.Time   `json:"copiedAt"`
-	Upload   uploadStats `json:"upload"`
+	// Bound to the verified repository at selection. Never trust these from storage.
+	destination, systemID string
+	Backup                Backup      `json:"backup"`
+	Box                   string      `json:"box"`
+	Version               string      `json:"tiffinVersion"`
+	CopiedAt              time.Time   `json:"copiedAt"`
+	Upload                uploadStats `json:"upload"`
 }
 
 // putSet uploads the set directory dir and then its tree and record; a set

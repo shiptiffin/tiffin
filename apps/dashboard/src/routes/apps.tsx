@@ -840,7 +840,7 @@ export function DeployPage({ project, app, id }: { project: string; app: string;
                 </a>
                 <CopyButton value={dep.url!} label="Copy this version’s address" className="size-6" />
               </span>
-              {!dep.preview && dep.status !== "live" && <span className="block text-xs text-ink-3">Read-only: writes to the database fail on old versions.</span>}
+              {!dep.preview && dep.status !== "live" && <span className="block text-xs text-ink-3">Limited writes. Managed database and cache access is read-only. Code can still call external services.</span>}
             </Fact>
           ) : dep.retention === "cleaned" ? (
             <Fact label="This version’s address" className={cn("col-span-2", dep.linkPreview && "lg:col-span-3")}>

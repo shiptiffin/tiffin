@@ -41,7 +41,7 @@ export const runtimeQuery = (project: string, app: string, active = true) =>
   });
 
 export type Tone = "ok" | "busy" | "bad" | "quiet" | "unknown";
-export type AppPulse = { tone: Tone; words: string; since?: string; failedWhy?: string; servingOld?: boolean };
+export type AppPulse = { tone: Tone; words: string; since?: string; failedWhy?: string; servingOld?: boolean; failedDeploy?: string };
 
 /** Why a deploy failed, in its first clause. */
 export function failWhy(d?: Deploy): string {
@@ -60,7 +60,7 @@ export function appPulse(list: Deploy[] | undefined, role?: string): AppPulse | 
   const latest = prod[0];
   const live = prod.find((d) => d.status === "live");
   if (latest && ["queued", "building", "starting"].includes(latest.status)) return { tone: "busy", words: latest.status === "starting" ? "Starting" : "Building" };
-  if (latest?.status === "failed") return { tone: "bad", words: "Last deploy failed", failedWhy: failWhy(latest), servingOld: !!live };
+  if (latest?.status === "failed") return { tone: "bad", words: "Last deploy failed", failedWhy: failWhy(latest), servingOld: !!live, failedDeploy: latest.id, since: latest.finishedAt ?? latest.createdAt };
   if (!live) return { tone: "quiet", words: "Not live yet" };
   return { tone: "ok", words: role === "worker" ? "Working" : "Live", since: liveSince(live) };
 }
@@ -70,7 +70,8 @@ export type ProjectPulse = {
   /** The plain line: "Live · updated 2 hours ago", "Building…", "Last deploy failed". */
   words: string;
   /** Where "see why" goes, when something is wrong. */
-  why?: { app: string };
+  why?: { app: string; deploy?: string; impact?: string };
+  hasLive: boolean;
   /** The project's public address, if it has one live: its own domain when that's live, else the automatic one. */
   url?: string;
   /** Its other live addresses (the automatic one, other apps). */
@@ -136,7 +137,7 @@ export function useProjectPulse(project: string, active = true): ProjectPulse {
   let tone: Tone = "ok";
   let canWake = false;
   let words: string;
-  let why: { app: string } | undefined;
+  let why: ProjectPulse["why"];
   const bad = pulses.find((x) => x.pulse?.tone === "bad");
   const busy = pulses.find((x) => x.pulse?.tone === "busy");
   if (failedRes.length > 0) {
@@ -147,7 +148,10 @@ export function useProjectPulse(project: string, active = true): ProjectPulse {
   } else if (bad) {
     tone = "bad";
     words = apps.length > 1 ? `${bad.app}’s last deploy failed` : "Last deploy failed";
-    why = { app: bad.app };
+    const known = !deploys[apps.findIndex((a) => a.name === bad.app)]?.isError && !p.isError;
+    const impact = !known ? "Couldn’t confirm the live version" : bad.pulse?.servingOld ? "Previous version still live" : "No live version";
+    why = { app: bad.app, deploy: bad.pulse?.failedDeploy, impact };
+    if (bad.pulse?.since) words += ` ${relative(bad.pulse.since)}`;
   } else if (failedChecks.length > 0) {
     // An older answer may still be cached; say what it was, but not as health.
     tone = "unknown";
@@ -179,7 +183,8 @@ export function useProjectPulse(project: string, active = true): ProjectPulse {
     if (since) words += ` · updated ${relative(since)}`;
   }
   const retry = tone === "unknown" ? () => failedChecks.forEach((x) => void x.refetch()) : undefined;
-  return { tone, words, why, url, otherUrls, apps: apps.map((a) => a.name), services, loading, retry, wake: canWake ? () => wake.mutate() : undefined, waking: wake.isPending };
+  const hasLive = deploys.some((d) => d.isSuccess && d.data?.some((release) => !release.preview && release.status === "live"));
+  return { tone, words, why, hasLive, url, otherUrls, apps: apps.map((a) => a.name), services, loading, retry, wake: canWake ? () => wake.mutate() : undefined, waking: wake.isPending };
 }
 
 export const toneClass: Record<Tone, string> = {

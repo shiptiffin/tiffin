@@ -64,8 +64,9 @@ export function AppRepo({ project, app, git, writer }: { project: string; app: s
             </>
           )}
           <dt className="text-ink-3">Pushes</dt>
-          <dd className="min-w-0 text-ink-2">deploy {branch}; {previewWords[git.previews ?? "same-repo"]}</dd>
+          <dd className="min-w-0 text-ink-2">deploy {branch}; {previewWords[git.previews ?? "off"]}</dd>
         </dl>
+        {git.previews && git.previews !== "off" && <p className="mt-2 text-xs text-warn-ink">Only build trusted changes. Previews share this host and can read project data. Use a separate test box for untrusted code.</p>}
         {gh.isSuccess && !connected && <p className="mt-2 text-xs text-warn-ink">GitHub isn’t connected to this box, so pushes don’t deploy. Connect it in Settings › Git.</p>}
       </div>
       {writer && (

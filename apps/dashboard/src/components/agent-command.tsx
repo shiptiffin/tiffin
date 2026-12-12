@@ -7,7 +7,7 @@ const tab =
 
 /**
  * The lines that connect an agent to this box, for Claude Code or Codex. With a key they use it;
- * with `connect`, the box's own agent key on this computer (see agentConnect).
+ * with `connect`, a placeholder key for the operator to supply.
  */
 export function AgentCommand({ secret, connect, wrap, className }: { secret?: string; connect?: boolean; wrap?: boolean; className?: string }) {
   const c = connect ? agentConnect() : { cmd: mcpCommand(secret), codex: codexCommand(secret) };
@@ -28,7 +28,7 @@ export function AgentCommand({ secret, connect, wrap, className }: { secret?: st
         {c.codex.map((cmd, i) => (
           <Command key={cmd} cmd={cmd} wrap={wrap} className={i > 0 ? "mt-1.5" : undefined} />
         ))}
-        {c.codex.length > 1 && <p className="mt-1.5 text-xs text-ink-3">Codex reads TIFFIN_TOKEN when it starts: put the export in your shell profile (~/.zshrc or ~/.bashrc), then start Codex.</p>}
+        {c.codex.length > 1 && <p className="mt-1.5 text-xs text-ink-3">Start Codex with this project’s TIFFIN_TOKEN in its environment. Keep the key out of chat, shared profiles and version control.</p>}
       </Tabs.Content>
     </Tabs.Root>
   );

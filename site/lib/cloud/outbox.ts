@@ -6,7 +6,8 @@
 // an hour apart), and once one is over an hour old the admin is emailed
 // (CLOUD_ABUSE_NOTIFY, else EARLY_ACCESS_NOTIFY), once per action.
 // Billing, the monitor and the provisioner (ready, setup failed) all write
-// here; the website drains it after each webhook and on every monitor run.
+// here; the website drains it after each webhook and on the separate outbox cron.
+import { track } from "@shiptiffin/sdk/analytics";
 import { deliver, render, stuckMail as stuck, type Mail } from "./emails";
 import type { MoneyRow } from "./money";
 
@@ -25,6 +26,7 @@ export type OutboxRow = {
   stripe_subscription_id: string | null;
   /** The box's status now (null if the row's box is gone). */
   box_status: string | null;
+  analytics_allowed?: boolean | null;
   /** For the "deleted" email: when, and the money (lib/cloud/money.ts). */
   deleted_at?: Date | null;
   /** For the "ready" email: the SSH keys put on the server at setup. */
@@ -41,7 +43,7 @@ export type OutboxRow = {
  * provisioner drops the queued ones when it marks the box deleted
  * (internal/cloud/store.go, runningKinds); the drain skips any left.
  */
-export const RUNNING_ONLY = new Set(["ready", "attention", "server_off", "extras_paused", "extras_resumed", "payment_failed", "dns_soon", "dns_removed", "parked", "silent", "down", "up"]);
+export const RUNNING_ONLY = new Set(["backup_overdue", "ready", "attention", "server_off", "extras_paused", "extras_resumed", "payment_failed", "dns_soon", "dns_removed", "parked", "silent", "down", "up"]);
 const GONE = new Set(["deleting", "deleted"]);
 
 export interface OutboxStore {
@@ -79,9 +81,11 @@ export function stuckMail(to: string, row: Pick<OutboxRow, "box_id">, params: Re
   return stuck(to, { box: row.box_id, kind: s(params.kind), key: s(params.key), subscription: s(params.subscription), since: s(params.since), attempts: s(params.attempts), error: s(params.error) });
 }
 
+const MILESTONES = new Set(["checkout_completed", "box_live", "box_setup_failed", "first_managed_backup"]);
+
 export async function drain(
   store: OutboxStore,
-  opts: { stripe?: StripeAction; send?: (m: Mail) => ReturnType<typeof deliver>; limit?: number; now?: Date; admin?: string } = {},
+  opts: { analytics?: typeof track; stripe?: StripeAction; send?: (m: Mail) => ReturnType<typeof deliver>; limit?: number; now?: Date; admin?: string } = {},
 ): Promise<{ done: number; retried: number; failed: number; dropped: number }> {
   const send = opts.send ?? deliver;
   const admin = opts.admin ?? (process.env.CLOUD_ABUSE_NOTIFY?.trim() || process.env.EARLY_ACCESS_NOTIFY?.trim() || "");
@@ -100,6 +104,16 @@ export async function drain(
       if (isStripe(row.kind)) {
         if (!opts.stripe) throw new Error("Stripe isn't set up");
         await opts.stripe(row);
+      } else if (MILESTONES.has(row.kind)) {
+        if (row.analytics_allowed !== true) {
+          await store.drop(row.id, "analytics disabled");
+          out.dropped++;
+          continue;
+        }
+        const enabled = opts.analytics || (process.env.TIFFIN_ANALYTICS_URL && process.env.TIFFIN_ANALYTICS_KEY);
+        if (enabled && !(await (opts.analytics ?? track)(row.kind, undefined, { at: row.created_at }))) {
+          error = "analytics unavailable";
+        }
       } else if (row.kind === "admin_stuck") {
         if (!admin) throw new Error("no admin address (CLOUD_ABUSE_NOTIFY)");
         const r = await send(await stuckMail(admin, row, row.params ?? {}));

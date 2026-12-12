@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, Check, Plus } from "lucide-react";
+import { ArrowUpRight, Check, LayoutTemplate, Plus } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, request, type Manifest, type Op } from "@/api/client";
 import type { components } from "@/api/schema";
@@ -12,6 +12,7 @@ import { appAddress } from "@/components/deploy-parts";
 import { EditCodeButton } from "@/components/edit-code";
 import { useTitle } from "@/components/favicon";
 import { Mascot, type MascotState } from "@/components/mascot";
+import { FirstSteps } from "@/components/name-ask";
 import { MorphLabel } from "@/components/morph-label";
 import { Crumbs, Page } from "@/components/page";
 import { PilotLight } from "@/components/pilot";
@@ -67,7 +68,7 @@ type GitInspect = components["schemas"]["RuntimeGitInspect"];
 /** Two columns: the work on the left, the mascot and the plan on the right. */
 const GRID = "grid items-start gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,1fr)_360px]";
 
-type Launched = { project: string; app?: string; started: number; source: Source };
+type Launched = { project: string; app?: string; started: number; source: Source; firstRun: boolean };
 
 type Phase = "compose" | "launching" | "live" | "failed";
 
@@ -199,12 +200,26 @@ export function NewProjectPage({ search }: { search: NewSearch }) {
   const res = useQuery(q.resources);
 
   const [deployId, setDeployId] = useState<string>();
+  const [nextSecret, setNextSecret] = useState(0);
+  const [retryError, setRetryError] = useState<unknown>(null);
+  async function start(project: string, app: string, src: Source, from = 0) {
+    if (src.kind === "starter") return deployTemplate(project, app, src.starter.id);
+    if (src.kind === "git") return deployGit(project, app, src);
+    if (src.kind !== "github") throw new Error("Choose a source before deploying.");
+    // Resume a partial import without overwriting credentials already saved.
+    for (let i = from; i < src.env.length; i++) {
+      const e = src.env[i];
+      await setSecret(project, e.k, e.v);
+      setNextSecret(i + 1);
+    }
+    return deployGitHub(project, app);
+  }
   const create = useMutation({
     mutationFn: async () => {
       if (!desired || !settled || !plan.data || plan.data.project !== desired.project || !source) throw new Error("The plan isn’t ready yet. Try again in a moment.");
       const name = desired.project;
       const started = performance.now();
-      setL({ project: name, app: app?.name, started, source });
+      setL({ project: name, app: app?.name, started, source, firstRun });
       const intent =
         source.kind === "starter"
           ? `Start ${name} from the ${source.starter.name} starter`
@@ -218,13 +233,7 @@ export function NewProjectPage({ search }: { search: NewSearch }) {
       void qc.invalidateQueries({ queryKey: ["changes"] });
       setPhase("launching");
       if (!app) return null;
-      if (source.kind === "github") for (const e of source.env) await setSecret(name, e.k, e.v);
-      const d =
-        source.kind === "starter"
-          ? await deployTemplate(name, app.name, source.starter.id)
-          : source.kind === "github"
-            ? await deployGitHub(name, app.name)
-            : await deployGit(name, app.name, git);
+      const d = await start(name, app.name, source);
       setDeployId(d.id);
       return d;
     },
@@ -269,11 +278,11 @@ export function NewProjectPage({ search }: { search: NewSearch }) {
       {phase !== "compose" && <Hero state={mood} small className="mb-1 -ml-3 lg:hidden" />}
           {firstRun && phase === "compose" ? <p className="label mb-2">{new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</p> : crumbs}
           <h1 className="sentence mt-2 text-ink" aria-live="polite">
-            {phase === "compose" ? (firstRun ? "Your tiffin is packed. Nothing in it yet." : "Start a project.") : phase === "live" ? `${L?.project} is live.` : phase === "failed" ? `${L?.project} didn’t start.` : `Packing ${L?.project}…`}
+            {phase === "compose" ? (firstRun ? "Deploy your first app." : "Start a project.") : phase === "live" ? (L?.app ? `${L.project} is live.` : `${L?.project} is ready.`) : phase === "failed" ? `${L?.project} didn’t start.` : `Packing ${L?.project}…`}
           </h1>
           <p className="mt-2 max-w-[38rem] text-md text-ink-2">
             {phase === "compose"
-              ? "Name it, bring its code and pick what it needs. Its app gets its own address with HTTPS, and you can watch it go live."
+              ? "Choose a name, then start from a template or import a GitHub repository. Follow the build here and open the app at its HTTPS address."
               : phase === "live"
                 ? liveAfter !== undefined
                   ? `It answered its health check ${dec(liveAfter, 1)}${NNBSP}s after you pressed Create.`
@@ -282,6 +291,7 @@ export function NewProjectPage({ search }: { search: NewSearch }) {
                   ? "The project exists, but its app didn’t come up. Here is why, and what to change."
                   : "The project is made. Now the box builds the app and waits for it to answer."}
           </p>
+          {((firstRun && phase === "compose") || (L?.firstRun && phase === "live")) && <FirstSteps live={phase === "live" && !!L?.app} />}
     </header>
   );
   const hero = <Hero state={mood} className="mx-auto mb-4 max-lg:hidden" />;
@@ -336,14 +346,35 @@ export function NewProjectPage({ search }: { search: NewSearch }) {
                   </Step>
 
                   <Step n={2} label="Code">
-                    <RadioGroup value={code === "git" ? "github" : code} onValueChange={setCode} aria-label="Where its code comes from" loop>
-                      {starters.isError ? (
-                        <ProblemNote error={starters.error} title="The starters can’t be listed right now." />
-                      ) : (
-                        // Side by side only when the column fits each tile's framework picker (TanStack Start, its longest
-                        // name, needs ~185 px a tile); narrower (a phone, or 1024-1280 px beside the summary) they stack as rows.
-                        <div className="@container">
-                          <div className="grid grid-cols-1 gap-2 @min-[37rem]:grid-cols-3 @min-[37rem]:gap-3">
+                    <RadioGroup
+                      value={isKind(code) ? "template" : code === "git" ? "github" : code}
+                      onValueChange={(v) => setCode(v === "template" ? "web" : v)}
+                      aria-label="Where its code comes from"
+                      className="grid gap-2 sm:grid-cols-2"
+                      loop
+                    >
+                      <OptionRow
+                        value="template"
+                        picked={isKind(code)}
+                        icon={<LayoutTemplate />}
+                        title="Start from a template"
+                        line="Try a web app, site or API."
+                      />
+                      <OptionRow
+                        value="github"
+                        picked={code === "github" || code === "git"}
+                        icon={<GitHubMark />}
+                        title="Import from GitHub"
+                        line="Connect a repository and branch."
+                      />
+                      <OptionRow value="none" picked={code === "none"} icon={<Plus />} title="No code yet" line={starterLine.none} />
+                    </RadioGroup>
+                    {isKind(code) && (
+                      <div className="@container mt-4">
+                        {starters.isError ? (
+                          <ProblemNote error={starters.error} title="The starters can’t be listed right now." />
+                        ) : (
+                          <RadioGroup value={code} onValueChange={setCode} aria-label="Template type" className="grid gap-2 @min-[37rem]:grid-cols-3 @min-[37rem]:gap-3" loop>
                             {KINDS.map((k) => (
                               <KindTile
                                 key={k.kind}
@@ -356,20 +387,10 @@ export function NewProjectPage({ search }: { search: NewSearch }) {
                                 onPick={() => code !== k.kind && setCode(k.kind)}
                               />
                             ))}
-                          </div>
-                        </div>
-                      )}
-                      <div className="mt-4 divide-y divide-rule border-y border-rule">
-                        <OptionRow
-                          value="github"
-                          picked={code === "github" || code === "git"}
-                          icon={<GitHubMark />}
-                          title="Your GitHub repository"
-                          line="Every push deploys. Each pull request gets a preview."
-                        />
-                        <OptionRow value="none" picked={code === "none"} icon={<Plus />} title="No code yet" line={starterLine.none} />
+                          </RadioGroup>
+                        )}
                       </div>
-                    </RadioGroup>
+                    )}
                     {code === "github" && (
                       <>
                         <GitHubImport value={gh} onChange={setGh} admin={admin} />
@@ -378,7 +399,7 @@ export function NewProjectPage({ search }: { search: NewSearch }) {
                     )}
                     {code === "git" && (
                       <>
-                        <p className="mt-4 text-sm text-ink-3">{starterLine.git} It doesn’t redeploy when the repository changes.</p>
+                        <p className="mt-4 text-sm text-ink-3">Only deploy repositories you trust. Build scripts can use project credentials. {starterLine.git} Changes require a manual deploy.</p>
                         <GitFields
                           git={git}
                           setGit={(g) => {
@@ -403,7 +424,7 @@ export function NewProjectPage({ search }: { search: NewSearch }) {
                   {firstRun && (
                     <section aria-label="Hand it to your agent" className="mt-10">
                       <h2 className="text-[0.9375rem] font-[550] text-ink">Or hand it to your agent</h2>
-                      <p className="mt-1 mb-3 text-sm text-ink-2">Claude Code or Codex can set up projects for you. It asks you before anything destructive, and every change can be undone in History.</p>
+                      <p className="mt-1 mb-3 text-sm text-ink-2">Claude Code or Codex can set up projects for you. Review the plan before approving changes. Some actions are permanent.</p>
                       <AgentCommand />
                     </section>
                   )}
@@ -441,20 +462,21 @@ export function NewProjectPage({ search }: { search: NewSearch }) {
           phase={phase}
           deploy={deploy.data}
           deployId={deployId}
-          error={create.error}
+          error={retryError ?? create.error}
+          statusError={deploy.error}
+          checkStatus={() => void deploy.refetch()}
           retry={() => {
             if (!L?.app) return;
+            setDeployId(undefined);
+            setRetryError(null);
+            create.reset();
             setPhase("launching");
-            const src = L.source;
-            (src.kind === "starter"
-              ? deployTemplate(L.project, L.app, src.starter.id)
-              : src.kind === "git"
-                ? deployGit(L.project, L.app, src)
-                : src.kind === "github"
-                  ? deployGitHub(L.project, L.app)
-                  : Promise.reject())
+            start(L.project, L.app, L.source, nextSecret)
               .then((d) => setDeployId(d.id))
-              .catch(() => setPhase("failed"));
+              .catch((e) => {
+                setRetryError(e);
+                setPhase("failed");
+              });
           }}
         />
       )}
@@ -515,7 +537,7 @@ function KindTile({
       )}
     >
       <RadioItem value={kind.kind} className="group flex flex-1 text-left outline-hidden active:scale-[0.99] @min-[37rem]:flex-col">
-        <span className="art-well block w-20 shrink-0 bg-paper-sunk @min-[37rem]:aspect-[16/10] @min-[37rem]:w-full">
+        <span className="art-well block w-20 shrink-0 bg-paper-sunk @min-[37rem]:aspect-[16/8] @min-[37rem]:w-full">
           <img src={kind.thumb} alt="" width={320} height={200} className="size-full object-contain p-1.5 transition-transform duration-[var(--dur-enter)] ease-[var(--ease-out)] group-hover:scale-[1.03]" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-1 border-l border-rule px-3 pt-2.5 pb-2.5 @min-[37rem]:border-t @min-[37rem]:border-l-0">
@@ -577,9 +599,13 @@ function OptionRow({ value, picked, icon, title, line }: { value: string; picked
   return (
     <RadioItem
       value={value}
-      className="grid w-full grid-cols-[28px_minmax(0,1fr)_16px] items-center gap-x-3 py-3 text-left transition-colors hover:bg-[color-mix(in_oklch,var(--ink)_2.5%,transparent)]"
+      className={cn(
+        "grid w-full grid-cols-[20px_minmax(0,1fr)_16px] items-center gap-x-2 rounded-[10px] border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brass",
+        value === "none" && "sm:col-span-2",
+        picked ? "border-brass bg-brass-wash" : "border-rule-2 bg-paper-raised hover:border-rule-3",
+      )}
     >
-      <span className="grid size-7 place-items-center text-ink-3 [&_svg]:size-4">{icon}</span>
+      <span className="grid size-5 place-items-center text-ink-3 [&_svg]:size-4">{icon}</span>
       <span className="min-w-0">
         <span className="block text-[0.875rem] font-[550] text-ink">{title}</span>
         <span className="block text-[0.8125rem] text-ink-3">{line}</span>
@@ -865,6 +891,8 @@ function Launch({
   deploy,
   deployId,
   error,
+  statusError,
+  checkStatus,
   retry,
 }: {
   header: ReactNode;
@@ -874,6 +902,8 @@ function Launch({
   deploy?: Deploy;
   deployId?: string;
   error: unknown;
+  statusError: unknown;
+  checkStatus: () => void;
   retry: () => void;
 }) {
   const log = useLaunchBuildLog(L.project, L.app ?? "", deployId, deploy?.createdAt);
@@ -899,7 +929,7 @@ function Launch({
     steps.push({
       key: "build",
       label: `Building ${L.app} from ${what}`,
-      state: built ? "done" : status === "failed" ? "fault" : "busy",
+      state: built ? "done" : phase === "failed" ? "fault" : "busy",
       note: deploy?.buildSeconds !== undefined ? `${dec(deploy.buildSeconds, 1)}${NNBSP}s` : status && !built ? `${int(since)}${NNBSP}s` : undefined,
     });
     steps.push({
@@ -937,6 +967,12 @@ function Launch({
         </ol>
 
         {phase === "failed" && <Failed L={L} deploy={deploy} error={error} log={log} retry={retry} />}
+        {!!statusError && phase === "launching" && (
+          <div className="mt-6">
+            <ProblemNote error={statusError} title="Couldn’t check this deploy. It may still be running." />
+            <Button className="mt-2" onClick={checkStatus}>Check again</Button>
+          </div>
+        )}
 
         {L.app && deployId && (
           <section className="mt-8" aria-label="Build log">
@@ -954,7 +990,7 @@ function Launch({
         <p>
           The box builds <b className="font-[550] text-ink">{L.app ?? L.project}</b> with Railpack and BuildKit, starts one instance, and only routes traffic to it once its health check passes.
         </p>
-        <p className="mt-3">You can leave this page; the build carries on, and the project’s page shows it.</p>
+        <p className="mt-3">You can leave this page. The build continues in the background.</p>
       </aside>
     </div>
   );
@@ -978,7 +1014,7 @@ function Failed({ L, deploy, error, log, retry }: { L: { project: string; app?: 
         <ProblemNote error={error} className="border-0 bg-transparent p-0" />
       )}
       <p className="mt-2 text-sm text-ink-2">
-        {L.project} exists and nothing else on the box changed. Try again, open the app to change it, or undo the project from History.
+        {L.project} exists. Check the build log and app settings before retrying. History shows which changes you can undo.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         {L.app && (
@@ -995,7 +1031,7 @@ function Failed({ L, deploy, error, log, retry }: { L: { project: string; app?: 
         )}
         <Button asChild variant="ghost" size="md">
           <Link to="/ledger" search={{ project: L.project }}>
-            Undo from History
+            Review History
           </Link>
         </Button>
       </div>
@@ -1026,7 +1062,7 @@ function Live({
     <NextStep
       n={2}
       title="Connect your agent"
-      line="Create an API key, then run this with it. Your agent asks you before anything destructive, and every change lands in History, where you can undo it."
+      line="Create a key limited to this project and the actions your agent needs. Review the plan before approving changes."
     >
       <AgentCommand connect />
       <Link to="/settings/keys" search={{ create: true }} className="mt-2 inline-block text-[0.8125rem] text-ink-3 underline decoration-rule-3 underline-offset-4 hover:text-ink">
@@ -1037,7 +1073,7 @@ function Live({
     <NextStep
       n={2}
       title="Connect your agent"
-      line="Your agent gets the box’s agent key: full access to every project. It asks you before anything destructive, and every change lands in History, where you can undo it."
+      line="This gives your agent full access to every project. Use a scoped key for a single project and review changes before approving them."
     >
       <AgentCommand connect />
       {admin && (
@@ -1193,7 +1229,7 @@ function Preview({ url, host, thumb, app }: { url: string; host: string; thumb?:
           {host}
         </span>
       </div>
-      <div className={cn("relative grid aspect-[16/10] place-items-center bg-paper", thumb && "art-well")}>
+      <div className={cn("relative grid aspect-[16/8] place-items-center bg-paper", thumb && "art-well")}>
         {thumb ? <img src={thumb} alt="" className="w-3/4" /> : <span className="text-ink-3">{app}</span>}
         <span className="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-[7px] border border-rule-2 bg-paper-raised px-2.5 py-1 text-xs font-[550] text-ink shadow-raised transition-colors group-hover:border-brass">
           Open {app} <ArrowUpRight className="size-3.5" />

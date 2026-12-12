@@ -20,7 +20,7 @@ about app routes under it).
   **Settings › Email**. There is no shared sending. Until a relay is connected, production
   refuses those with `EMAIL_NOT_SET_UP` ("This app can't send email yet: connect a mail
   service in Settings › Email."), so nobody signs up with an address they don't own;
-  passkeys and sign-in providers keep working. Previews and local boxes keep the dev
+  passkeys and sign-in providers keep working. Local boxes keep the dev
   inbox, so testing just works. Plans warn, the Auth page shows a banner, and
   `authConfig()` reports `emailReady: false` so the app can hide those forms.
 - **The emails** carry the app's name (`APP_NAME`, else the project's) and its icon
@@ -144,10 +144,9 @@ providers.filter((p) => p.configured).map((p) => (
 
 Mail (verification, links, invites) goes through the project's email, which every
 project has. Until the box has a relay,
-production refuses email sign-up and links (`EMAIL_NOT_SET_UP`, see above); on previews and
-local boxes it lands in the dev inbox. Email + password sign-up needs a confirmed address:
+production refuses email sign-up and links (`EMAIL_NOT_SET_UP`, see above); on local boxes it lands in the dev inbox. Email + password sign-up needs a confirmed address:
 sign-up answers `{"token": null}` and no session until the user opens the link in the mail.
-Testing on a preview? The link is in `tiffin email messages list <project>` / `get`.
+Testing on a local box? The link is in `tiffin email messages list <project>` / `get`.
 If the mail service refuses an address for good (it bounced before, say), the request
 still answers as usual, so nobody can probe which addresses are refused; the box's log
 records it.
@@ -481,22 +480,4 @@ returns a valid access token, refreshing it first when it has expired, and
 
 ## Previews
 
-Sign-in works on previews (`<preview>--<name>.<domain>`) as on production: the box
-serves `/api/auth/*` on each preview's host from the moment it deploys until it is
-deleted, and the preview's `TIFFIN_AUTH_URL` and `TIFFIN_AUTH_HOST` name that host.
-
-- **Same users.** A preview signs in against the project's own accounts, so testers use
-  their real account and anyone who signs up on a preview is a user of the app.
-- **Own cookies.** Session cookies are host-only `__Host-tiffin.*` cookies (Secure,
-  `Path=/`, no `Domain`): a preview never sees production's cookies, signing in on a
-  preview doesn't sign you in on production, and no other app on the box can plant a
-  session in your app (browsers only take a `__Host-` cookie from its own host).
-- **Own passkeys.** A preview's host is its own passkey rpID; passkeys made on
-  production don't show up there (sign in another way, or add one on the preview).
-- **Emails** (verification, magic links, invites) sent from a preview link back to it,
-  and go out like production's, since they reach real users.
-- **Sign-in providers** work on previews with no setup, with the box's keys or the app's
-  own: a preview's sign-in comes back through the one redirect URI.
-
-Code in a preview runs with the project's auth like production's, so treat a preview of
-someone else's branch as you would deploying it.
+The box does not register preview addresses as production sign-in hosts. A preview gets no production authentication key. Its database branch may still contain production data. Use a separate test project with synthetic accounts to exercise sign-in, invites and email.

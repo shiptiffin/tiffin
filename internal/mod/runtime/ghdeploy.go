@@ -41,6 +41,7 @@ type ghJob struct {
 	Installation          int64
 	Trigger               string // push, pull_request, redeploy
 	Forced                bool   // a force push
+	Resuming              bool   // a restart interrupted this GitHub deployment
 	By                    string
 	Path                  string // folder inside the repository
 	d                     *Deploy
@@ -202,9 +203,25 @@ func (r *rt) runJob(j *ghJob) {
 	}
 	// A push that waited (behind a build, or in GitHub's delivery queue)
 	// may no longer be the branch's head: never deploy it over a newer one.
-	if j.Trigger == "push" {
-		if newer := r.superseded(ctx, c, j.Installation, j.Repo, j.SHA, j.Branch, j.Forced); newer != "" {
+	if j.Trigger == "push" || j.Resuming {
+		newer, err := r.superseded(ctx, c, j.Installation, j.Repo, j.SHA, j.Branch)
+		if err != nil {
+			r.failNow(ctx, d, err)
+			return
+		}
+		if newer != "" {
 			r.skip(ctx, j, newer)
+			return
+		}
+	}
+	if j.PR > 0 && j.Trigger == "pull_request" {
+		sha, state, err := c.App.PullHead(ctx, j.Installation, j.Repo, j.PR)
+		if err != nil {
+			r.failNow(ctx, d, err)
+			return
+		}
+		if sha != j.SHA || state != "open" {
+			r.skip(ctx, j, "pull request closed or head changed")
 			return
 		}
 	}
@@ -289,24 +306,18 @@ func (r *rt) cloneGitHub(ctx context.Context, c *ghConn, d *Deploy, j *ghJob, lo
 	return src, nil
 }
 
-// superseded says why a pushed commit must not deploy ("" when it may):
-// its branch on GitHub has moved past it, so this delivery arrived late
-// (or is a captured one replayed) and a newer push has its own. A branch
-// that no longer contains the commit (rewritten by a later force push)
-// supersedes it too, unless this push was the force push. When GitHub
-// can't say, the push deploys.
-func (r *rt) superseded(ctx context.Context, c *ghConn, installation int64, repo, sha, branch string, forced bool) string {
+// Only an exact match counts, including a force push.
+func (r *rt) superseded(ctx context.Context, c *ghConn, installation int64, repo, sha, branch string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	st, err := c.App.Compare(cctx, installation, repo, sha, branch)
+	head, err := c.App.Commit(cctx, installation, repo, branch)
 	if err != nil {
-		r.p.Log.Warn("github: could not compare a push with its branch; deploying it", "repo", repo, "commit", sha, "err", err)
-		return ""
+		return "", err
 	}
-	if st == "ahead" || st == "diverged" && !forced {
-		return fmt.Sprintf("%s is no longer the head of %s on GitHub (a newer push deploys instead)", short(sha), branch)
+	if head.SHA != sha {
+		return fmt.Sprintf("%s is no longer the head of %s on GitHub (a newer push deploys instead)", short(sha), branch), nil
 	}
-	return ""
+	return "", nil
 }
 
 func describeTrigger(j *ghJob) string {
@@ -663,6 +674,10 @@ func (r *rt) handleWebhook(w http.ResponseWriter, req *http.Request) {
 		reply(http.StatusBadRequest, "missing X-GitHub-Delivery or X-GitHub-Event")
 		return
 	}
+	if event == "push" || event == "pull_request" {
+		reply(r.acceptDelivery(ctx, c, event, body))
+		return
+	}
 	dup, done, err := r.claimDelivery(ctx, deliveryKey(event, body))
 	if err != nil {
 		reply(http.StatusInternalServerError, err.Error())
@@ -672,7 +687,7 @@ func (r *rt) handleWebhook(w http.ResponseWriter, req *http.Request) {
 		reply(http.StatusOK, "already handled this delivery")
 		return
 	}
-	status, msg := r.dispatchEvent(context.WithoutCancel(ctx), c, event, body)
+	status, msg := r.dispatchMetadataEvent(context.WithoutCancel(ctx), c, event, body)
 	done(status < http.StatusInternalServerError)
 	reply(status, msg)
 }
@@ -685,8 +700,8 @@ func stale(t time.Time) bool {
 	return age > maxDeliveryAge || age < -5*time.Minute
 }
 
-// dispatchEvent handles a verified delivery and says what it did.
-func (r *rt) dispatchEvent(ctx context.Context, c *ghConn, event string, body []byte) (int, string) {
+// dispatchMetadataEvent handles a verified delivery and says what it did.
+func (r *rt) dispatchMetadataEvent(ctx context.Context, c *ghConn, event string, body []byte) (int, string) {
 	switch event {
 	case "ping":
 		r.logEvent(ctx, GitHubEvent{Event: "ping", Summary: "GitHub can reach the box", OK: true})
@@ -710,10 +725,6 @@ func (r *rt) dispatchEvent(ctx context.Context, c *ghConn, event string, body []
 		}
 		r.logEvent(ctx, GitHubEvent{Event: event, Summary: installSummary(event, ev), OK: true})
 		return http.StatusAccepted, "noted"
-	case "push":
-		return r.onPush(ctx, c, body)
-	case "pull_request":
-		return r.onPullRequest(ctx, c, body)
 	}
 	return http.StatusAccepted, "ignored event " + event
 }
@@ -733,8 +744,8 @@ func installSummary(event string, ev *ghapp.InstallationEvent) string {
 	return "Installation " + ev.Action + " on " + who
 }
 
-func (r *rt) onPush(ctx context.Context, c *ghConn, body []byte) (int, string) {
-	ev, err := ghapp.Parse[ghapp.PushEvent](body)
+func (r *rt) onPush(ctx context.Context, c *ghConn, item *inboxItem) (int, string) {
+	ev, err := ghapp.Parse[ghapp.PushEvent](item.Body)
 	if err != nil {
 		return http.StatusBadRequest, "bad payload"
 	}
@@ -767,7 +778,10 @@ func (r *rt) onPush(ctx context.Context, c *ghConn, body []byte) (int, string) {
 	}
 	why := ""
 	if slices.ContainsFunc(apps, func(a connectedApp) bool { return a.Git.Branch == branch }) {
-		why = r.superseded(ctx, c, ev.Installation.ID, repo, ev.After, branch, ev.Forced)
+		why, err = r.superseded(ctx, c, ev.Installation.ID, repo, ev.After, branch)
+		if err != nil {
+			return http.StatusServiceUnavailable, "could not confirm branch head"
+		}
 	}
 	if why != "" {
 		r.logEvent(ctx, GitHubEvent{Event: "push", Repo: repo, Summary: fmt.Sprintf("Push to %s (%s) not deployed: %s", branch, short(ev.After), why), OK: true})
@@ -783,13 +797,13 @@ func (r *rt) onPush(ctx context.Context, c *ghConn, body []byte) (int, string) {
 			unchanged = append(unchanged, a.Project+"/"+a.App)
 			continue
 		}
-		d, err := r.enqueue(ctx, &ghJob{Project: a.Project, App: a.App, Repo: repo, SHA: ev.After, Branch: branch, Message: msg, Author: author,
+		deployID, err := r.enqueueDelivery(ctx, item, &ghJob{Project: a.Project, App: a.App, Repo: repo, SHA: ev.After, Branch: branch, Message: msg, Author: author,
 			Installation: ev.Installation.ID, Trigger: "push", Forced: ev.Forced, By: "github:" + ev.Sender.Login, Path: a.Git.Path})
 		if err != nil {
 			r.logEvent(ctx, GitHubEvent{Event: "push", Repo: repo, Summary: fmt.Sprintf("%s/%s: %v", a.Project, a.App, err)})
-			continue
+			return http.StatusServiceUnavailable, "could not queue deployment"
 		}
-		started = append(started, a.Project+"/"+a.App+" "+d.ID)
+		started = append(started, a.Project+"/"+a.App+" "+deployID)
 		names = append(names, a.Project+"/"+a.App)
 	}
 	if len(unchanged) > 0 {
@@ -808,8 +822,8 @@ func (r *rt) onPush(ctx context.Context, c *ghConn, body []byte) (int, string) {
 
 func prPreview(n int) string { return fmt.Sprintf("pr-%d", n) }
 
-func (r *rt) onPullRequest(ctx context.Context, c *ghConn, body []byte) (int, string) {
-	ev, err := ghapp.Parse[ghapp.PullRequestEvent](body)
+func (r *rt) onPullRequest(ctx context.Context, c *ghConn, item *inboxItem) (int, string) {
+	ev, err := ghapp.Parse[ghapp.PullRequestEvent](item.Body)
 	if err != nil {
 		return http.StatusBadRequest, "bad payload"
 	}
@@ -831,7 +845,15 @@ func (r *rt) onPullRequest(ctx context.Context, c *ghConn, body []byte) (int, st
 	if err != nil {
 		return http.StatusInternalServerError, err.Error()
 	}
+	head, state, err := c.App.PullHead(ctx, ev.Installation.ID, repo, n)
+	if err != nil {
+		return http.StatusServiceUnavailable, "could not confirm pull request head"
+	}
+	if (ev.Action == "closed") != (state == "closed") || head != ev.PullRequest.Head.SHA {
+		return http.StatusAccepted, "skipped: pull request state or head changed"
+	}
 	preview := prPreview(n)
+	retry := false
 	var did []string                                        // the reply to GitHub (with deploy ids)
 	var built, skipped, removed, failed, unwatched []string // for people
 	who := ev.PullRequest.User.Login
@@ -844,7 +866,7 @@ func (r *rt) onPullRequest(ctx context.Context, c *ghConn, body []byte) (int, st
 		changed := r.changedFiles(ctx, c, ev.Installation.ID, repo, ev.PullRequest.Base.SHA, sha)
 		for _, a := range apps {
 			switch {
-			case a.Git.Previews == manifest.PreviewsOff:
+			case a.Git.Previews != manifest.PreviewsSameRepo && a.Git.Previews != manifest.PreviewsForks:
 				continue
 			case !changed.touches(a.Watch):
 				// Compared with the base: a preview built for an earlier
@@ -854,6 +876,7 @@ func (r *rt) onPullRequest(ctx context.Context, c *ghConn, body []byte) (int, st
 					if _, err := r.retirePreview(ctx, c, a, repo, n, prUnwatched); err != nil {
 						did = append(did, a.Project+"/"+a.App+": "+err.Error())
 						failed = append(failed, a.Project+"/"+a.App+" ("+err.Error()+")")
+						retry = true
 						continue
 					}
 					did = append(did, a.Project+"/"+a.App+" preview "+preview+" removed (nothing under its watch paths changes any more)")
@@ -873,15 +896,16 @@ func (r *rt) onPullRequest(ctx context.Context, c *ghConn, body []byte) (int, st
 				failed = append(failed, a.Project+"/"+a.App+" ("+perr.Detail+")")
 				continue
 			}
-			d, err := r.enqueue(ctx, &ghJob{Project: a.Project, App: a.App, Preview: preview, Repo: repo, SHA: sha, Branch: ev.PullRequest.Head.Ref,
+			deployID, err := r.enqueueDelivery(ctx, item, &ghJob{Project: a.Project, App: a.App, Preview: preview, Repo: repo, SHA: sha, Branch: ev.PullRequest.Head.Ref,
 				PR: n, PRTitle: ev.PullRequest.Title, Message: ev.PullRequest.Title, Author: ev.PullRequest.User.Login,
 				Installation: ev.Installation.ID, Trigger: "pull_request", By: "github:" + ev.Sender.Login, Path: a.Git.Path})
 			if err != nil {
 				did = append(did, a.Project+"/"+a.App+": "+err.Error())
 				failed = append(failed, a.Project+"/"+a.App+" ("+err.Error()+")")
+				retry = true
 				continue
 			}
-			did = append(did, a.Project+"/"+a.App+" preview "+d.ID)
+			did = append(did, a.Project+"/"+a.App+" preview "+deployID)
 			built = append(built, a.Project+"/"+a.App)
 		}
 	case "closed":
@@ -891,6 +915,7 @@ func (r *rt) onPullRequest(ctx context.Context, c *ghConn, body []byte) (int, st
 			case err != nil:
 				did = append(did, a.Project+"/"+a.App+": "+err.Error())
 				failed = append(failed, a.Project+"/"+a.App+" ("+err.Error()+")")
+				retry = true
 			case ok:
 				did = append(did, a.Project+"/"+a.App+" preview "+preview+" removed")
 				removed = append(removed, a.Project+"/"+a.App)
@@ -924,6 +949,9 @@ func (r *rt) onPullRequest(ctx context.Context, c *ghConn, body []byte) (int, st
 	}
 	summary += ": " + strings.Join(parts, "; ")
 	r.logEvent(ctx, GitHubEvent{Event: "pull_request", Repo: repo, Summary: summary, OK: len(failed) == 0})
+	if retry {
+		return http.StatusServiceUnavailable, "could not update every preview"
+	}
 	if len(did) == 0 {
 		return http.StatusAccepted, "no app previews " + repo
 	}

@@ -1,55 +1,55 @@
 {
   "agent-onboarding": {
-    "sha": "8a9fd5b3df95451f",
-    "updated": "2026-12-10"
+    "sha": "677ed5f15c505989",
+    "updated": "2026-12-12"
   },
   "local": {
-    "sha": "29db56ba2f3acd13",
-    "updated": "2026-12-10"
+    "sha": "3558cd150e213fd9",
+    "updated": "2026-12-12"
   },
   "quickstart": {
-    "sha": "1cccee27b9e9cf21",
-    "updated": "2026-12-10"
+    "sha": "f4d231756da36cad",
+    "updated": "2026-12-12"
   },
   "concepts": {
-    "sha": "f77d50d42ddad50e",
-    "updated": "2026-11-21"
+    "sha": "c1cf83ddcaa5e9ac",
+    "updated": "2026-12-12"
   },
   "agents": {
-    "sha": "156c95c13a65e982",
-    "updated": "2026-10-09"
+    "sha": "781ea845fe3ad6ab",
+    "updated": "2026-12-12"
   },
   "managed": {
-    "sha": "2acc8e8323128d0e",
-    "updated": "2026-12-10"
+    "sha": "138c28b177b10ff7",
+    "updated": "2026-12-12"
   },
   "limits": {
-    "sha": "3de73ed0d1277cc4",
-    "updated": "2026-12-10"
+    "sha": "fdf77517c60246b9",
+    "updated": "2026-12-12"
   },
   "security": {
-    "sha": "489142eb0a63dc57",
-    "updated": "2026-11-10"
+    "sha": "1d7dabe3ea26eb3c",
+    "updated": "2026-12-12"
   },
   "apps": {
-    "sha": "a9518fe72da6ff8a",
-    "updated": "2026-12-06"
+    "sha": "465dd8f6e7bd27a6",
+    "updated": "2026-12-12"
   },
   "data": {
-    "sha": "7504408d84aa5e6f",
-    "updated": "2026-12-06"
+    "sha": "104dc59e5887029c",
+    "updated": "2026-12-12"
   },
   "storage": {
     "sha": "13c32d98ffc59263",
     "updated": "2026-10-08"
   },
   "email": {
-    "sha": "bad5cb5dd55103ba",
-    "updated": "2026-11-10"
+    "sha": "994a56b261770075",
+    "updated": "2026-12-12"
   },
   "auth": {
-    "sha": "8a40e7ca35ecf8c0",
-    "updated": "2026-11-10"
+    "sha": "e74a099bfd5008b5",
+    "updated": "2026-12-12"
   },
   "queues": {
     "sha": "6df710d922369b4a",
@@ -64,24 +64,24 @@
     "updated": "2026-10-25"
   },
   "search": {
-    "sha": "239f62cc91f8f018",
-    "updated": "2026-11-30"
+    "sha": "75e8a008195b102e",
+    "updated": "2026-12-12"
   },
   "observe": {
-    "sha": "b6a027b33a0ef452",
-    "updated": "2026-11-20"
+    "sha": "db19d13fcc3995c5",
+    "updated": "2026-12-12"
   },
   "analytics": {
     "sha": "e4aa5cc0ef5fef67",
     "updated": "2026-11-29"
   },
   "protection": {
-    "sha": "64d967620d7d1667",
-    "updated": "2026-10-07"
+    "sha": "2aea4db4b540e2fe",
+    "updated": "2026-12-12"
   },
   "moving": {
-    "sha": "02acf8ac6d9e4286",
-    "updated": "2026-12-10"
+    "sha": "ba396521dcaab8f3",
+    "updated": "2026-12-12"
   },
   "always-on-agents": {
     "sha": "783932336f454cc5",

@@ -323,7 +323,7 @@ func appNode(name string, a App, implied string) *node {
 		if g.Path != "" {
 			gn.set("path", str(g.Path))
 		}
-		if g.Previews != PreviewsSameRepo {
+		if g.Previews != PreviewsOff {
 			gn.set("previews", str(string(g.Previews)))
 		}
 		n.set("git", gn)

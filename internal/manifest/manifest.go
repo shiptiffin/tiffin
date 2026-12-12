@@ -277,7 +277,7 @@ type Git struct {
 	// Path is the app's directory inside the repository (monorepos), e.g.
 	// "apps/web". Default "" (the top).
 	Path string `json:"path,omitempty"`
-	// Previews says which pull requests get a preview. Default "same-repo".
+	// Previews says which pull requests get a preview. Default "off".
 	Previews GitPreviews `json:"previews"`
 }
 

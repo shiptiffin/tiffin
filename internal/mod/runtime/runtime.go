@@ -279,7 +279,13 @@ func (m *Module) start(ctx context.Context, p *platform.Platform, opt Options) e
 	}
 	go r.loop(ctx)
 	go r.resumeReports(ctx, true)
-	go r.retryInterrupted(ctx)
+	go r.deliveryLoop(ctx)
+	// Hand the worker a snapshot before startup returns. Future recovery
+	// passes own a new slice and cannot lose entries to a late reset.
+	if pending := r.interrupted; len(pending) != 0 {
+		r.interrupted = nil
+		go r.retryInterrupted(ctx, pending)
+	}
 	// Connect GitHub posts its form to the GitHub this box uses.
 	formOrigins := func() []string {
 		if u, err := url.Parse(r.ghEndpoints().Web); err == nil && u.Scheme == "https" && u.Host != "" {
@@ -369,8 +375,8 @@ func (r *rt) recover(ctx context.Context) error {
 // restart cut short (a box update mid-build, say), so a push still goes
 // live without anyone deploying again. An app no longer connected to that
 // repository is left as it is.
-func (r *rt) retryInterrupted(ctx context.Context) {
-	for _, d := range r.interrupted {
+func (r *rt) retryInterrupted(ctx context.Context, pending []*Deploy) {
+	for _, d := range pending {
 		// The deploy records the repository's URL, the spec its owner/name.
 		repo := r.ghEndpoints().RepoFullName(d.Repo)
 		spec, perr := r.checkDeployable(ctx, d.Project, d.App, "", false)
@@ -390,13 +396,12 @@ func (r *rt) retryInterrupted(ctx context.Context) {
 		inst, err := r.repoInstallation(ctx, c, repo)
 		if err == nil {
 			_, err = r.enqueue(ctx, &ghJob{Project: d.Project, App: d.App, Repo: repo, SHA: d.Commit, Branch: cmp.Or(d.Ref, spec.Git.Branch),
-				Message: d.Message, Author: d.Author, Installation: inst, Trigger: "redeploy", By: "box", Path: spec.Git.Path})
+				Message: d.Message, Author: d.Author, Installation: inst, Trigger: "redeploy", Resuming: true, By: "box", Path: spec.Git.Path})
 		}
 		if err != nil {
 			r.p.Log.Warn("runtime: deploy again after a restart", "deploy", d.ID, "err", err)
 		}
 	}
-	r.interrupted = nil
 }
 
 // removeOrphans removes the app containers that are neither live, draining

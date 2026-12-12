@@ -200,6 +200,7 @@ function Connected({ s }: { s: GitHubStatus }) {
       )}
 
       <Section title="Recently" note="What the box did because of GitHub.">
+        {s.pending > 0 && <p role="status" className="mb-3 text-sm text-ink-2">{s.pending} saved {s.pending === 1 ? "delivery" : "deliveries"} waiting for dispatch{s.oldestPending ? `. Oldest received ${new Date(s.oldestPending).toLocaleString()}` : ""}.</p>}
         {events.length === 0 ? (
           <p className="border-y border-rule py-3 text-sm text-ink-3">Nothing yet. Pushes and pull requests show up here.</p>
         ) : (

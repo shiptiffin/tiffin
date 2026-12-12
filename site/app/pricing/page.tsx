@@ -6,8 +6,8 @@
 import Link from "next/link";
 import { money } from "@/lib/cloud/money";
 import { pageMeta } from "@/lib/meta";
-import { HETZNER_READ, regionalServers, regionalTotals, SERVER_SIZES, VOLUME_CENTS } from "@/lib/regional-pricing";
-import { Answer, CtaBand, Faq, FactTable, No, PageHead, Partly, Points, Section, Yes } from "../kit";
+import { HETZNER_READ, regionalEstimate, regionalServers, regionalTotals, SERVER_SIZES, VOLUME_CENTS } from "@/lib/regional-pricing";
+import { CtaBand, Faq, FactTable, No, PageHead, Partly, Points, Section, Yes } from "../kit";
 import { Compare } from "../compare";
 import { Pricing } from "../pricing";
 import "./pricing-page.css";
@@ -155,23 +155,17 @@ export default function PricingPage() {
         updated={UPDATED}
       >
         <p>
-          One plan: we set up a box on a server you own and look after it. Bring a server from any provider, or have us
-          make one in your own Hetzner account. Your provider bills you for the server. Or run the same open-source
-          software yourself, free.
+          The managed fee covers all your projects on one server. The first 100 customers pay $12 a month for 24 months.
         </p>
       </PageHead>
 
       <div className="wrap pricing-answer">
-        <Answer>
-          <p>
-            ShipTiffin costs <strong>$19 a month per box</strong> ($12 a month for the first 100 customers, locked for 24
-            months), on any Ubuntu server you own. With a new 4 GB Hetzner server, an IPv4 address and a 40 GB data
-            volume, the standard total is {regionalTotals} before tax, based on Hetzner&rsquo;s {HETZNER_READ} prices.
-          </p>
-          <p>
-            Our fee never changes with traffic, projects or people. Self-hosting the same software is free.
-          </p>
-        </Answer>
+        <nav className="price-paths" aria-label="Choose a setup">
+          <Link href="/start?provider=own"><strong>Use my Ubuntu server</strong><span>$19/month + my existing server bill</span></Link>
+          <Link href="/start?provider=hetzner"><strong>Create a Hetzner server</strong><span>EU {money(regionalEstimate("EU").totalCents)} · US {money(regionalEstimate("US").totalCents)} / month total</span></Link>
+          <Link href="/open-source"><strong>Manage it myself</strong><span>$0 software fee + my server bill</span></Link>
+        </nav>
+        <p className="price-caption">Standard monthly estimates before tax for 4 GB, IPv4 and a 40 GB volume at {HETZNER_READ} prices. <Link href="#servers">Compare sizes</Link>.</p>
       </div>
 
       <Pricing />

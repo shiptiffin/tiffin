@@ -53,9 +53,6 @@ const (
 	offsiteCAPath = "/etc/pgbackrest/tiffin-offsite-ca.pem"
 	// shipPath is where WAL segments wait between the two repositories.
 	shipPath = Root + "/wal-ship"
-	// OffsiteMaxAge is how old the newest off-box copy may be before the box
-	// warns (and the offsite-stale alert fires).
-	OffsiteMaxAge = 26 * time.Hour
 	// offsiteFullEvery: a full Postgres backup goes to the bucket this often;
 	// incrementals in between.
 	offsiteFullEvery = 7 * 24 * time.Hour
@@ -121,6 +118,8 @@ func (c *OffsiteConfig) where() string {
 // BackupOffsiteCopy is one off-box copy of a set.
 type BackupOffsiteCopy struct {
 	Backup        string      `json:"backup" doc:"The backup set copied"`
+	TakenAt       time.Time   `json:"takenAt,omitzero" doc:"When the local set was started. This determines the age of the copy."`
+	PostgresAt    time.Time   `json:"postgresAt,omitzero" doc:"When the separate off-box Postgres backup finished."`
 	Destination   string      `json:"destination,omitempty" doc:"Where it was copied: a copy to an earlier destination does not count for the current one"`
 	Status        string      `json:"status" enum:"running,ok,failed"`
 	Error         string      `json:"error,omitempty"`
@@ -661,7 +660,7 @@ func CopyOffsite(ctx context.Context, p *platform.Platform, b *Backup) (*BackupO
 	if why := expired(c, time.Now()); why != "" {
 		return nil, errors.New(why)
 	}
-	cp := &BackupOffsiteCopy{Backup: b.ID, Destination: c.where(), Status: "running", StartedAt: time.Now().UTC()}
+	cp := &BackupOffsiteCopy{Backup: b.ID, Destination: c.where(), Status: "running", StartedAt: time.Now().UTC(), TakenAt: b.StartedAt}
 	off.mu.Lock()
 	off.running = b.ID
 	off.mu.Unlock()
@@ -714,7 +713,7 @@ func copyParts(ctx context.Context, p *platform.Platform, c *OffsiteConfig, s *o
 	}
 	// 1. Postgres: a backup to repo2, between local backups (pgBackRest
 	// runs one backup of a cluster at a time).
-	typ := "incr"
+	typ := "full"
 	if info, err := repoInfoOf(ctx, 2); err == nil {
 		var lastFull time.Time
 		for _, x := range info {
@@ -722,8 +721,8 @@ func copyParts(ctx context.Context, p *platform.Platform, c *OffsiteConfig, s *o
 				lastFull = time.Unix(x.Timestamp.Stop, 0)
 			}
 		}
-		if time.Since(lastFull) >= offsiteFullEvery {
-			typ = "full"
+		if time.Since(lastFull) < offsiteFullEvery {
+			typ = "incr"
 		}
 	}
 	release, err := waitRun(ctx, 30*time.Minute)
@@ -750,6 +749,9 @@ func copyParts(ctx context.Context, p *platform.Platform, c *OffsiteConfig, s *o
 		return fmt.Errorf("postgres: %w", err)
 	}
 	cp.PostgresLabel, cp.PostgresType, cp.PostgresBytes = last.Label, last.Type, last.Info.Repository.Delta
+	if last.Timestamp.Stop > 0 {
+		cp.PostgresAt = time.Unix(last.Timestamp.Stop, 0).UTC()
+	}
 	cp.SentBytes = cp.PostgresBytes
 
 	// 2. The rest of the set, as chunks.
@@ -759,7 +761,7 @@ func copyParts(ctx context.Context, p *platform.Platform, c *OffsiteConfig, s *o
 		return fmt.Errorf("listing the bucket: %w", err)
 	}
 	rec := &offsiteSet{Backup: *b, Box: hostname(), Version: version.Version}
-	rec.Backup.Offsite = &BackupOffsiteCopy{Backup: b.ID, Status: "ok", PostgresLabel: cp.PostgresLabel, PostgresType: cp.PostgresType}
+	rec.Backup.Offsite = &BackupOffsiteCopy{Backup: b.ID, Status: "ok", PostgresLabel: cp.PostgresLabel, PostgresType: cp.PostgresType, TakenAt: b.StartedAt, PostgresAt: cp.PostgresAt}
 	entries, err := v.putSet(ctx, rec, b.dir(), known)
 	if err != nil {
 		return fmt.Errorf("files: %w", err)
@@ -855,19 +857,55 @@ func repoInfoOf(ctx context.Context, repo int) ([]repoBackup, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseRepoInfo(out)
+}
+
+// pgBackRest can return JSON with a stanza error even when the command
+// itself succeeded. Neither restore nor retention can treat that as empty.
+func parseRepoInfo(out string) ([]repoBackup, error) {
 	var stanzas []struct {
 		Name   string       `json:"name"`
 		Backup []repoBackup `json:"backup"`
+		Status struct {
+			Code    *int   `json:"code"`
+			Message string `json:"message"`
+		} `json:"status"`
+		DB []struct {
+			ID       int         `json:"id"`
+			SystemID json.Number `json:"system-id"`
+		} `json:"db"`
 	}
 	if err := json.Unmarshal([]byte(out), &stanzas); err != nil {
 		return nil, fmt.Errorf("parse pgbackrest info: %w", err)
 	}
 	for _, s := range stanzas {
 		if s.Name == Stanza {
+			if s.Status.Code == nil || *s.Status.Code != 0 {
+				return nil, fmt.Errorf("pgBackRest could not verify the repository (%s)", s.Status.Message)
+			}
+			if len(s.Backup) == 0 {
+				return nil, errors.New("pgBackRest returned no verified backups")
+			}
+			clusters := make(map[int]string, len(s.DB))
+			for _, db := range s.DB {
+				id, err := strconv.ParseUint(db.SystemID.String(), 10, 64)
+				if err != nil || id == 0 || db.ID <= 0 || clusters[db.ID] != "" {
+					return nil, errors.New("pgBackRest returned an invalid or ambiguous cluster identity")
+				}
+				clusters[db.ID] = db.SystemID.String()
+			}
+			seen := make(map[string]bool, len(s.Backup))
+			for i, b := range s.Backup {
+				if b.Label == "" || seen[b.Label] || clusters[b.Database.ID] == "" {
+					return nil, errors.New("pgBackRest returned an unverified backup label or cluster identity")
+				}
+				seen[b.Label] = true
+				s.Backup[i].SystemID = clusters[b.Database.ID]
+			}
 			return s.Backup, nil
 		}
 	}
-	return nil, nil
+	return nil, errors.New("pgBackRest did not report the expected stanza")
 }
 
 // pruneOffsite drops sets older than the retention (and sets whose
@@ -1088,7 +1126,7 @@ func startOffsite(ctx context.Context, p *platform.Platform) {
 	go offsiteLoop(ctx, p)
 }
 
-const foreignWords = "this bucket prefix holds the backups of another Postgres cluster (another box's): restore them with `tiffin restore latest --from offsite`, or choose another prefix for this box's copies"
+const foreignWords = "this folder holds the backups of another Postgres cluster. Restore them only on an empty box, or choose another folder for this box's copies"
 
 // ---- status ----
 
@@ -1112,11 +1150,29 @@ type BackupOffsite struct {
 	Message           string             `json:"message" doc:"How it is going, in plain words"`
 	Managed           bool               `json:"managed" doc:"The destination is the storage that comes with a ShipTiffin managed box: a folder of its own in ShipTiffin's backup bucket, reached with temporary credentials renewed at check-ins"`
 	ManagedAvailable  bool               `json:"managedAvailable,omitempty" doc:"This managed box has ShipTiffin's backup storage to use (tiffin backups offsite managed)"`
+	ManagedMissing    bool               `json:"managedMissing,omitempty" doc:"This managed box expects off-box storage but setup has not completed."`
 	CredentialsExpire *time.Time         `json:"credentialsExpire,omitempty" doc:"When the managed storage's temporary credentials run out (check-ins renew them)"`
 	PassphraseUnsaved bool               `json:"passphraseUnsaved,omitempty" doc:"The box set up the managed storage by itself and made the passphrase: the owner should save it (tiffin backups offsite passphrase), then say so (passphrase-saved)"`
 	// Only in the answer to `offsite set`, once.
 	Passphrase     string `json:"passphrase,omitempty" doc:"Shown once, when a new destination is set: keep it somewhere safe, off this box"`
 	PassphraseNote string `json:"passphraseNote,omitempty"`
+}
+
+// A managed box that has yet to receive its first grant needs attention
+// too. Respect an owner's explicit opt-out and a released subscription.
+func managedExpected(ctx context.Context, p *platform.Platform) bool {
+	if _, optedOut, err := p.DB.KVGet(ctx, nsOffsite, "managedOff"); optedOut || err != nil {
+		return err != nil
+	}
+	if _, hasGrant, err := p.DB.KVGet(ctx, nsOffsite, "grant"); err != nil || hasGrant {
+		return true
+	}
+	cfg, err := platform.LoadManagedConfig()
+	if err != nil || cfg == nil {
+		return err != nil
+	}
+	state := platform.LoadManagedState()
+	return state.Active || state.LastAnswerAt.IsZero()
 }
 
 func offsiteView(ctx context.Context, p *platform.Platform) *BackupOffsite {
@@ -1126,6 +1182,10 @@ func offsiteView(ctx context.Context, p *platform.Platform) *BackupOffsite {
 		if g, _ := loadGrant(ctx, p); g != nil && g.ExpiresAt.After(time.Now()) {
 			v.ManagedAvailable = true
 			v.Message = "Off: backups are only on this server. This box comes with ShipTiffin's backup storage: turn it on with `tiffin backups offsite managed`."
+		}
+		if managedExpected(ctx, p) {
+			v.ManagedMissing = true
+			v.Message = "Managed backup storage is not ready. Check the box’s connection to ShipTiffin and the subscription status."
 			if note := grantNote(); note != "" {
 				v.Message = "Off: " + note
 			}
@@ -1182,26 +1242,44 @@ func offsiteWords(c *OffsiteConfig, st offsiteStatus, now time.Time) string {
 	return msg
 }
 
+// Older records only have the time the upload completed. Prefer the
+// original set's time when it is still in the local catalog.
+func recoveryTime(ctx context.Context, p *platform.Platform, cp *BackupOffsiteCopy) time.Time {
+	if !cp.TakenAt.IsZero() {
+		return cp.TakenAt
+	}
+	if b, err := get(ctx, p, cp.Backup); err == nil && !b.StartedAt.IsZero() {
+		return b.StartedAt
+	}
+	return cp.FinishedAt
+}
+
 // offsiteCheck is the "offsite-backups" status check.
 func offsiteCheck(ctx context.Context, p *platform.Platform, now time.Time) platform.Check {
 	ch := platform.Check{Name: "offsite-backups", OK: true}
 	c, _ := current()
 	if c == nil {
+		if managedExpected(ctx, p) {
+			ch.OK = now.Sub(FirstRun(ctx, p)) < 15*time.Minute && grantNote() == ""
+			ch.Detail = offsiteView(ctx, p).Message
+			return ch
+		}
 		ch.Detail = "off: backups are only on this server; set a destination with `tiffin backups offsite set`"
 		return ch
 	}
 	st := getStatus(ctx, p)
 	ch.Detail = offsiteWords(c, st, now)
+	limit := MaxBackupAge(ctx, p)
 	switch {
 	case c.State == OffsiteForeign, expired(c, now) != "":
 		ch.OK = false
 	case st.LastOK != nil:
-		ch.OK = now.Sub(st.LastOK.FinishedAt) <= OffsiteMaxAge
+		ch.OK = now.Sub(recoveryTime(ctx, p, st.LastOK)) <= limit
 		if !ch.OK {
-			ch.Detail += " That is more than 26 hours ago: check `tiffin backups offsite show` and `tiffin backups offsite test`."
+			ch.Detail += fmt.Sprintf(" The recovery point is more than %.0f hours old. Check `tiffin backups offsite show` and `tiffin backups offsite test`.", limit.Hours())
 		}
 	default:
-		ch.OK = now.Sub(c.SetAt) <= OffsiteMaxAge
+		ch.OK = now.Sub(c.SetAt) <= limit
 	}
 	return ch
 }
@@ -1211,13 +1289,19 @@ func offsiteCheck(ctx context.Context, p *platform.Platform, now time.Time) plat
 // first). on is false when copies are off.
 func OffsiteAge(ctx context.Context, p *platform.Platform) (hours float64, on bool, summary string) {
 	c, _ := current()
-	if c == nil || p == nil || p.DB == nil {
+	if p == nil || p.DB == nil {
+		return 0, false, ""
+	}
+	if c == nil {
+		if managedExpected(ctx, p) {
+			return time.Since(FirstRun(ctx, p)).Hours(), true, offsiteView(ctx, p).Message
+		}
 		return 0, false, ""
 	}
 	st := getStatus(ctx, p)
 	since := c.SetAt
 	if st.LastOK != nil {
-		since = st.LastOK.FinishedAt
+		since = recoveryTime(ctx, p, st.LastOK)
 	}
 	h := time.Since(since).Hours()
 	return h, true, offsiteWords(c, st, time.Now())

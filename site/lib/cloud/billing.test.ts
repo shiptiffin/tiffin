@@ -206,6 +206,32 @@ describe("first payment", () => {
 });
 
 describe("one subscription per box", () => {
+  for (const status of ["deleting", "deleted", "released"]) {
+    test(`a checkout left open before the box was ${status} cannot restart billing`, async () => {
+      stripe.set("sub_old", "canceled");
+      Object.assign(b1(), { status, stripeSubscriptionId: "sub_old", planStatus: "canceled", firstPaidAt: new Date() });
+      const before = structuredClone(b1());
+      stripe.set("sub_new", "active");
+      await run(completed({ subscription: "sub_new" }));
+      await run(ev("customer.subscription.updated", { id: "sub_new", metadata: { box_id: "box_1" } }));
+      stripe.set("sub_new", "canceled");
+      await run(ev("customer.subscription.deleted", { id: "sub_new", metadata: { box_id: "box_1" } }));
+      expect(repo.out.get("box_1|stripe_cancel_refund|duplicate:sub_new")).toEqual({ subscription: "sub_new", why: "closed" });
+      expect(repo.kinds()).toEqual(["stripe_cancel_refund"]);
+      expect(repo.logs).toHaveLength(1);
+      expect(b1()).toEqual(before);
+      expect(repo.jobs).toEqual([]);
+    });
+  }
+
+  test("an unbound, incomplete payment is canceled when setup has already closed", async () => {
+    b1().status = "released";
+    stripe.set("sub_1", "incomplete", "open");
+    await run(completed({ payment_status: "unpaid" }));
+    expect(b1().stripeSubscriptionId).toBeNull();
+    expect(repo.kinds()).toEqual(["stripe_cancel_refund"]);
+  });
+
   test("a second paid checkout for the same box is cancelled and refunded, and changes nothing else", async () => {
     stripe.set("sub_1", "active");
     stripe.set("sub_2", "active");
@@ -213,7 +239,7 @@ describe("one subscription per box", () => {
     await run(completed({ id: "cs_2", subscription: "sub_2" }));
     expect(b1().stripeSubscriptionId).toBe("sub_1");
     expect(repo.out.get("box_1|stripe_cancel_refund|duplicate:sub_2")).toEqual({ subscription: "sub_2", why: "duplicate" });
-    expect(repo.kinds()).toContain("duplicate_refunded");
+    expect(repo.kinds()).not.toContain("duplicate_refunded"); // only after the refund succeeds
     expect(repo.logs[0]?.sub).toBe("sub_2");
     // Its later events don't touch the box: cancelling the duplicate can't pause the real one.
     stripe.set("sub_2", "canceled");
@@ -490,4 +516,12 @@ describe("stripe", () => {
       "mode=subscription&line_items%5B0%5D%5Bprice%5D=price_1&line_items%5B0%5D%5Bquantity%5D=1&metadata%5Bbox_id%5D=box_1&payment_method_types%5B0%5D=card",
     );
   });
+});
+
+test("A payment first confirmed by a webhook counts once when tracking was enabled", async () => {
+  b1().trackCheckout = true;
+  stripe.set("sub_1", "active");
+  await run(completed());
+  await run(completed({}, "return:cs_1"));
+  expect(repo.kinds()).toEqual(["paid", "checkout_completed"]);
 });

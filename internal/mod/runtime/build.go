@@ -415,7 +415,7 @@ func (b *boxBuilder) railpack(ctx context.Context, req BuildRequest, ref string,
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	// Railpack (a root process on the host) gets the app's env as
+	// The isolated Railpack planner gets the app's env as
 	// arguments, never in its own environment, where names like PATH or
 	// SSL_CERT_FILE would reconfigure it (see secretArgs).
 	for _, k := range keys {
@@ -424,7 +424,7 @@ func (b *boxBuilder) railpack(ctx context.Context, req BuildRequest, ref string,
 		}
 	}
 	fmt.Fprintf(req.Log, "==> planning the build (Railpack %s)\n", RailpackVersion)
-	if err := runLogged(ctx, req.Log, req.SrcDir, b.tool("railpack"), args...); err != nil {
+	if err := b.preparePlan(ctx, req, args); err != nil {
 		return BuildResult{}, &BuildError{Msg: "Railpack could not plan a build for this app: " + err.Error(),
 			Hint: planHint(req.Spec)}
 	}

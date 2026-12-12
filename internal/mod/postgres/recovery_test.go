@@ -71,7 +71,7 @@ func TestReopenBlocked(t *testing.T) {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V18).Port(uint32(port)).
+		Version(embeddedpostgres.V18).BinariesPath(testPGBinaries).Port(uint32(port)).
 		RuntimePath(filepath.Join(dir, "run")).DataPath(filepath.Join(dir, "data")).
 		Username("tiffin").Password("tiffin").Database("postgres").
 		StartParameters(map[string]string{"fsync": "off"}).

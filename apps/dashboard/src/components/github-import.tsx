@@ -230,6 +230,7 @@ function RepoSetup({ value, onChange }: { value: GitHubPick; onChange: (p: GitHu
 
   return (
     <div className="mt-4">
+      <p className="mb-3 text-sm text-ink-2">Import code you trust. Apps share a host and network. Production builds can access project secrets. Pull request previews start off.</p>
       <div className="flex items-center gap-3 rounded-[10px] border border-rule-2 bg-paper-raised px-3.5 py-2.5">
         <GitHubMark className="text-ink" />
         <span className="min-w-0 flex-1">

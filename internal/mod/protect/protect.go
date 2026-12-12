@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -82,8 +83,18 @@ type AttackSettings struct {
 	Difficulty int          `json:"difficulty" minimum:"8" maximum:"24" doc:"Challenge difficulty while under attack."`
 }
 
+// EndpointBudget restricts an expensive route on one host. Only a POST to
+// this exact route may skip the browser challenge. All limits still apply.
+type EndpointBudget struct {
+	Host       string `json:"host" minLength:"1" maxLength:"253"`
+	Path       string `json:"path" minLength:"1" maxLength:"256"`
+	Limit      Limit  `json:"limit"`
+	ExemptPost bool   `json:"exemptPost,omitempty" doc:"Skip the browser challenge on this exact POST endpoint. The app must authenticate the caller."`
+}
+
 // Settings are the protection settings the owner (or an agent) controls.
 type Settings struct {
+	Budgets     []EndpointBudget  `json:"budgets,omitempty" doc:"Additional per-IP limits for individual endpoints."`
 	Limits      Limits            `json:"limits"`
 	Challenge   ChallengeSettings `json:"challenge"`
 	UnderAttack AttackSettings    `json:"underAttack"`
@@ -111,6 +122,7 @@ func DefaultSettings() Settings {
 
 // UnderAttack is the switch's state.
 type UnderAttack struct {
+	Hosts []string  `json:"hosts,omitempty" doc:"Only these hosts are in emergency mode. Empty means every app."`
 	On    bool      `json:"on"`
 	Since time.Time `json:"since,omitzero"`
 	Until time.Time `json:"until,omitzero" doc:"When it turns itself off."`
@@ -232,10 +244,18 @@ func (m *Module) effective(p *platform.Platform) Effective {
 		e.ChallengeHosts = append(e.ChallengeHosts, fullHost(p, h))
 	}
 	if ua.active(m.clock()) {
-		e.Limits.App = tighter(s.Limits.App, s.UnderAttack.Limits.App)
-		e.Limits.Auth = tighter(s.Limits.Auth, s.UnderAttack.Limits.Auth)
-		e.ChallengeHosts = []string{"*"}
-		if s.UnderAttack.Difficulty > e.ChallengeDifficulty {
+		if len(ua.Hosts) == 0 {
+			e.Limits.App = tighter(s.Limits.App, s.UnderAttack.Limits.App)
+			e.Limits.Auth = tighter(s.Limits.Auth, s.UnderAttack.Limits.Auth)
+			e.ChallengeHosts = []string{"*"}
+		} else {
+			for _, h := range ua.Hosts {
+				if !slices.Contains(e.ChallengeHosts, h) && !slices.Contains(e.ChallengeHosts, "*") {
+					e.ChallengeHosts = append(e.ChallengeHosts, h)
+				}
+			}
+		}
+		if len(ua.Hosts) == 0 && s.UnderAttack.Difficulty > e.ChallengeDifficulty {
 			e.ChallengeDifficulty = s.UnderAttack.Difficulty
 		}
 	}
@@ -282,6 +302,16 @@ func (m *Module) protection(p *platform.Platform) *edge.Protection {
 		WAF:       e.WAF,
 		CrowdSec:  m.bouncer(),
 	}
+	settings, ua := m.snapshot()
+	for _, b := range settings.Budgets {
+		out.Budgets = append(out.Budgets, edge.EndpointBudget{Host: b.Host, Path: b.Path, Limit: b.Limit.edge(), ExemptPost: b.ExemptPost})
+	}
+	if ua.active(m.clock()) && len(ua.Hosts) > 0 {
+		out.AttackHosts = ua.Hosts
+		out.AttackDifficulty = settings.UnderAttack.Difficulty
+		out.AttackApp = settings.UnderAttack.Limits.App.edge()
+		out.AttackAuth = settings.UnderAttack.Limits.Auth.edge()
+	}
 	if len(e.ChallengeHosts) > 0 {
 		out.Challenge = &edge.Challenge{Hosts: e.ChallengeHosts, Secret: secret, Difficulty: e.ChallengeDifficulty, Exempt: e.ChallengeExempt}
 	}
@@ -309,6 +339,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 	m.mu.Unlock()
 	m.schedule(p)
 	go func() {
+		var warned bool
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for {
@@ -317,6 +348,17 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 				return
 			case <-t.C:
 				m.expire(ctx, p)
+				if p.Edge != nil && p.Started() {
+					degraded := !m.edgeState(p).Applied
+					if degraded && !warned {
+						go func() {
+							notice, cancel := context.WithTimeout(ctx, 30*time.Second)
+							defer cancel()
+							p.Notify(notice, "Protection degraded", "Check Protection on the dashboard. The edge could not confirm the requested rules.")
+						}()
+					}
+					warned = degraded
+				}
 			}
 		}
 	}()

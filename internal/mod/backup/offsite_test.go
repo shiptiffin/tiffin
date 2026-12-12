@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -176,7 +177,7 @@ func TestOffsiteStatusAndCheck(t *testing.T) {
 	if ch := offsiteCheck(ctx, p, now); !ch.OK || !strings.Contains(ch.Detail, "latest copy failed: postgres: HTTP 403") {
 		t.Fatalf("failing but recent: %+v", ch)
 	}
-	if ch := offsiteCheck(ctx, p, now.Add(25*time.Hour)); ch.OK || !strings.Contains(ch.Detail, "more than 26 hours") {
+	if ch := offsiteCheck(ctx, p, now.Add(25*time.Hour)); ch.OK || !strings.Contains(ch.Detail, "more than 7 hours") {
 		t.Fatalf("stale: %+v", ch)
 	}
 	if h, on, sum := OffsiteAge(ctx, p); !on || h < 1.9 || h > 2.1 || sum == "" {
@@ -235,6 +236,11 @@ func TestAdoptState(t *testing.T) {
 	_ = live.KVPut(ctx, nsSets, "bk_live", []byte(`{"id":"bk_live"}`))
 	_ = live.KVPut(ctx, "box", "domain", []byte(`{"domain":"new.example"}`))
 	_ = live.KVPut(ctx, "tokens", "handoff_done", []byte("tok_s1")) // the owner has signed in
+	managedKey, err := p.Secrets.Seal([]byte("replacement box check-in key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = live.KVPut(ctx, "managed", "offsite-key", managedKey)
 	c := &OffsiteConfig{Endpoint: "https://e", Bucket: "b", Prefix: "tiffin", AccessKeyID: "AK", State: OffsiteForeign, SetAt: time.Now()}
 	if err := saveOffsite(ctx, p, c, &offsiteSecrets{SecretAccessKey: "sk", Passphrase: "pp"}); err != nil {
 		t.Fatal(err)
@@ -250,6 +256,7 @@ func TestAdoptState(t *testing.T) {
 	_ = in.KVPut(ctx, nsSets, "bk_old", []byte(`{"id":"bk_old"}`))
 	_ = in.KVPut(ctx, "box", "domain", []byte(`{"domain":"old.example"}`))
 	_ = in.KVPut(ctx, "postgres.password", "shop", []byte("sealed-old"))
+	_ = in.KVPut(ctx, "managed", "offsite-key", []byte("original box check-in key"))
 	_ = in.KVPut(ctx, "runtime/state", "shop/web", []byte(`{"instances":[{"id":"c1"}],"hash":"abc","live":"dep_1"}`))
 	_ = in.SetResourceStatus(ctx, "shop", "service/postgres", "ready", "ok")
 	_ = in.SetResourceStatus(ctx, "shop", "secret/API_KEY", "ready", "")
@@ -258,7 +265,7 @@ func TestAdoptState(t *testing.T) {
 	keyPath := filepath.Join(dir, "secrets.key")
 	_ = os.WriteFile(keyPath, []byte(id.String()+"\n"), 0o600)
 
-	if err := adoptState(ctx, p, filepath.Join(dir, "state.db"), keyPath); err != nil {
+	if err := adoptState(ctx, p, filepath.Join(dir, "state.db"), keyPath, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := state.Open(filepath.Join(dir, "state.db"))
@@ -303,6 +310,14 @@ func TestAdoptState(t *testing.T) {
 	_ = json.NewDecoder(r).Decode(&sec)
 	if sec.SecretAccessKey != "sk" || sec.Passphrase != "pp" || gc.Bucket != "b" {
 		t.Fatalf("resealed: %+v %+v", gc, sec)
+	}
+	kept, _, _ := got.KVGet(ctx, "managed", "offsite-key")
+	r, err = age.Decrypt(strings.NewReader(string(kept)), id)
+	if err != nil {
+		t.Fatalf("resealed managed check-in key: %v", err)
+	}
+	if plain, err := io.ReadAll(r); err != nil || string(plain) != "replacement box check-in key" {
+		t.Fatal("did not preserve this box's managed check-in key")
 	}
 }
 

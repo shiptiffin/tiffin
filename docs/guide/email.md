@@ -111,19 +111,7 @@ Each provider only sends from domains you have verified with it. The project's
 
 ## Previews
 
-A preview deployment sends mail two ways, and they go to different places:
-
-| Mail | From a preview | Why |
-| --- | --- | --- |
-| What the app sends: its `SMTP_URL`, the SDK's `send`, any SMTP library | Always the dev inbox, even with a relay | The preview's `SMTP_URL` logs in as `<project>+<preview>`, and that mail is never relayed |
-| Sign-in mail the box's auth sends: verification, magic links, one-time codes, password resets, email changes, organization invites | Like production's: through the relay when there is one, so it reaches the real address; the dev inbox when there is none | Auth sends for every host of the project with the project's own mail settings; the people signing in on a preview are the app's real users |
-
-So a magic link asked for on a preview arrives in the user's real inbox once a relay is
-connected (it links back to the preview). Without a relay it lands in the dev inbox, and
-email sign-in still works on previews while production refuses it (`EMAIL_NOT_SET_UP`, see
-[Auth](auth.md)). An earlier version at [its own address](apps.md#every-versions-own-address)
-keeps all of its app's mail in the dev inbox, like a preview; mail to the reserved test
-domains above is captured whoever sends it.
+New previews and earlier version addresses receive no box SMTP credentials or production sign-in routes. To exercise these flows, deploy a separate test project on a local box with the dev inbox. External services called by code in the image are outside this restriction.
 
 ## Mail from the box
 

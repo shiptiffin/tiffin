@@ -39,8 +39,8 @@ export const keyProjects = (t: Token): string[] | "all" => (t.projects === "all"
 export const onlyKeys = (all: Token[]) => all.filter((t) => !t.revokedAt);
 
 /** How long a key works: the box's choices, 0 is never. */
-type Days = 30 | 90 | 365 | 0;
-type NewKey = { name: string; projects: "all" | string[]; access: "full" | "read"; expiresInDays: Days };
+type Days = 1 | 30 | 90 | 365 | 0;
+type NewKey = { name: string; projects: "all" | string[]; access: "full" | "deploy" | "read"; expiresInDays?: Days; expiresInHours?: 1 };
 const createKey = (k: NewKey) => api.createToken(k);
 /** Where "Sign in again" comes back to: this dialog, open. */
 const backHere = "/settings/keys?create=true";
@@ -109,7 +109,7 @@ export function KeyList({ keys, empty }: { keys: Token[]; empty: string }) {
                           </span>
                         ))}
                   </span>
-                  <span>· {access === "full" ? "Full access" : "Read only"}</span>
+                  <span>· {access === "full" ? "Full access" : access === "deploy" ? "Deploy" : "Read only"}</span>
                   <span>· {t.expiresAt ? (relative(t.expiresAt).endsWith("ago") ? "expired" : `expires ${relative(t.expiresAt)}`) : "never expires"}</span>
                   <span>· {t.lastUsedAt ? `used ${relative(t.lastUsedAt)}` : "never used"}</span>
                 </p>
@@ -159,14 +159,14 @@ function CreateKey({ onClose, fixed }: { onClose: () => void; fixed?: string }) 
   const projects = useQuery(q.projects);
   const names = (projects.data ?? []).map((p) => p.name);
   const [name, setName] = useState("claude-code");
-  const [all, setAll] = useState(!fixed);
+  const [all, setAll] = useState(false);
   const [picked, setPicked] = useState<string[]>(fixed ? [fixed] : []);
-  const [access, setAccess] = useState<"full" | "read">("full");
-  const [expires, setExpires] = useState<Days>(90);
+  const [access, setAccess] = useState<NewKey["access"]>("read");
+  const [expires, setExpires] = useState<Days | "hour">(1);
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [confirming, setConfirming] = useState(false);
   const make = useMutation({
-    mutationFn: () => createKey({ name: name.trim(), projects: all ? "all" : picked, access, expiresInDays: expires }),
+    mutationFn: () => createKey({ name: name.trim(), projects: all ? "all" : picked, access, ...(expires === "hour" ? {expiresInHours: 1} : {expiresInDays: expires}) }),
     onSuccess: (c) => {
       setCreated(c);
       setConfirming(false);
@@ -174,12 +174,12 @@ function CreateKey({ onClose, fixed }: { onClose: () => void; fixed?: string }) 
     },
     onError: (e) => isProblem(e, "reauth_required") && setConfirming(true),
   });
-  const ok = /^[a-z0-9][a-z0-9-_.]{0,63}$/i.test(name.trim()) && (all || picked.length > 0);
+  const ok = /^[a-z0-9][a-z0-9-_.]{0,63}$/i.test(name.trim()) && (all || picked.length > 0) && !(access === "deploy" && (all || expires === 0));
   if (created) return <SecretOnce created={created} onDone={onClose} />;
   if (confirming)
     return (
       <ConfirmItsYou
-        why={`${name.trim() || "This key"} will keep working after you sign out, so Tiffin checks it’s really you first. Keys that last more than a day, or have full access, need a sign-in from the last 10 minutes.`}
+        why={`${name.trim() || "This key"} will keep working after you sign out, so Tiffin checks it’s really you first. Keys that last more than a day, or allow changes, need a sign-in from the last 10 minutes.`}
         back={backHere}
         working={make.isPending}
         workingLabel="Creating…"
@@ -203,7 +203,7 @@ function CreateKey({ onClose, fixed }: { onClose: () => void; fixed?: string }) 
           <span className="mb-1 block text-xs font-[550] text-ink-2">Name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} className={cn(field, "ident")} />
         </label>
-        <Choices label="Projects" value={all ? "all" : "some"} onValueChange={(v) => setAll(v === "all")}>
+        <Choices label="Projects" value={all ? "all" : "some"} onValueChange={(v) => { setAll(v === "all"); if (v === "all" && access === "deploy") setAccess("read"); }}>
           <Pick value="all" title="All projects" note="Including ones you make later." />
           <Pick value="some" title="Only these">
             {!all && (
@@ -230,16 +230,21 @@ function CreateKey({ onClose, fixed }: { onClose: () => void; fixed?: string }) 
             )}
           </Pick>
         </Choices>
-        <Choices label="Access" row value={access} onValueChange={(v) => setAccess(v as typeof access)}>
+        <Choices label="Access" row value={access} onValueChange={(v) => { setAccess(v as typeof access); setExpires(v === "full" ? "hour" : 1); if (v === "deploy") setAll(false); }}>
+          <Pick value="read" title="Read & plan" />
+          <Pick value="deploy" title="Deploy" />
           <Pick value="full" title="Full access" />
-          <Pick value="read" title="Read only" />
         </Choices>
+        {access === "deploy" && <p className="text-sm text-ink-2">Choose specific projects and an expiration. Deployed code can use the app’s data, secrets and network.</p>}
+        {access === "full" && <p className="text-sm text-danger">{all ? "Box administrator. Can export data, create other keys and delete any project." : "Can change settings and permanently delete data in the selected projects."}</p>}
         <div>
-          <Choices label="Expires" row="grid" value={String(expires)} onValueChange={(v) => setExpires(Number(v) as Days)}>
+          <Choices label="Expires" row="grid" value={String(expires)} onValueChange={(v) => setExpires(v === "hour" ? "hour" : Number(v) as Days)}>
+            <Pick value="hour" title="1 hour" />
+            <Pick value="1" title="1 day" />
             <Pick value="30" title="30 days" />
             <Pick value="90" title="90 days" />
             <Pick value="365" title="1 year" />
-            <Pick value="0" title="Never" />
+            {access !== "deploy" && <Pick value="0" title="Never" />}
           </Choices>
           <p className="mt-1.5 text-xs text-ink-3">It keeps working after you sign out. Revoke it here any time.</p>
         </div>
@@ -283,7 +288,7 @@ function Choices({
         orientation={row ? "horizontal" : "vertical"}
         value={value}
         onValueChange={onValueChange}
-        className={cn(row === "grid" ? "grid grid-cols-2 gap-1.5 sm:grid-cols-4" : cn("flex gap-1.5", row ? "flex-row flex-wrap" : "flex-col"))}
+        className={cn(row === "grid" ? "grid grid-cols-2 gap-1.5 sm:grid-cols-3" : cn("flex gap-1.5", row ? "flex-row flex-wrap" : "flex-col"))}
       >
         {children}
       </RadioGroup>
