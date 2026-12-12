@@ -6,6 +6,8 @@ import type { NextConfig } from "next";
 const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Keep static generation within the shared production server’s memory budget.
+  experimental: { cpus: 1 },
   serverExternalPackages: ["postgres", "nodemailer"],
   transpilePackages: ["@shiptiffin/sdk"],
   // Each guide is a page and a Markdown file. Coding agents ask for Markdown with
