@@ -1,10 +1,13 @@
 package cloud
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
+	"github.com/shiptiffin/tiffin/internal/objstore"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/sealbox"
 )
@@ -143,15 +146,52 @@ func (w *Worker) PurgeOffsite(ctx context.Context) {
 		return
 	}
 	for _, id := range ids {
-		n, err := w.Offsite.R2.EmptyFolder(ctx, Folder(id))
+		var n int
+		purged, err := w.Store.PurgeOffsiteIfDue(ctx, id, w.Now(), func(ctx context.Context) error {
+			var err error
+			n, err = w.Offsite.R2.EmptyFolder(ctx, Folder(id))
+			return err
+		})
 		if err != nil {
-			w.Log.Warn("off-site: emptying a box's folder", "box", id, "err", err)
-			continue
+			w.Log.Warn("off-site: purge failed", "box", id, "err", err)
+		} else if purged {
+			w.Log.Info("off-site: emptied a box's folder", "box", id, "objects", n)
 		}
-		if err := w.Store.OffsitePurged(ctx, id); err != nil {
-			w.Log.Warn("off-site: recording a folder emptied", "box", id, "err", err)
-			continue
-		}
-		w.Log.Info("off-site: emptied a box's folder", "box", id, "objects", n)
 	}
+}
+
+// Check a fixed test object in a reserved prefix (box IDs have 14 random
+// characters after "box_"). No customer credentials or objects are used.
+func (w *Worker) checkStorage(ctx context.Context) error {
+	if w.Offsite == nil || w.Offsite.R2 == nil {
+		return errors.New("managed backup storage is disabled")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	r := w.Offsite.R2
+	const prefix = "box_readiness/"
+	const key = prefix + "probe"
+	creds, err := r.Mint(ctx, prefix, "object-read-write", time.Hour)
+	if err != nil {
+		return err
+	}
+	client, err := objstore.New(objstore.Config{Endpoint: r.S3Endpoint(), Region: "auto", Bucket: r.Bucket, AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, SessionToken: creds.SessionToken, CACert: r.CACert})
+	if err != nil {
+		return err
+	}
+	body := []byte("shiptiffin-readiness")
+	if err := client.Put(ctx, key, body); err != nil {
+		return err
+	}
+	got, getErr := client.Get(ctx, key, 128)
+	if err := client.Delete(ctx, key); err != nil {
+		return err
+	}
+	if getErr != nil {
+		return getErr
+	}
+	if !bytes.Equal(body, got) {
+		return errors.New("backup storage read-back mismatch")
+	}
+	return nil
 }

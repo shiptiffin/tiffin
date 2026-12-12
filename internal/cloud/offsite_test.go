@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -281,6 +282,77 @@ func TestOffsitePurgeAfterLapse(t *testing.T) {
 	}
 }
 
+func TestOffsitePurgeAfterRenewalAndClosure(t *testing.T) {
+	h := newHarness(t)
+	bucket := withOffsite(h)
+	ctx := t.Context()
+	for _, status := range []string{"deleted", "released"} {
+		id := "box_" + status
+		h.activeBox(id)
+		// A previous lapse purge predates these new, post-renewal backups.
+		h.exec(`update cloud_boxes set offsite_purged_at = now() - interval '40 days',
+			status = $2, offsite_purge_after = now() + interval '7 days' where id = $1`, id, status)
+		bucket.Put(id+"/tiffin/key", []byte("new"))
+	}
+	h.w.PurgeOffsite(ctx)
+	if len(bucket.Keys("")) != 2 {
+		t.Fatal("new backups purged before the final retention period elapsed")
+	}
+	h.w.Now = func() time.Time { return time.Now().Add(8 * 24 * time.Hour) }
+	h.w.PurgeOffsite(ctx)
+	if len(bucket.Keys("")) != 0 {
+		t.Fatal("old lapse receipt prevented the final purge")
+	}
+	if ids, err := h.store.OffsitePurgeDue(ctx, h.w.Now(), 5); err != nil || len(ids) > 0 {
+		t.Fatalf("completed purges are still due: %v, %v", ids, err)
+	}
+}
+
+func TestOffsitePurgeRechecksAndLocksEachCandidate(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	for _, id := range []string{"box_renew", "box_deleting", "box_still_due"} {
+		h.activeBox(id)
+	}
+	h.exec(`update cloud_boxes set plan_status = 'canceled', plan_ended_at = now() - interval '31 days'`)
+	now := time.Now()
+	ids, err := h.store.OffsitePurgeDue(ctx, now, 5)
+	if err != nil || len(ids) != 3 {
+		t.Fatalf("candidates: %v, %v", ids, err)
+	}
+	h.exec(`update cloud_boxes set plan_status = 'active' where id = 'box_renew'`)
+	h.exec(`update cloud_boxes set status = 'deleting' where id = 'box_deleting'`)
+	unexpected := func(context.Context) error { return errors.New("touched protected storage") }
+	for _, id := range ids {
+		if id == "box_still_due" {
+			continue
+		}
+		if ok, err := h.store.PurgeOffsiteIfDue(ctx, id, now, unexpected); ok || err != nil {
+			t.Fatalf("stale candidate %s: %v, %v", id, ok, err)
+		}
+	}
+	failed := errors.New("storage unavailable")
+	ok, err := h.store.PurgeOffsiteIfDue(ctx, "box_still_due", now, func(ctx context.Context) error {
+		if _, bounded := ctx.Deadline(); !bounded {
+			return errors.New("unbounded storage call under lock")
+		}
+		// A second worker on its own connection must skip the locked box.
+		if ran, err := h.store.PurgeOffsiteIfDue(ctx, "box_still_due", now, unexpected); ran || err != nil {
+			return errors.New("concurrent worker did not skip the locked box")
+		}
+		return failed
+	})
+	if ok || !errors.Is(err, failed) {
+		t.Fatalf("failed purge: %v, %v", ok, err)
+	}
+	if n := h.num(`select count(*) from cloud_boxes where offsite_purged_at is not null`); n != 0 {
+		t.Fatal("receipt recorded for skipped or failed purge")
+	}
+	if ok, err := h.store.PurgeOffsiteIfDue(ctx, "box_still_due", now, func(context.Context) error { return nil }); !ok || err != nil {
+		t.Fatalf("failed purge was not retryable: %v, %v", ok, err)
+	}
+}
+
 // Without CLOUD_R2_* settings nothing happens.
 func TestOffsiteOff(t *testing.T) {
 	h := newHarness(t)
@@ -289,4 +361,28 @@ func TestOffsiteOff(t *testing.T) {
 		t.Fatal("minted without settings")
 	}
 	h.w.PurgeOffsite(context.Background())
+}
+
+func TestReadinessRequiresWorkingBackupStorage(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	if err := h.w.checkStorage(ctx); err == nil {
+		t.Fatal("disabled storage passed")
+	}
+	withOffsite(h)
+	if err := h.w.checkStorage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.w.Offsite.R2.Token = "wrong"
+	if err := h.w.checkStorage(ctx); err == nil {
+		t.Fatal("invalid access passed")
+	}
+	for _, healthy := range []bool{true, false} {
+		if err := h.store.Readiness(ctx, "storage", healthy); err != nil {
+			t.Fatal(err)
+		}
+		if h.num(`select count(*) from cloud_readiness where service = 'storage' and healthy = $1`, healthy) != 1 {
+			t.Fatal("stale readiness")
+		}
+	}
 }

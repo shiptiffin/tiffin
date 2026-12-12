@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,12 @@ import (
 
 //go:embed schema.sql
 var Schema string
+
+//go:embed worker_views.sql
+var workerViews string
+
+//go:embed worker_grants.sql
+var workerGrants string
 
 // Lease is a worker's hold on a running job. Gen goes up at every claim, so
 // a worker whose lease ran out (and whose job someone else may now run) can
@@ -44,22 +51,23 @@ type Job struct {
 
 // Box is what the worker needs of a box row.
 type Box struct {
-	ID              string
-	Name            string
-	Status          string
-	PlanStatus      string
-	FirstPaid       bool
-	ExtrasPausedAt  *time.Time
-	ServerType      string
-	Location        string
-	IPv4, IPv6      string
-	AddrMAC         string
-	Generation      int64
-	ServerID        int64
-	DNSState        string
-	Killed          bool
-	LastHeartbeatAt *time.Time
-	ReadyAt         *time.Time
+	ID                             string
+	Name                           string
+	Status                         string
+	PlanStatus                     string
+	FirstPaid                      bool
+	ExtrasPausedAt                 *time.Time
+	ServerType                     string
+	Location                       string
+	IPv4, IPv6                     string
+	AddrMAC                        string
+	Generation                     int64
+	ServerID                       int64
+	VolumeID, FirewallID, SSHKeyID int64
+	DNSState                       string
+	Killed                         bool
+	LastHeartbeatAt                *time.Time
+	ReadyAt                        *time.Time
 	// InstalledAt: Tiffin finished installing. From then on nothing deletes
 	// the server or its volume.
 	InstalledAt *time.Time
@@ -110,6 +118,7 @@ type Resources struct {
 
 // Store is the worker's database.
 type Store interface {
+	Readiness(ctx context.Context, service string, healthy bool) error
 	Claim(ctx context.Context, lease time.Duration) (*Job, error)
 	Extend(ctx context.Context, l Lease, lease time.Duration) error
 	Step(ctx context.Context, l Lease, text string) error
@@ -184,7 +193,8 @@ type Store interface {
 	SetOffsite(ctx context.Context, boxID, key, sealed string, expires time.Time) (bool, error)
 	// OffsitePurgeDue lists boxes whose off-site folder is due to be emptied.
 	OffsitePurgeDue(ctx context.Context, now time.Time, limit int) ([]string, error)
-	OffsitePurged(ctx context.Context, boxID string) error
+	// PurgeOffsiteIfDue rechecks eligibility and serializes deletion with renewals.
+	PurgeOffsiteIfDue(ctx context.Context, boxID string, now time.Time, empty func(context.Context) error) (bool, error)
 	// Sweep recovers after workers that stopped (failing or retrying their
 	// jobs), wipes tokens past their time and expired sign-in links, and
 	// queues the clean-up a failed or deleted box still needs. It says what it did.
@@ -197,6 +207,15 @@ type PG struct{ Pool *pgxpool.Pool }
 // OpenPG connects (simple protocol: the website's DATABASE_URL goes
 // through PgBouncer) and applies the schema.
 func OpenPG(ctx context.Context, url string) (*PG, error) {
+	return openPG(ctx, url, false)
+}
+
+// OpenWorkerPG never runs DDL or falls back to owner mode.
+func OpenWorkerPG(ctx context.Context, url string) (*PG, error) {
+	return openPG(ctx, url, true)
+}
+
+func openPG(ctx context.Context, url string, restricted bool) (*PG, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, err
@@ -209,11 +228,78 @@ func OpenPG(ctx context.Context, url string) (*PG, error) {
 		return nil, err
 	}
 	s := &PG{Pool: pool}
-	if err := s.Apply(ctx); err != nil {
+	if restricted {
+		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			var role string
+			if err := tx.QueryRow(ctx, `select current_user`).Scan(&role); err != nil {
+				return err
+			}
+			if err := checkWorkerRole(ctx, tx, role); err != nil {
+				return err
+			}
+			// Resolve the actual relations and check access without reading customer rows.
+			_, err := tx.Exec(ctx, `select j.lease_gen,b.addr_mac,b.offsite_purge_after,m.kind,r.service
+          from cloud_jobs j,cloud_boxes b,cloud_worker_mail m,cloud_worker_readiness r,cloud_acme a where false`)
+			if err != nil {
+				return fmt.Errorf("worker schema or grants missing; run tiffin-provisioner migrate as owner: %w", err)
+			}
+			return nil
+		})
+	} else {
+		err = s.Apply(ctx)
+	}
+	if err != nil {
 		pool.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// Migrate applies the schema as owner and optionally grants an existing role
+// the provisioner permissions. The running worker never needs this URL.
+func Migrate(ctx context.Context, url, role string) error {
+	s, err := OpenPG(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer s.Pool.Close()
+	if role == "" {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := checkWorkerRole(ctx, tx, role); err != nil {
+			return err
+		}
+		var database string
+		if err := tx.QueryRow(ctx, `select current_database()`).Scan(&database); err != nil {
+			return err
+		}
+		who := pgx.Identifier{role}.Sanitize()
+		if _, err := tx.Exec(ctx, "grant connect on database "+pgx.Identifier{database}.Sanitize()+" to "+who); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, strings.ReplaceAll(workerGrants, `:"worker"`, who))
+		return err
+	})
+}
+
+// Refuse owner credentials, broad database access or direct billing access.
+func checkWorkerRole(ctx context.Context, tx pgx.Tx, role string) error {
+	var ok bool
+	err := tx.QueryRow(ctx, `select exists(select 1 from pg_roles r where r.rolname::text=$1 and r.rolcanlogin
+   and not (r.rolsuper or r.rolcreatedb or r.rolcreaterole or r.rolreplication or r.rolbypassrls)
+   and not has_database_privilege(r.oid, current_database(), 'CREATE')
+   and not has_schema_privilege(r.oid, 'public', 'CREATE')
+   and not has_table_privilege(r.oid,'public.cloud_outbox','INSERT, UPDATE, DELETE')
+   and not has_table_privilege(r.oid,'public.cloud_customers','SELECT, INSERT, UPDATE, DELETE')
+   and not has_column_privilege(r.oid,'public.cloud_boxes','stripe_subscription_id','SELECT, UPDATE'))`, role).Scan(&ok)
+	if err != nil {
+		return fmt.Errorf("check dedicated worker login and owner migrations: %w", err)
+	}
+	if !ok {
+		return errors.New("use an existing restricted provisioner login without owner, schema creation or billing privileges")
+	}
+	return nil
 }
 
 // Apply runs the schema under a lock, so two workers starting together do
@@ -226,13 +312,16 @@ func (s *PG) Apply(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, Schema); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, workerViews); err != nil {
+			return err
+		}
 		var n int
 		if err := tx.QueryRow(ctx, `select count(*) from information_schema.columns where table_name = 'cloud_jobs' and column_name = 'lease_gen'
 			union all select count(*) from information_schema.columns where table_name = 'cloud_boxes' and column_name = 'addr_mac' order by 1 limit 1`).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
-			return errors.New("the cloud_* tables are from an earlier build: drop them (before launch nothing in them matters) and start the worker again")
+			return errors.New("incompatible cloud schema; preserve the data and have the database owner review and apply the missing migrations")
 		}
 		return nil
 	})
@@ -357,9 +446,9 @@ func (s *PG) Box(ctx context.Context, id string) (*Box, error) {
 	var name, st, loc, v4, v6, mac, att, eip *string
 	var srv *int64
 	err := s.Pool.QueryRow(ctx, `select id, name, status, plan_status, first_paid_at is not null, extras_paused_at, server_type, location, ipv4, ipv6,
-		addr_mac, generation, hetzner_server_id, dns_state, killed_at is not null, last_heartbeat_at, ready_at, installed_at, attention, provider, enroll_ip
+		addr_mac, generation, hetzner_server_id, coalesce(hetzner_volume_id, 0), coalesce(hetzner_firewall_id, 0), coalesce(hetzner_ssh_key_id, 0), dns_state, killed_at is not null, last_heartbeat_at, ready_at, installed_at, attention, provider, enroll_ip
 		from cloud_boxes where id = $1`, id).
-		Scan(&b.ID, &name, &b.Status, &b.PlanStatus, &b.FirstPaid, &b.ExtrasPausedAt, &st, &loc, &v4, &v6, &mac, &b.Generation, &srv, &b.DNSState, &b.Killed,
+		Scan(&b.ID, &name, &b.Status, &b.PlanStatus, &b.FirstPaid, &b.ExtrasPausedAt, &st, &loc, &v4, &v6, &mac, &b.Generation, &srv, &b.VolumeID, &b.FirewallID, &b.SSHKeyID, &b.DNSState, &b.Killed,
 			&b.LastHeartbeatAt, &b.ReadyAt, &b.InstalledAt, &att, &b.Provider, &eip)
 	if err != nil {
 		return nil, err
@@ -460,7 +549,7 @@ func (s *PG) SetSSHOpen(ctx context.Context, l Lease, boxID string, open bool) e
 
 // runningKinds are the emails about a box that runs; a deleted box gets none
 // (site/lib/cloud/outbox.ts RUNNING_ONLY, the same list).
-var runningKinds = []string{"ready", "attention", "server_off", "extras_paused", "extras_resumed", "payment_failed", "dns_soon", "dns_removed", "parked", "silent", "down", "up"}
+var runningKinds = []string{"backup_overdue", "ready", "attention", "server_off", "extras_paused", "extras_resumed", "payment_failed", "dns_soon", "dns_removed", "parked", "silent", "down", "up"}
 
 func (s *PG) Deleted(ctx context.Context, l Lease, boxID string, dataDeleted bool) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
@@ -478,11 +567,11 @@ func (s *PG) Deleted(ctx context.Context, l Lease, boxID string, dataDeleted boo
 			return errors.New("the box is no longer being deleted")
 		}
 		// Emails about a running box still waiting (the subscription ended, the address goes, …) are wrong now.
-		if _, err := tx.Exec(ctx, `update cloud_outbox set status = 'dropped', last_error = 'the box was deleted', done_at = now()
+		if _, err := tx.Exec(ctx, `update cloud_worker_mail set status = 'dropped', last_error = 'the box was deleted', done_at = now()
 			where box_id = $1 and status = 'queued' and kind = any($2)`, boxID, runningKinds); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `insert into cloud_outbox (box_id, kind, key, params) values ($1, 'deleted', $2, $3::jsonb) on conflict do nothing`,
+		_, err = tx.Exec(ctx, `insert into cloud_worker_mail (box_id, kind, key, params) values ($1, 'deleted', $2, $3::jsonb) on conflict do nothing`,
 			boxID, fmt.Sprint(l.JobID), fmt.Sprintf(`{"dataDeleted": %t}`, dataDeleted))
 		return err
 	})
@@ -493,7 +582,7 @@ func (s *PG) QueueEmail(ctx context.Context, l Lease, boxID, kind, key string, p
 		params = map[string]any{}
 	}
 	raw, _ := json.Marshal(params)
-	_, err := s.Pool.Exec(ctx, `insert into cloud_outbox (box_id, kind, key, params) select $1, $2, $3, $4::jsonb
+	_, err := s.Pool.Exec(ctx, `insert into cloud_worker_mail (box_id, kind, key, params) select $1, $2, $3, $4::jsonb
 		where exists (select 1 from cloud_jobs fj where fj.id = $5 and fj.lease_gen = $6 and fj.status = 'running')
 		on conflict (box_id, kind, key) do nothing`, boxID, kind, key, string(raw), l.JobID, l.Gen)
 	return err
@@ -548,7 +637,7 @@ func (s *PG) MarkReady(ctx context.Context, boxID string) (bool, error) {
 			return err
 		}
 		ok = true
-		_, err = tx.Exec(ctx, `insert into cloud_outbox (box_id, kind, key) values ($1, 'ready', '') on conflict do nothing`, boxID)
+		_, err = tx.Exec(ctx, `insert into cloud_worker_mail (box_id, kind, key) values ($1, 'ready', '') on conflict do nothing`, boxID)
 		return err
 	})
 	return ok, err
@@ -637,7 +726,7 @@ func (s *PG) Sweep(ctx context.Context, now time.Time) (string, error) {
 						attention_at = now(), status = case when status = 'provisioning' then 'cert_pending' else status end, updated_at = now() where id = $1`, st.box); err != nil {
 						return err
 					}
-					if _, err := tx.Exec(ctx, `insert into cloud_outbox (box_id, kind, key, params) values ($1, 'attention', $2, '{}'::jsonb) on conflict do nothing`, st.box, fmt.Sprintf("setup:%d", st.id)); err != nil {
+					if _, err := tx.Exec(ctx, `insert into cloud_worker_mail (box_id, kind, key, params) values ($1, 'attention', $2, '{}'::jsonb) on conflict do nothing`, st.box, fmt.Sprintf("setup:%d", st.id)); err != nil {
 						return err
 					}
 					out = append(out, "a setup of "+st.box+" stopped after the install: kept, needs attention")
@@ -651,7 +740,7 @@ func (s *PG) Sweep(ctx context.Context, now time.Time) (string, error) {
 					st.box, string(args), st.tok, st.exp); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, `insert into cloud_outbox (box_id, kind, key, params) values ($1, 'setup_failed', $2, '{}'::jsonb) on conflict do nothing`, st.box, fmt.Sprint(gen)); err != nil {
+				if _, err := tx.Exec(ctx, `insert into cloud_worker_mail (box_id, kind, key, params) values ($1, 'setup_failed', $2, '{}'::jsonb) on conflict do nothing`, st.box, fmt.Sprint(gen)); err != nil {
 					return err
 				}
 				out = append(out, "failed a stale setup of "+st.box+" and queued its clean-up")
@@ -746,7 +835,7 @@ func resizeGaveUp(ctx context.Context, tx pgx.Tx, boxID string, jobID int64) err
 	if _, err := tx.Exec(ctx, `update cloud_boxes set attention = $2, attention_at = now(), updated_at = now() where id = $1`, boxID, ServerOffWhy); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `insert into cloud_outbox (box_id, kind, key, params) values ($1, 'server_off', $2, '{}'::jsonb) on conflict do nothing`, boxID, fmt.Sprint(jobID))
+	_, err := tx.Exec(ctx, `insert into cloud_worker_mail (box_id, kind, key, params) values ($1, 'server_off', $2, '{}'::jsonb) on conflict do nothing`, boxID, fmt.Sprint(jobID))
 	return err
 }
 
@@ -786,13 +875,18 @@ func (s *PG) SetOffsite(ctx context.Context, boxID, key, sealed string, expires 
 	return tag.RowsAffected() == 1, nil
 }
 
-func (s *PG) OffsitePurgeDue(ctx context.Context, now time.Time, limit int) ([]string, error) {
-	// Deleted or released (on the date set then), or a subscription ended
-	// LapsePurgeDays ago and not renewed (purged again after a later lapse).
-	rows, err := s.Pool.Query(ctx, `select id from cloud_boxes
-		where (offsite_purge_after <= $1 and offsite_purged_at is null and status in ('deleted', 'released'))
-		or (plan_status in ('canceled', 'incomplete_expired') and plan_ended_at <= $1::timestamptz - make_interval(days => $3)
+// A purge receipt applies only to the retention period that produced it.
+// In particular a lapse purge followed by a renewal and new backups cannot
+// count as the final purge of a deleted or released box.
+const offsitePurgeDue = `(
+		(offsite_purge_after <= $1 and status in ('deleted', 'released')
+			and (offsite_purged_at is null or offsite_purged_at < offsite_purge_after))
+		or (status not in ('deleting', 'deleted', 'released') and plan_status in ('canceled', 'incomplete_expired') and plan_ended_at <= $1::timestamptz - make_interval(days => $3)
 			and (offsite_purged_at is null or offsite_purged_at < plan_ended_at))
+	)`
+
+func (s *PG) OffsitePurgeDue(ctx context.Context, now time.Time, limit int) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `select id from cloud_boxes where `+offsitePurgeDue+`
 		order by coalesce(offsite_purge_after, plan_ended_at) limit $2`, now, limit, LapsePurgeDays)
 	if err != nil {
 		return nil, err
@@ -800,9 +894,32 @@ func (s *PG) OffsitePurgeDue(ctx context.Context, now time.Time, limit int) ([]s
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-func (s *PG) OffsitePurged(ctx context.Context, boxID string) error {
-	_, err := s.Pool.Exec(ctx, `update cloud_boxes set offsite_purged_at = now() where id = $1`, boxID)
-	return err
+func (s *PG) PurgeOffsiteIfDue(ctx context.Context, boxID string, now time.Time, empty func(context.Context) error) (bool, error) {
+	// The initial scan is just a candidate list. Don't touch storage if
+	// billing or a lifecycle operation changed or locked the box meanwhile.
+	// Keep the lock through the bounded object-store call and receipt. On
+	// failure the next sweep can safely retry the remaining objects.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	purged := false
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `select id from cloud_boxes where id = $2 and `+offsitePurgeDue+`
+			for update skip locked`, now, boxID, LapsePurgeDays).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := empty(ctx); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `update cloud_boxes set offsite_purged_at = greatest(clock_timestamp(), $2::timestamptz) where id = $1`, id, now)
+		purged = err == nil
+		return err
+	})
+	return purged && err == nil, err
 }
 
 func (s *PG) ClaimChallenges(ctx context.Context, stale time.Duration, limit int) ([]Challenge, error) {
@@ -843,5 +960,11 @@ func (s *PG) ChallengeResult(ctx context.Context, id int64, state, why string) e
 
 func (s *PG) ChallengeGone(ctx context.Context, id int64) error {
 	_, err := s.Pool.Exec(ctx, `delete from cloud_acme where id = $1`, id)
+	return err
+}
+
+func (s *PG) Readiness(ctx context.Context, service string, healthy bool) error {
+	_, err := s.Pool.Exec(ctx, `insert into cloud_worker_readiness(service, healthy) values ($1, $2)
+        on conflict (service) do update set healthy = excluded.healthy, checked_at = now()`, service, healthy)
 	return err
 }
