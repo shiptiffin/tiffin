@@ -35,7 +35,8 @@ func plannerArgs(src string, addrs []net.Addr) ([]string, error) {
 	// mise can resolve versions over HTTPS. Exclude private, metadata and
 	// local addresses, including the box's public addresses. Ubuntu's
 	// systemd-resolved stub is the only loopback exception.
-	deny := "localhost link-local multicast 0.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10"
+	// Transient units require numeric prefixes for the address groups.
+	deny := "127.0.0.0/8 ::1/128 169.254.0.0/16 224.0.0.0/4 ff00::/8 0.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10"
 	for _, addr := range addrs {
 		if n, ok := addr.(*net.IPNet); ok && n.IP.IsGlobalUnicast() && !n.IP.IsPrivate() {
 			deny += " " + n.IP.String()
@@ -49,7 +50,11 @@ func plannerArgs(src string, addrs []net.Addr) ([]string, error) {
 		"TemporaryFileSystem=/var:ro /run:ro /etc:ro /usr/local:ro", "InaccessiblePaths=-/opt -/srv -/mnt -/media",
 		"BindReadOnlyPaths=/usr/local/bin/railpack /etc/hosts /etc/resolv.conf /etc/ssl/certs -/etc/nsswitch.conf -/etc/ld.so.cache",
 		"BindReadOnlyPaths=" + src + ":/tmp/source",
-		"MemoryMax=768M", "TasksMax=96", "CPUQuota=150%", "RuntimeMaxSec=120", "TimeoutStopSec=5", "LimitFSIZE=16777216", "LimitCORE=0",
+		"MemoryMax=768M", "TasksMax=96", "CPUQuota=150%", "RuntimeMaxSec=120", "TimeoutStopSec=5",
+		// A cold Railpack cache unpacks mise into the private temporary
+		// directory. That executable exceeds 128 MiB. The two JSON files
+		// returned over the pipe still have separate 16 MiB limits.
+		"LimitFSIZE=536870912", "LimitCORE=0",
 		"RestrictAddressFamilies=AF_INET AF_INET6", "IPAddressDeny=" + deny, "IPAddressAllow=127.0.0.53/32",
 	} {
 		args = append(args, "--property="+prop)

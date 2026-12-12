@@ -22,6 +22,23 @@ func TestPlannerConfinement(t *testing.T) {
 			t.Errorf("missing %s", want)
 		}
 	}
+	for _, arg := range args {
+		if prefixes, ok := strings.CutPrefix(arg, "--property=IPAddressDeny="); ok {
+			for _, entry := range strings.Fields(prefixes) {
+				if _, _, err := net.ParseCIDR(entry); err != nil && net.ParseIP(entry) == nil {
+					t.Fatalf("systemd-run requires a numeric address or prefix: %s", entry)
+				}
+			}
+		}
+	}
+	for _, want := range []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10", "224.0.0.0/4", "ff00::/8", "IPAddressAllow=127.0.0.53/32", "LimitFSIZE=536870912"} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if planFileLimit != 16<<20 {
+		t.Fatal("planner outputs should remain capped separately from the tool download")
+	}
 	for _, forbidden := range []string{"RuntimeDirectoryPreserve", "AF_UNIX"} {
 		if strings.Contains(cmd, forbidden) {
 			t.Errorf("unexpected %s", forbidden)
