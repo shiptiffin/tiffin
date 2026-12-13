@@ -634,20 +634,19 @@ func TestResizeReconcilesPower(t *testing.T) {
 	}
 }
 
-// Deleting removes the address first; a delete that fails half way leaves
-// no address behind, and a retry finishes.
+// Invalid tokens preserve DNS. A retry with the right project completes.
 func TestDeleteRemovesDNSFirst(t *testing.T) {
 	h := newHarness(t)
 	h.provisioned("box_11", "gone", ProvisionArgs{})
 	h.exec(`update cloud_boxes set status = 'deleting' where id = 'box_11'`)
 	id := h.enqueue("box_11", "delete_server", "a-revoked-token", DeleteArgs{})
 	h.runNext()
-	// It failed after removing the address; it's queued to run again later, with its key and checkpoint.
+	// Verification failed before any destructive action.
 	j := h.job(id)
 	if j.Status != "queued" || j.Token == nil || j.Error == nil {
 		t.Fatalf("delete with a dead key: %s", j.text())
 	}
-	if b := h.box("box_11"); b.DNSState != "removed" || h.cf.Count() != 0 || b.Status != "deleting" {
+	if b := h.box("box_11"); b.DNSState != "live" || h.cf.Count() == 0 || b.Status != "deleting" {
 		t.Fatalf("after a failed delete: %+v %d records", b, h.cf.Count())
 	}
 	if srv, _, _, _ := h.hz.Count(); srv != 1 {
@@ -656,16 +655,15 @@ func TestDeleteRemovesDNSFirst(t *testing.T) {
 	if c, _ := h.store.Claim(context.Background(), time.Minute); c != nil {
 		t.Fatal("a retry ran before its time")
 	}
-	// The retry, with the address already gone (its checkpoint): the customer's key works now.
+	// The customer supplies a valid token.
 	sealed, _ := Seal(h.seal.PublicKey(), []byte(hetznertest.Token), TokenAAD("box_11"))
 	h.exec(`update cloud_jobs set not_before = null, token_sealed = $2 where id = $1`, id, sealed)
-	_ = h.w.DNS.Set(context.Background(), "gone", "203.0.113.77", "") // would be removed again if the checkpoint were ignored
 	h.runNext()
 	if j := h.job(id); j.Status != "done" {
 		t.Fatalf("retry: %s", j.text())
 	}
-	if h.cf.Count() == 0 {
-		t.Fatal("the retry redid a phase its checkpoint says is done")
+	if h.cf.Count() != 0 {
+		t.Fatal("the verified deletion left an address behind")
 	}
 	if srv, vols, _, _ := h.hz.Count(); srv != 0 || vols != 1 {
 		t.Fatalf("after delete: servers %d volumes %d (the data volume stays unless asked)", srv, vols)
@@ -700,7 +698,7 @@ func TestDeleteGivesUp(t *testing.T) {
 	if j := h.job(id); j.Status != "failed" || j.Token != nil {
 		t.Fatalf("after %d tries: %s", MaxAttempts, j.text())
 	}
-	if b := h.box("box_31"); b.Status != "deleting" || b.DNSState != "removed" {
+	if b := h.box("box_31"); b.Status != "deleting" || b.DNSState != "live" {
 		t.Fatalf("box %+v", b)
 	}
 	if srv, _, _, _ := h.hz.Count(); srv != 1 {
@@ -1089,5 +1087,25 @@ func TestDNSRecords(t *testing.T) {
 	bad := DNS{P: &cloudflare.Provider{APIToken: "nope", HTTPClient: cf.Client()}, Zone: "shiptiffin.app"}
 	if err := bad.Set(ctx, "cafe", "203.0.113.5", ""); err == nil {
 		t.Fatal("a bad token must fail")
+	}
+}
+
+func TestWrongProjectPreservesDNSAndBackups(t *testing.T) {
+	h := newHarness(t)
+	h.provisioned("box_42", "kept", ProvisionArgs{})
+	h.exec(`update cloud_boxes set status = 'deleting', plan_status = 'canceled', plan_ended_at = now() - interval '31 days' where id = 'box_42'`)
+	other := hetznertest.New()
+	defer other.Close()
+	h.w.HetznerEndpoint = other.URL
+	id := h.enqueue("box_42", "delete_server", hetznertest.Token, DeleteArgs{DeleteData: true})
+	h.runNext()
+	if j := h.job(id); j.Status != "queued" || j.Error == nil {
+		t.Fatalf("wrong project: %s", j.text())
+	}
+	if b := h.box("box_42"); b.DNSState != "live" || h.cf.Count() == 0 || b.Status != "deleting" {
+		t.Fatalf("after wrong project: %+v", b)
+	}
+	if ids, err := h.store.OffsitePurgeDue(context.Background(), time.Now(), 10); err != nil || len(ids) > 0 {
+		t.Fatalf("purge: %v %v", ids, err)
 	}
 }

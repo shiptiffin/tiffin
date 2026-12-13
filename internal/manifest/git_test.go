@@ -11,7 +11,7 @@ func TestGitBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := m.Apps["web"].Git
-	if g.Branch != "main" || g.Previews != PreviewsSameRepo || g.Path != "" {
+	if g.Branch != "main" || g.Previews != PreviewsOff || g.Path != "" {
 		t.Fatalf("defaults: %+v", g)
 	}
 	if got := string(RenderConfig(m, "")); !strings.Contains(got, `web: { git: { repo: "acme/shop" } }`) {

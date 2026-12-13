@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "project": "shop",
+  "services": {
+    "postgres": {},
+    "valkey": {
+      "maxMemoryMB": 64
+    },
+    "storage": {
+      "buckets": {
+        "files": {
+          "public": false
+        }
+      }
+    },
+    "email": {},
+    "analytics": {
+      "retentionDays": 91,
+      "attribution": {
+        "campaigns": false,
+        "signups": false,
+        "firstVisitCookie": "ask-eu"
+      },
+      "excludedEvents": [
+        "paid_arrival",
+        "paid_trial"
+      ],
+      "funnel": {
+        "name": "Managed setup",
+        "steps": [
+          "page:/",
+          "page:/start",
+          "signed_in",
+          "page:/start"
+        ]
+      }
+    }
+  }
+}

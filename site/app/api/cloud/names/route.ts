@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const acct = await currentAccount();
   if (!acct) return problem(401, "Sign in first.");
-  if (!checkLimit(`names:${acct.id}`)) return problem(429, "Too many tries. Wait a few minutes.");
+  if (!(await checkLimit(`names:${acct.id}`))) return problem(429, "Too many tries. Wait a few minutes.");
   const name = (new URL(request.url).searchParams.get("name") ?? "").trim().toLowerCase();
   const why = nameProblem(name);
   if (why) return json({ ok: true, available: false, message: why });

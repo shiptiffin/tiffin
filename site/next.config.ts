@@ -6,7 +6,10 @@ import type { NextConfig } from "next";
 const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ["postgres", "nodemailer", "@shiptiffin/sdk"],
+  // Keep static generation within the shared production server’s memory budget.
+  experimental: { cpus: 1 },
+  serverExternalPackages: ["postgres", "nodemailer"],
+  transpilePackages: ["@shiptiffin/sdk"],
   // Each guide is a page and a Markdown file. Coding agents ask for Markdown with
   // Accept: text/markdown and get it at the page's own address.
   async headers() {

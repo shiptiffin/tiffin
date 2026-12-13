@@ -601,7 +601,7 @@ func (m *Module) afterVerified(ctx context.Context, g *gclient, gp *gprop, hosts
 		// The sitemap goes to Google once; after that only when someone asks
 		// (search ping). Google reads a submitted sitemap again by itself.
 		r, _ := m.record(ctx, h)
-		if r != nil && r.Checks.Sitemap.OK && r.Checks.Sitemap.URL != "" {
+		if r != nil && r.Checks.Robots.OK && r.Checks.Sitemap.OK && r.Checks.Sitemap.URL != "" {
 			if gp.Sitemaps[h] == "" {
 				if err := g.submitSitemap(ctx, gp.Prop, r.Checks.Sitemap.URL); err == nil {
 					gp.Sitemaps[h] = r.Checks.Sitemap.URL
@@ -648,7 +648,7 @@ func (m *Module) resubmitSitemap(ctx context.Context, host string) error {
 		return err
 	}
 	r, _ := m.record(ctx, host)
-	if r == nil || !r.Checks.Sitemap.OK || r.Checks.Sitemap.URL == "" {
+	if r == nil || !r.Checks.Robots.OK || !r.Checks.Sitemap.OK || r.Checks.Sitemap.URL == "" {
 		return nil
 	}
 	want := m.propFor(ctx, host)

@@ -469,6 +469,7 @@ func TestDeploySourcePackedAgain(t *testing.T) {
 // Inside Codex's sandbox a box that cannot be reached says how to let the
 // command through.
 func TestUnreachableInCodexSandbox(t *testing.T) {
+	t.Setenv("CODEX_SANDBOX_NETWORK_DISABLED", "")
 	c := &client{base: "https://dashboard.example.com"}
 	if err := c.unreachable(io.EOF); strings.Contains(err.Error(), "Codex") {
 		t.Fatalf("outside Codex: %v", err)

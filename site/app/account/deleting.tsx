@@ -10,7 +10,7 @@ import { Scene, type DeleteSceneId } from "../start/scenes";
 import { RetryDelete } from "./account-actions";
 import { gone } from "./words";
 
-export type DeleteJob = { status: string; steps: Step[]; error: string | null } | null;
+export type DeleteJob = { deleteData?: boolean; status: string; steps: Step[]; error: string | null } | null;
 
 type Props = {
   box: { id: string; name: string | null };
@@ -68,7 +68,7 @@ export function Deleting(p: Props) {
     say = gone({ name: p.box.name, deletedAt: deletedAt ? new Date(deletedAt) : null, dataDeleted: Boolean(dataDeleted) });
   } else if (failed) {
     title = "Deleting stopped";
-    say = r.stage > 0 ? `${domain ?? "The address"} is already removed. The server is still there.` : "Nothing was deleted yet.";
+    say = "Deletion is unconfirmed. Check your resources in Hetzner. They may still be billed.";
   } else if (job?.error) {
     say = "A step didn't work; we try again in a minute.";
   }
@@ -114,7 +114,7 @@ export function Deleting(p: Props) {
             );
           })}
         </ol>
-        {failed && p.box.name && <RetryDelete id={p.box.id} name={p.box.name} domain={domain ?? p.box.name} />}
+        {failed && p.box.name && <RetryDelete previous={job?.deleteData === true} id={p.box.id} name={p.box.name} domain={domain ?? p.box.name} />}
         {steps.length > 0 && (
           <details className="pg-details">
             <summary>Show details</summary>

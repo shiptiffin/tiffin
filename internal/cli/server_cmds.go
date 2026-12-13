@@ -495,19 +495,12 @@ func (a *app) upServer(cmd *cobra.Command, prov string, o upOptions) error {
 	if !downSince.IsZero() {
 		down = time.Since(downSince).Round(time.Second)
 	}
-	if changed, err := ensureAgentKey(ctx, a, c, bx); err != nil {
-		return &exitError{ExitError, err.Error()}
-	} else if changed {
-		if err := a.saveBoxes(f); err != nil {
-			return err
-		}
-	}
 	login, _ := a.loginLink(ctx, c)
 	sshCmd := "ssh " + sshArgs(sb)
 
 	out := map[string]any{
 		"box": name, "provider": prov, "url": bx.URL, "ip": sb.PublicIP, "ipv6": sb.PublicIPv6, "ssh": sshCmd,
-		"build": res.Build[:12], "login": login, "ca": caFile, "mcp": "claude mcp add tiffin -- tiffin mcp",
+		"build": res.Build[:12], "login": login, "ca": caFile, "mcp": "Create a project key in Settings → API keys and copy its connection command",
 		"seconds": int(time.Since(start).Seconds()), "rebootWindow": orDefault(window, "off"), "ubuntu": sb.Ubuntu,
 	}
 	if managed != nil {
@@ -563,7 +556,7 @@ func (a *app) upServer(cmd *cobra.Command, prov string, o upOptions) error {
 	if plan != nil && plan.Currency != "" {
 		fmt.Fprintf(w, "  %-10s about %.2f %s a month before VAT (%.2f with VAT)\n", "Cost", plan.MonthlyNet, plan.Currency, plan.MonthlyGross)
 	}
-	fmt.Fprintf(w, "  %-10s %s\n", "Agents", "claude mcp add tiffin -- tiffin mcp")
+	fmt.Fprintf(w, "  %-10s %s\n", "Agents", "Create a project key in Settings → API keys and copy its connection command")
 	if managed != nil {
 		fmt.Fprintf(w, "  %-10s %s\n", "Managed", "by ShipTiffin: updates, monitoring and off-site backups (shiptiffin.com/account)")
 	}

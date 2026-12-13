@@ -6,7 +6,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/tiffin-provisioner ./cmd/tiffin-provisioner
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/tiffin-provisioner ./cmd/tiffin-provisioner
+# This build shares a host with live apps. Compile one package at a time.
+RUN CGO_ENABLED=0 GOMAXPROCS=1 GOMEMLIMIT=650MiB go build -p=1 -trimpath -ldflags "-s -w" -o /out/tiffin-provisioner ./cmd/tiffin-provisioner
 
 FROM debian:bookworm-slim
 # openssh-client: the setup connects to new servers over SSH (and only during setup).

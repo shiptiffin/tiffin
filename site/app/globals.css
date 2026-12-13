@@ -2618,6 +2618,8 @@ code {
   color: var(--ink-2);
 }
 .bb-stage {
+  overflow: clip;
+  overflow-clip-margin: 12px;
   position: relative;
   z-index: 1;
   display: grid;
@@ -2627,8 +2629,11 @@ code {
   width: min(100%, 330px);
 }
 @media (max-width: 720px) {
+  .bb-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .bb-actions .btn { min-width: 0; text-align: center; padding-inline: .5rem; white-space: normal; }
+  .bb-actions .btn-primary { grid-column: 1 / -1; }
   .bb-inner {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 20px;
     padding-block: 32px 22px;
   }
@@ -2698,10 +2703,13 @@ code {
   padding-top: 6px;
 }
 .way-more {
+  flex-wrap: wrap;
+  gap: .45rem;
   min-height: 44px;
   display: flex;
   align-items: center;
 }
+.ways-move code { white-space: normal; overflow-wrap: anywhere; }
 .ways-move {
   margin-top: 22px;
   color: var(--ink-2);
@@ -2723,8 +2731,8 @@ code {
   font-family: var(--font-code);
   font-size: 0.8rem;
   line-height: 1.5;
-  white-space: nowrap;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: none;
   border: 0;
   border-radius: 0;
@@ -2887,3 +2895,13 @@ code {
   color: var(--ink-3);
   font-size: 0.92rem;
 }
+
+.bb-evidence { font-size: .88rem; color: var(--ink-2); line-height: 1.5; margin-top: 1rem; }
+.bb-evidence a, .way-verify a, .price-caption a { text-decoration: underline; text-underline-offset: .2em; }
+.way-verify, .price-caption { color: var(--ink-2); font-size: .875rem; line-height: 1.5; }
+.price-caption { margin-top: .85rem; }
+.price-paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: .75rem; }
+.price-paths a { padding: 1rem 1.1rem; display: grid; gap: .25rem; border-radius: .8rem; color: var(--ink); border: 1px solid var(--rule-2); text-decoration: none; }
+.price-paths a:hover, .price-paths a:focus-visible { background: var(--brass-wash); border-color: var(--brass-ink); }
+.price-paths strong::after { content: " →"; color: var(--brass-ink); }
+.price-paths span { color: var(--ink-2); font-size: .9rem; }

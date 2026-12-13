@@ -242,7 +242,7 @@ func TestProtectEndToEnd(t *testing.T) {
 	t.Cleanup(lapiSrv.Close)
 
 	cfg := testConfig(t, addr(up))
-	cfg.Routes = []Route{{Host: "shop.tiffin.localhost", Upstream: addr(shop)}, {Host: "blog.tiffin.localhost", Upstream: addr(blog)}}
+	cfg.Routes = []Route{{Project: "shop", Host: "shop.tiffin.localhost", Upstream: addr(shop)}, {Project: "blog", Host: "blog.tiffin.localhost", Upstream: addr(blog)}}
 	var mu sync.Mutex
 	prot := &Protection{App: Limit{Events: 5, Window: 2 * time.Second}, Dashboard: Limit{Events: 1000, Window: 10 * time.Second}}
 	SetProtectionSource(func() *Protection { mu.Lock(); defer mu.Unlock(); return prot })
@@ -313,6 +313,9 @@ func TestProtectEndToEnd(t *testing.T) {
 		}
 		if r, _ := get(t, c, shopURL+"/_next/static/chunks/main.js"); r.StatusCode != 429 {
 			t.Errorf("asset past its own limit: %d, want 429", r.StatusCode)
+		}
+		if r, _ := get(t, c, base("blog.tiffin.localhost")+"/"); r.StatusCode != 200 {
+			t.Errorf("independent project at the same client address: %d", r.StatusCode)
 		}
 		time.Sleep(2100 * time.Millisecond)
 		if r, _ := get(t, c, shopURL+"/"); r.StatusCode != 200 {
@@ -500,7 +503,31 @@ func TestProtectEndToEnd(t *testing.T) {
 		waitStatus(t, c, shopURL+"/", 200, 5*time.Second)
 	})
 
-	t.Run("a refused protection layer falls back to serving", func(t *testing.T) {
+	t.Run("targeted limits and a signed POST callback", func(t *testing.T) {
+		h := "shop.tiffin.localhost"
+		setProt(&Protection{
+			AttackHosts: []string{h}, AttackApp: Limit{Events: 10, Window: time.Second},
+			Budgets:   []EndpointBudget{{Host: h, Path: "/event", Limit: Limit{Events: 1, Window: time.Minute}, ExemptPost: true}},
+			Challenge: &Challenge{Hosts: []string{h}, Secret: testSecret, Difficulty: 10},
+		})
+		if r, _ := do(t, c, "POST", shopURL+"/event", nil, ""); r.StatusCode != 200 {
+			t.Fatalf("authorized callback: %d", r.StatusCode)
+		}
+		if r, _ := do(t, c, "POST", shopURL+"/event", nil, ""); r.StatusCode != 429 {
+			t.Fatalf("callback quota: %d", r.StatusCode)
+		}
+		if r, _ := get(t, c, shopURL+"/"); r.StatusCode != 403 {
+			t.Fatalf("host not challenged: %d", r.StatusCode)
+		}
+		if r, _ := get(t, c, base("blog.tiffin.localhost")+"/"); r.StatusCode != 200 {
+			t.Fatalf("unrelated host affected: %d", r.StatusCode)
+		}
+	})
+	t.Run("a refused protection layer retains the last working rules", func(t *testing.T) {
+		setProt(&Protection{App: Limit{Events: 1, Window: 45 * time.Second}})
+		if r, _ := get(t, c, shopURL+"/"); r.StatusCode != 200 {
+			t.Fatalf("first request: %d", r.StatusCode)
+		}
 		mu.Lock()
 		prot = &Protection{Challenge: &Challenge{Hosts: []string{"*"}, Secret: testSecret, Difficulty: 99}}
 		mu.Unlock()
@@ -510,8 +537,8 @@ func TestProtectEndToEnd(t *testing.T) {
 		if p, err := ProtectionStatus(); err == nil || p != nil {
 			t.Errorf("status: %v %v", p, err)
 		}
-		if r, _ := get(t, c, shopURL+"/"); r.StatusCode != 200 {
-			t.Errorf("unprotected fallback serves: %d", r.StatusCode)
+		if r, _ := get(t, c, shopURL+"/"); r.StatusCode != 429 {
+			t.Errorf("previous rate limit lost: %d", r.StatusCode)
 		}
 	})
 }
@@ -541,3 +568,64 @@ func waitStatus(t *testing.T, c *http.Client, u string, want int, d time.Duratio
 }
 
 func contextNone() caddy.Context { return caddy.Context{} }
+
+func TestTrafficKeyAndCallbacks(t *testing.T) {
+	cfg := Config{Domain: "box.example", Aliases: []string{"prior.example"}, Routes: []Route{
+		{Project: "website", Host: "shiptiffin.com"},
+		{Project: "website", Host: "site.box.example"},
+		{Project: "shop", Host: "shop.example"},
+	}}
+	s := TrafficScope{Hosts: scopeHosts(cfg)}
+	a := s.key("shiptiffin.com", "/", "2001:db8::1")
+	if a != s.key("site.prior.example", "/", "2001:db8::3") || a == s.key("shop.example", "/", "2001:db8::3") {
+		t.Fatal("aliases, projects or IPv6 grouping incorrect")
+	}
+	if s.key("unknown.example", "/", "127.0.0.1") != s.key("other.example", "/", "127.0.0.1") {
+		t.Fatal("arbitrary names should share one bucket")
+	}
+	h := ChallengeHandler{ExemptPosts: postExceptions(cfg, nil)}
+	for _, tc := range []struct {
+		method, host, path string
+		want               bool
+	}{
+		{"POST", "shiptiffin.com", "/api/stripe/webhook", true},
+		{"POST", "shiptiffin.com", "/api/box/heartbeat", true},
+		{"POST", "shop.example", "/api/stripe/webhook", false},
+		{"GET", "shiptiffin.com", "/api/stripe/webhook", false},
+		{"POST", "shiptiffin.com", "/api/stripe/webhook/other", false},
+	} {
+		if h.exempt(httptest.NewRequest(tc.method, "https://"+tc.host+tc.path, nil)) != tc.want {
+			t.Errorf("wrong exemption for %v", tc)
+		}
+	}
+}
+
+func TestColdProtectionFallback(t *testing.T) {
+	SetProtectionSource(func() *Protection { return &Protection{App: Limit{Events: -1}} })
+	t.Cleanup(func() { SetProtectionSource(nil) })
+	r, err := render(testConfig(t, "127.0.0.1:7070"))
+	if err != nil || r.protErr == nil || !bytes.Contains(r.Config, []byte("tiffin_auth_10_")) || !bytes.Contains(r.Config, []byte("tiffin_app_300_")) {
+		t.Fatalf("cold fallback missing limits, err: %v", err)
+	}
+}
+
+func TestPolicyRevisionsAndScopedDifficulty(t *testing.T) {
+	a := baselineProtection()
+	a.Challenge = &Challenge{Secret: testSecret, Difficulty: 16, Hosts: []string{"*"}}
+	id := a.Revision()
+	a.Challenge.Secret = bytes.Repeat([]byte{8}, 32)
+	if a.Revision() != id {
+		t.Fatal("revision depends on secret")
+	}
+	a.WAF = true
+	if a.Revision() == id {
+		t.Fatal("policy changes must have distinct revisions")
+	}
+	h := &ChallengeHandler{Difficulty: 16, HostDifficulty: map[string]int{"shop.example": 18}, now: time.Now, key: testSecret}
+	for host, want := range map[string]int{"shop.example:443": 18, "other.example": 16} {
+		tok := h.newToken(host, "binding")
+		if got, err := h.checkToken(tok, host, "binding"); err != nil || got != want {
+			t.Fatalf("%s: %d, %v", host, got, err)
+		}
+	}
+}

@@ -268,8 +268,7 @@ export default function Security() {
             [
               "The installer checks too",
               <p key="i">
-                <code>install.sh</code> picks your build from the signed release list and checks its sha256 (and the
-                list&rsquo;s signature when <code>minisign</code> is installed).
+                <code>install.sh</code> requires <code>minisign</code>. It verifies the release list before downloading the binary, then checks the binary’s SHA-256. <a href="/install.sh">Read the installer</a> and compare the public key with the release keys in the repository.
               </p>,
             ],
           ]}
@@ -294,7 +293,7 @@ export default function Security() {
             [
               "Confirm it's you",
               <p key="c">
-                Creating an API key that lasts over a day or has full access, adding a passkey, or changing an email address
+                Creating an API key that lasts over a day or allows changes, adding a passkey, or changing an email address
                 needs a strong sign-in in the last 10 minutes. Each new key or passkey is emailed to you.
               </p>,
             ],

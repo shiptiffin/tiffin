@@ -65,13 +65,42 @@ var DefaultRules = []Rule{
 	{Name: "disk-full", Kind: KindDisk, Threshold: 85, Enabled: true, Description: "A disk is more than 85% full"},
 	{Name: "memory-high", Kind: KindMemory, Threshold: 90, ForSeconds: 300, Enabled: true, Description: "Memory has been more than 90% used for 5 minutes"},
 	{Name: "cert-expiring", Kind: KindCertExpiry, Threshold: 72, Enabled: true, Description: "An HTTPS certificate expires within 72 hours and has not renewed"},
-	{Name: "backup-stale", Kind: KindBackupAge, Threshold: 26, Enabled: true, Description: "The newest backup is more than 26 hours old (silent until the first backup exists)"},
-	{Name: "offsite-stale", Kind: KindOffsiteAge, Threshold: 26, Enabled: true, Description: "The newest copy of the backups off the box is more than 26 hours old (silent while copies are off)"},
+	defaultBackupAge,
+	defaultOffsiteAge,
 	{Name: "restore-drill-failed", Kind: KindDrillFailed, Threshold: 0, Enabled: true, Description: "The last restore drill, of the local or the off-box copy, failed"},
 	{Name: "error-spike", Kind: KindErrorSpike, Threshold: 20, Enabled: true, Description: "More than 20 errors reported by a project's apps in 5 minutes"},
 	{Name: "app-out-of-memory", Kind: KindMemoryKills, Threshold: 1, Enabled: true, Description: "A project's apps were stopped for memory more than once in 24 hours: its limit is too small for what it runs"},
 	{Name: "service-restarts", Kind: KindUnitRestarts, Threshold: 3, Enabled: true, Description: "A box service restarted more than 3 times in 15 minutes"},
 	{Name: "service-down", Kind: KindUnitDown, Threshold: 0, ForSeconds: 60, Enabled: true, Description: "A box service has not been running for a minute"},
+}
+
+var (
+	defaultBackupAge  = Rule{Name: "backup-stale", Kind: KindBackupAge, Threshold: 7, Enabled: true, Description: "No recovery point within the scheduled backup interval plus one hour"}
+	defaultOffsiteAge = Rule{Name: "offsite-stale", Kind: KindOffsiteAge, Threshold: 7, Enabled: true, Description: "No off-box recovery point within the backup interval plus one hour when copies are expected"}
+	legacyBackupAge   = Rule{Name: "backup-stale", Kind: KindBackupAge, Threshold: 26, Enabled: true, Description: "The newest backup is more than 26 hours old (silent until the first backup exists)"}
+	legacyOffsiteAge  = Rule{Name: "offsite-stale", Kind: KindOffsiteAge, Threshold: 26, Enabled: true, Description: "The newest copy of the backups off the box is more than 26 hours old (silent while copies are off)"}
+)
+
+// Resolve the untouched defaults at read time for both the dashboard and
+// evaluator. Preserve disabled, deleted and customized rules on upgrades.
+func (s *Store) effectiveRules(ctx context.Context, p *platform.Platform) ([]Rule, error) {
+	rules, err := s.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	limit := backup.MaxBackupAge(ctx, p).Hours()
+	for i, r := range rules {
+		switch r {
+		case defaultBackupAge, legacyBackupAge:
+			rules[i] = defaultBackupAge
+		case defaultOffsiteAge, legacyOffsiteAge:
+			rules[i] = defaultOffsiteAge
+		default:
+			continue
+		}
+		rules[i].Threshold = limit
+	}
+	return rules, nil
 }
 
 var ruleName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
@@ -330,7 +359,7 @@ const (
 func (a *Alerter) Evaluate(ctx context.Context) error {
 	a.evalMu.Lock()
 	defer a.evalMu.Unlock()
-	rules, err := a.Store.Rules(ctx)
+	rules, err := a.Store.effectiveRules(ctx, a.Platform)
 	if err != nil {
 		return err
 	}
@@ -432,8 +461,7 @@ func (a *Alerter) eval(ctx context.Context, r Rule, snap *Snapshot) ([]finding, 
 		if !on {
 			return nil, nil // copies off the box are off: the backups page says so
 		}
-		h = math.Round(h*10) / 10
-		return []finding{{Subject: "offsite", Value: h, Bad: h > r.Threshold, Summary: fmt.Sprintf("the newest off-box copy is %.1f hours old: %s", h, sum)}}, nil
+		return []finding{{Subject: "offsite", Value: math.Round(h*10) / 10, Bad: h > r.Threshold, Summary: fmt.Sprintf("%.1f hours since the last off-box recovery point or setup. %s", h, sum)}}, nil
 	case KindDrillFailed:
 		failed, any, sum := backup.LastDrillFailed(ctx, a.Platform)
 		if !any {
@@ -604,23 +632,28 @@ func (a *Alerter) certs(r Rule) ([]finding, error) {
 }
 
 // backups judges the newest successful backup (the backup module's record;
-// files in the backup directory when the module has none).
+// filesystem fallback only when running without the backup module).
 func (a *Alerter) backups(ctx context.Context, r Rule) ([]finding, error) {
 	var newest time.Time
 	lastFailed := ""
 	if a.Platform != nil && a.Platform.DB != nil {
-		if bs, err := backup.List(ctx, a.Platform); err == nil {
-			for i, b := range bs { // newest first
-				if i == 0 && b.Status == "failed" {
-					lastFailed = b.Error
-				}
-				if b.Status == "ok" && b.FinishedAt.After(newest) {
-					newest = b.FinishedAt
-				}
+		bs, err := backup.List(ctx, a.Platform)
+		if err != nil {
+			return nil, err
+		}
+		for i, b := range bs { // newest first
+			if i == 0 && b.Status == "failed" {
+				lastFailed = b.Error
+			}
+			if b.Status == "ok" && b.StartedAt.After(newest) {
+				newest = b.StartedAt
 			}
 		}
-	}
-	if newest.IsZero() {
+		if newest.IsZero() {
+			h := time.Since(backup.FirstRun(ctx, a.Platform)).Hours()
+			return []finding{{Subject: "backups", Value: math.Round(h*10) / 10, Bad: h > r.Threshold, Summary: "The box has no successful backup yet. Check the backup history."}}, nil
+		}
+	} else {
 		_ = filepath.WalkDir(a.BackupDir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -640,12 +673,12 @@ func (a *Alerter) backups(ctx context.Context, r Rule) ([]finding, error) {
 	if newest.IsZero() {
 		return nil, nil // no backups yet: nothing to judge
 	}
-	h := math.Round(time.Since(newest).Hours()*10) / 10
+	h := time.Since(newest).Hours()
 	sum := fmt.Sprintf("the newest backup is %.1f hours old", h)
 	if lastFailed != "" {
 		sum += "; the latest attempt failed: " + lastFailed
 	}
-	return []finding{{Subject: "backups", Value: h, Bad: h > r.Threshold, Summary: sum}}, nil
+	return []finding{{Subject: "backups", Value: math.Round(h*10) / 10, Bad: h > r.Threshold, Summary: sum}}, nil
 }
 
 func (a *Alerter) transition(ctx context.Context, r Rule, f finding) {

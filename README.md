@@ -42,8 +42,7 @@ including the Hetzner server. [See the regional prices](https://shiptiffin.com/p
 Run it yourself and you pay only for the server.
 
 You also stop juggling: one dashboard instead of five, no keys to copy between services, and
-your data in one place you control. Each project gets a hard limit on CPU, memory and its
-share of the database, so a busy app can't slow the others or grow the bill.
+your data in one place you control. Projects can use spare capacity by default. Set CPU and memory limits when apps compete for resources. Disk, network and the host remain shared.
 
 Your savings depend on the region and the services you already pay for.
 
@@ -52,6 +51,8 @@ Your savings depend on the region and the services you already pay for.
 Start on this computer, with no account, card or server. Or run it on a server of your own.
 
 ### Try it on this computer
+
+Install `minisign` first (`brew install minisign` on macOS or your Linux package manager). [Inspect the installer](https://shiptiffin.com/install.sh) and compare its public key with [the release keys](https://github.com/shiptiffin/tiffin/blob/main/internal/release/keys.go) from a trusted checkout. The installer requires a valid signature and matching SHA-256.
 
 ```bash
 curl -fsSL https://shiptiffin.com/install.sh | sh
@@ -122,9 +123,7 @@ link.
 
 ### Connect your computer and your agent
 
-A box you made with `tiffin up` is already connected: every `tiffin` command on that
-computer talks to it, and `claude mcp add --scope user tiffin -- tiffin mcp` connects Claude Code
-(`codex mcp add tiffin -- tiffin mcp` for Codex).
+Your own terminal remembers the box created by `tiffin up`. Give each agent a separate, expiring project key from Settings → API keys. Start with read and plan. Deploy access can publish code to existing apps.
 
 For a managed box, or from another computer, create an API key in the dashboard
 (Settings › API keys), install the CLI as above, and point it at the box:
@@ -202,8 +201,7 @@ claude mcp add --transport http --scope user tiffin https://dashboard.<box domai
 codex mcp add tiffin --url https://dashboard.<box domain>/mcp --bearer-token-env-var TIFFIN_TOKEN
 ```
 
-On the computer that ran `tiffin up` there is no key to make: `claude mcp add --scope user tiffin -- tiffin mcp`,
-or `codex mcp add tiffin -- tiffin mcp`.
+The dashboard supplies the connection command for each key. Existing users should [review and revoke unused legacy agent keys](docs/guide/agents.md#api-keys).
 
 If `tiffin init` cannot identify the framework in an app’s folder, select one with
 `tiffin init --framework <name>` (see `tiffin init --help`). It also writes `AGENTS.md` (Codex and Claude Code both read it)

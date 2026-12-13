@@ -3,6 +3,7 @@
 // certificate instead of one per app (internal/mod/managed/challenge.go).
 // Authorization: Bearer <licence>, as a check-in. Body: { boxID, op: "set" |
 // "remove", value }. The answer: { state: pending | live | failed | removed }.
+import { readText } from "@/lib/cloud/body";
 import { clientIP } from "@shiptiffin/sdk/analytics";
 import { challenge, challengesReady } from "@/lib/cloud/acme";
 import { tablesReady } from "@/lib/cloud/db";
@@ -16,8 +17,8 @@ export async function POST(request: Request) {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
   const l = verifyLicence(pub, token);
   if (!l) return new Response("bad licence", { status: 401 });
-  const text = await request.text();
-  if (text.length > 1024) return new Response("too big", { status: 413 });
+  const text = await readText(request, 1024);
+  if (text === null) return new Response("too big", { status: 413 });
   let body: Record<string, unknown> = {};
   try {
     body = JSON.parse(text || "{}");

@@ -17,6 +17,10 @@ func TestScheduleDefaults(t *testing.T) {
 	}
 	// The old default, saved by the dashboard or the API, becomes the new one.
 	old, _ := json.Marshal(oldDefaultSchedule)
+	explicit, _ := json.Marshal(savedSchedule{BackupSchedule: oldDefaultSchedule, Version: 1})
+	if got := scheduleFrom(explicit, true); got != oldDefaultSchedule {
+		t.Fatal("an explicit hourly interval was silently changed")
+	}
 	if got := scheduleFrom(old, true); got != DefaultSchedule {
 		t.Fatalf("old default saved: %+v", got)
 	}

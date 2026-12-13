@@ -16,14 +16,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!sameOrigin(request)) return problem(403, "Cross-site request refused.");
   const acct = await currentAccount({ fresh: true });
   if (!acct) return problem(401, "Sign in first.");
-  if (!actionLimit(acct.id)) return problem(429, "Too many tries. Wait a few minutes.");
+  if (!(await actionLimit(acct.id))) return problem(429, "Too many tries. Wait a few minutes.");
   const body = await readJson<CreateInput>(request, 40_000);
   if (!body) return problem(400, "Bad request.");
   try {
     const { retry, paidNow } = await createBox(acct, (await params).id, body);
     if (paidNow) {
-      // Paid: counted once per Checkout session, and what the payment queued (its email) goes out.
-      void track("checkout_completed", undefined, { request });
       after(() => drainOutbox().catch((e) => console.error("outbox", e instanceof Error ? e.message : e)));
     }
     void track("box_setup_started", { retry }, { request });

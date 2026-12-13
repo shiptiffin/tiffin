@@ -3,6 +3,9 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -184,5 +187,99 @@ func TestManagedStorageOwnerChoices(t *testing.T) {
 	takeGrant(ctx, p, now.Add(5*time.Minute))
 	if f.Seen() != reqs || len(f.Keys("")) != n {
 		t.Fatal("the same grant was tried again at once")
+	}
+}
+
+func TestManagedBootstrapResumesAfterRemoteWrite(t *testing.T) {
+	ctx := context.Background()
+	p := sealedPlatform(t)
+	f, _ := managedBucket(t)
+	now := time.Now()
+	if err := keepGrant(ctx, p, mint(f, 1, now.Add(48*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	activateRepo = func(context.Context) (string, error) { return "", errors.New("temporary outage after key upload") }
+	takeGrant(ctx, p, now)
+	if c, _ := current(); c != nil {
+		t.Fatal("pending setup was published")
+	}
+	raw, ok, err := p.DB.KVGet(ctx, nsOffsite, pendingKey)
+	if err != nil || !ok {
+		t.Fatalf("missing pending passphrase: %v", err)
+	}
+	if !offsiteView(ctx, p).ManagedMissing || offsiteCheck(ctx, p, now).OK {
+		t.Fatal("failed bootstrap was marked healthy")
+	}
+	if r := ReportOffsite(ctx, p); r.State != "pending" || !r.Stale {
+		t.Fatalf("pending report: %+v", r)
+	}
+	if len(f.Keys("box_a/")) != 1 {
+		t.Fatal("expected original remote bundle")
+	}
+	g, err := loadGrant(ctx, p)
+	if err != nil || g == nil {
+		t.Fatal("missing original grant")
+	}
+	pendingConfig, _, err := grantConfig(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pass, err := resumePassphrase(ctx, p, pendingConfig, []byte("different bundle")); err != nil || pass != "" {
+		t.Fatal("reused a passphrase for a different bundle")
+	}
+	// Recreate transient state and issue new credentials. The same bundle
+	// must open, and the user must still be prompted to save its passphrase.
+	grantState.tried, grantState.triedAt, grantState.note = time.Time{}, time.Time{}, ""
+	activateRepo = func(context.Context) (string, error) { return OffsiteActive, nil }
+	if err := keepGrant(ctx, p, mint(f, 2, now.Add(60*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	takeGrant(ctx, p, now)
+	c, s := current()
+	if c == nil || !c.PassphraseUnsaved || s.Passphrase == "" || strings.Contains(string(raw), s.Passphrase) {
+		t.Fatal("did not recover sealed setup")
+	}
+	if _, ok, _ := p.DB.KVGet(ctx, nsOffsite, pendingKey); ok {
+		t.Fatal("pending state retained after activation")
+	}
+	cp := &BackupOffsiteCopy{Status: "ok", Destination: c.where(), TakenAt: now.Add(-8 * time.Hour), FinishedAt: now}
+	putStatus(ctx, p, offsiteStatus{Last: cp, LastOK: cp})
+	r := ReportOffsite(ctx, p)
+	if r.State != "managed" || r.PassphraseSaved || !r.Stale || !r.RecoveryPointAt.Equal(cp.TakenAt) || !r.LastCopyAt.Equal(now) {
+		t.Fatalf("status: %+v", r)
+	}
+	body, _ := json.Marshal(r)
+	for _, hidden := range []string{s.Passphrase, s.SessionToken, c.Bucket, c.Endpoint} {
+		if strings.Contains(string(body), hidden) {
+			t.Fatal("sensitive data in report")
+		}
+	}
+}
+
+func TestMissingManagedGrantAndOptOut(t *testing.T) {
+	ctx := context.Background()
+	p := sealedPlatform(t)
+	cfg, state := platform.ManagedConfigPath, platform.ManagedStatePath
+	t.Cleanup(func() { platform.ManagedConfigPath, platform.ManagedStatePath = cfg, state })
+	platform.ManagedConfigPath = filepath.Join(p.Home, "managed.json")
+	platform.ManagedStatePath = filepath.Join(p.Home, "managed-state.json")
+	if err := os.WriteFile(platform.ManagedConfigPath, []byte(`{"boxID":"test"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.DB.KVPut(ctx, nsMeta, "since", []byte(time.Now().Add(-8*time.Hour).Format(time.RFC3339))); err != nil {
+		t.Fatal(err)
+	}
+	if ch := offsiteCheck(ctx, p, time.Now()); ch.OK {
+		t.Fatal("missing grant was healthy")
+	}
+	if h, on, _ := OffsiteAge(ctx, p); !on || h < 8 {
+		t.Fatal("no warning before first grant")
+	}
+	_ = p.DB.KVPut(ctx, nsOffsite, "managedOff", []byte("owner opted out"))
+	if !offsiteCheck(ctx, p, time.Now()).OK || ReportOffsite(ctx, p).State != "disabled" {
+		t.Fatal("explicit opt-out ignored")
+	}
+	if _, on, _ := OffsiteAge(ctx, p); on {
+		t.Fatal("alert still active after opt-out")
 	}
 }

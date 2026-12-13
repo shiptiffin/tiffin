@@ -142,13 +142,16 @@ func (b *boxBuilder) buildDockerfile(ctx context.Context, req BuildRequest, ref 
 		if first != "" {
 			msg = "the Dockerfile build failed: " + first
 		}
+		interrupted := out.interruption()
 		switch {
-		case oom:
-			hint = "The build ran out of memory. Build elsewhere and deploy with --prebuilt, or give the box more memory."
 		case out.saw(noStage) && out.saw(noStage2):
 			hint = "The Dockerfile has no stage named " + target + ": fix the build target in the app's Build and deploy settings."
 		case out.saw(entHost) || out.saw(entInsec):
 			hint = "The box doesn't allow RUN --network=host or --security=insecure in builds; take them out of the Dockerfile."
+		case interrupted != nil:
+			return BuildResult{}, interrupted
+		case oom && first == "":
+			hint = killedBuildHint
 		}
 		return BuildResult{}, &BuildError{Msg: msg, Hint: hint}
 	}

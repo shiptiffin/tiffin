@@ -44,7 +44,7 @@ func TestAllModulesRegister(t *testing.T) {
 		t.Fatalf("%d tools for %d operations", len(tools), len(a.Operations()))
 	}
 	// Adding or removing an operation is a deliberate API change: update this.
-	const wantOps = 365
+	const wantOps = 368
 	if n := len(a.Operations()); n != wantOps {
 		t.Errorf("%d operations, want %d", n, wantOps)
 	}
@@ -77,7 +77,7 @@ func TestUntrustedOutputs(t *testing.T) {
 	for _, id := range []string{"sql", "sql-write", "app-logs", "logs-query", "email-messages-list", "email-message-get", "email-suppressions-list",
 		"auth-users-list", "auth-user-get", "auth-orgs-list", "auth-org-get", "storage-objects-list", "storage-object-get", "storage-audit",
 		"kv-get", "kv-keys", "db-tables", "db-table", "db-rows", "db-edits", "db-queries", "queue-jobs-list", "queue-job-get", "workflow-runs-list", "workflow-run-get", "workflow-approvals-list",
-		"analytics-overview", "analytics-box", "analytics-events", "analytics-vitals", "issues-list", "issue-get", "traces-list", "trace-get", "deploy-build-log", "changes-list", "audit-list"} {
+		"analytics-overview", "analytics-box", "analytics-events", "analytics-funnel", "analytics-next", "analytics-vitals", "issues-list", "issue-get", "traces-list", "trace-get", "deploy-build-log", "changes-list", "audit-list"} {
 		if !byID[id] {
 			t.Errorf("%s: output is not marked untrusted", id)
 		}
@@ -323,5 +323,45 @@ func TestProjectTitleCommand(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestAnalyticsFunnelCommand(t *testing.T) {
+	const steps = "page:/,paid_landing,paid_practice_first_answer"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/analytics/funnel" || q.Get("project") != "school" || q.Get("app") != "site" || q.Get("steps") != steps || q.Get("period") != "7d" || q.Get("utmCampaign") != "school-search" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+		_, _ = w.Write([]byte(`{"project":"school","steps":[{"name":"paid_landing","sessions":3}]}`))
+	}))
+	defer srv.Close()
+	env := map[string]string{"TIFFIN_HOME": t.TempDir(), "HOME": t.TempDir(), "TIFFIN_CONFIG_DIR": t.TempDir(), "TIFFIN_URL": srv.URL, "TIFFIN_TOKEN": "tfn_x"}
+	var out, errs bytes.Buffer
+	no := false
+	args := []string{"analytics", "funnel", "--project", "school", "--app", "site", "--steps", steps, "--period", "7d", "--utm-campaign", "school-search"}
+	code := cli.Execute(context.Background(), args, cli.IO{Out: &out, Err: &errs, TTY: &no, In: strings.NewReader(""), Env: func(key string) string { return env[key] }})
+	if code != cli.ExitOK || !strings.Contains(out.String(), "paid_landing") {
+		t.Fatalf("exit %d, %s %s", code, out.String(), errs.String())
+	}
+}
+
+func TestAnalyticsNextCommand(t *testing.T) {
+	const steps = "page:/pricing"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/analytics/next" || q.Get("project") != "school" || q.Get("app") != "site" || q.Get("after") != steps || q.Get("period") != "7d" || q.Get("utmCampaign") != "school-search" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+		_, _ = w.Write([]byte(`{"project":"school","outcomes":[{"kind":"event","name":"paid_landing","sessions":3}]}`))
+	}))
+	defer srv.Close()
+	env := map[string]string{"TIFFIN_HOME": t.TempDir(), "HOME": t.TempDir(), "TIFFIN_CONFIG_DIR": t.TempDir(), "TIFFIN_URL": srv.URL, "TIFFIN_TOKEN": "tfn_x"}
+	var out, errs bytes.Buffer
+	no := false
+	args := []string{"analytics", "next", "--project", "school", "--app", "site", "--after", steps, "--period", "7d", "--utm-campaign", "school-search"}
+	code := cli.Execute(context.Background(), args, cli.IO{Out: &out, Err: &errs, TTY: &no, In: strings.NewReader(""), Env: func(key string) string { return env[key] }})
+	if code != cli.ExitOK || !strings.Contains(out.String(), "paid_landing") {
+		t.Fatalf("exit %d, %s %s", code, out.String(), errs.String())
 	}
 }

@@ -353,6 +353,7 @@ func TestNotFindable(t *testing.T) {
 	h.serve("old.example", "d1")
 	h.rts = append(h.rts, edge.Route{Host: "old.example", RedirectTo: "shop.example"})
 	h.serve("shop.box.example.net", "d1") // the box's own (set) domain
+	h.s.set("shop.box.example.net", "/", "<html></html>")
 	h.s.set("shop.box.example.net", "/robots.txt", "User-agent: *\nDisallow: /\n")
 	h.pass()
 	if p := h.host("pending.example"); p.Findable || !strings.Contains(p.Why, "not live") {
@@ -365,8 +366,8 @@ func TestNotFindable(t *testing.T) {
 	if !b.Findable || b.Checks.Robots.OK || !strings.Contains(b.Checks.Robots.Detail, "Google, Bing") || b.Checks.Sitemap.OK || b.Checks.Google.OK {
 		t.Fatalf("box host %+v %+v", b, b.Checks)
 	}
-	// No sitemap: the home page, once.
-	if got := h.s.sent(); len(got) != 1 || got[0][0] != "https://shop.box.example.net/" {
+	// A blocked host gets no automatic home page notification.
+	if got := h.s.sent(); len(got) != 0 {
 		t.Fatalf("no-sitemap ping %v", got)
 	}
 }
@@ -544,5 +545,75 @@ func TestCrawlerLog(t *testing.T) {
 	}
 	if hid := h.host("shop.shiptiffin.app"); len(hid.Crawled) != 0 {
 		t.Fatalf("hidden host crawled %+v", hid.Crawled)
+	}
+}
+
+func TestPartialSitemapPreservesSnapshot(t *testing.T) {
+	h := newHarness(t)
+	const host = "shop.example"
+	h.s.set(host, "/sitemap.xml", `<sitemapindex><sitemap><loc>https://shop.example/a.xml</loc></sitemap><sitemap><loc>https://shop.example/b.xml</loc></sitemap></sitemapindex>`)
+	h.s.set(host, "/a.xml", sitemap(map[string]string{"https://shop.example/a": "2026-01-01"}))
+	b := sitemap(map[string]string{"https://shop.example/b": "2026-01-01"})
+	h.s.set(host, "/b.xml", b)
+	h.serve(host, "d1")
+	h.pass()
+	for _, bad := range []string{"", "<urlset>", "<html></html>", "\x1f\x8b"} {
+		h.s.set(host, "/b.xml", bad)
+		h.now = h.now.Add(CheckEvery)
+		h.pass()
+		if h.host(host).Checks.Sitemap.OK || len(h.s.sent()) != 1 || len(h.m.snapshot(h.ctx, host)) != 2 {
+			t.Fatalf("partial read changed the snapshot: %v", h.s.sent())
+		}
+	}
+	h.s.set(host, "/b.xml", b)
+	h.now = h.now.Add(CheckEvery)
+	h.pass()
+	if !h.host(host).Checks.Sitemap.OK || len(h.s.sent()) != 1 {
+		t.Fatalf("recovery resent pages: %v", h.s.sent())
+	}
+	h.s.set(host, "/sitemap.xml", `<sitemapindex><sitemap><loc>https://shop.example/a.xml</loc></sitemap></sitemapindex>`)
+	h.now = h.now.Add(CheckEvery)
+	h.pass()
+	if sent := h.s.sent(); len(sent) != 2 || strings.Join(sent[1], " ") != "https://shop.example/b" {
+		t.Fatalf("actual removal after recovery: %v", sent)
+	}
+}
+
+func TestRobotsGatePreservesChanges(t *testing.T) {
+	h := newHarness(t)
+	const host = "shop.example"
+	h.s.set(host, "/robots.txt", "User-agent: *\nDisallow: /")
+	h.s.set(host, "/sitemap.xml", sitemap(map[string]string{"https://shop.example/a": ""}))
+	h.serve(host, "d1")
+	h.pass()
+	if len(h.s.sent()) != 0 || h.m.snapshot(h.ctx, host) != nil {
+		t.Fatal("published while robots.txt shut out crawlers")
+	}
+	h.s.set(host, "/robots.txt", "User-agent: *\nAllow: /")
+	h.now = h.now.Add(CheckEvery)
+	h.pass()
+	if len(h.s.sent()) != 1 {
+		t.Fatal("did not publish when allowed")
+	}
+}
+
+func TestCrawlerUTCDateWindow(t *testing.T) {
+	h := newHarness(t)
+	h.m.crawl.lists = parseLists(map[string][]string{listGoogle: {"66.249.64.0/19"}})
+	h.serve("shop.example", "d1")
+	h.pass()
+	if h.m.CrawlerPurpose("Googlebot", "66.249.66.1") != "search" || h.m.CrawlerPurpose("Googlebot", "203.0.113.8") != "unverified" || h.m.CrawlerPurpose("Browser", "203.0.113.8") != "unclassified" {
+		t.Fatal("unexpected crawler classification")
+	}
+	now := time.Date(2026, time.October, 8, 0, 1, 0, 0, time.UTC)
+	start := now.Truncate(24*time.Hour).AddDate(0, 0, -6)
+	for i, at := range []time.Time{start.Add(-time.Second), start} {
+		for _, ip := range []string{"66.249.66.1", "203.0.113.8"} {
+			h.m.crawlLine(h.ctx, accessLine(at, ip, "shop.example", "/page"+strconv.Itoa(i), "Googlebot", 404))
+		}
+	}
+	got, fakes := h.m.crawled(h.ctx, "shop.example", now.In(time.FixedZone("west", -7*3600)))
+	if len(got) != 1 || got[0].Pages7d != 1 || got[0].Hits7d != 1 || got[0].Errors7d != 1 || fakes != 1 {
+		t.Fatalf("inconsistent UTC window: %+v, %d claims", got, fakes)
 	}
 }

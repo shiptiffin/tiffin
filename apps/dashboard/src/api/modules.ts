@@ -97,6 +97,8 @@ export type WorkflowApproval = S["QueueApproval"];
 export type AnalyticsOverview = S["AnalyticsOverview"];
 export type AnalyticsBox = S["AnalyticsBoxOverview"];
 export type AnalyticsRealtime = S["AnalyticsRealtimeView"];
+export type AnalyticsFunnel = S["AnalyticsFunnelView"];
+export type AnalyticsNext = S["AnalyticsNextView"];
 export type AnalyticsEvents = S["AnalyticsEventsView"];
 export type AnalyticsSetup = S["AnalyticsSetup"];
 export type AnalyticsCount = S["AnalyticsCount"];
@@ -347,7 +349,10 @@ export const mod2 = {
   /** The overview for a period or day range, one app and filters (see AnalyticsQuery). */
   analyticsView: (p: string, q: AnalyticsQuery, limit = 10) => request<AnalyticsOverview>("GET", `/v1/analytics/overview${qs({ project: p, ...q, limit })}`),
   realtime: (p: string, app?: string) => request<AnalyticsRealtime>("GET", `/v1/analytics/realtime${qs({ project: p, app })}`),
-  events: (p: string, q: AnalyticsQuery) => request<AnalyticsEvents>("GET", `/v1/analytics/events${qs({ project: p, ...q, interval: undefined })}`),
+  events: (p: string, q: AnalyticsQuery, limit?: number) => request<AnalyticsEvents>("GET", `/v1/analytics/events${qs({ project: p, ...q, interval: undefined, limit })}`),
+  next: (p: string, q: AnalyticsQuery, after: string, events?: string, signal?: AbortSignal) =>
+    request<AnalyticsNext>("GET", `/v1/analytics/next${qs({ project: p, ...q, interval: undefined, page: undefined, after, events })}`, undefined, signal),
+  funnel: (p: string, q: AnalyticsQuery, steps: string) => request<AnalyticsFunnel>("GET", `/v1/analytics/funnel${qs({ project: p, ...q, interval: undefined, steps })}`),
   vitals: (p: string, q: AnalyticsQuery) => request<AnalyticsVitals>("GET", `/v1/analytics/vitals${qs({ project: p, period: q.period, from: q.from, to: q.to, app: q.app, page: q.page, limit: 8 })}`),
   analyticsSetup: (p: string) => request<AnalyticsSetup>("GET", `/v1/analytics/setup${qs({ project: p })}`),
   /** The privacy policy text for the project's analytics settings, its version and a hash that changes with it. */
@@ -371,7 +376,9 @@ export const mod2 = {
   // protection
   protect: () => request<ProtectStatus>("GET", "/v1/protect"),
   setProtect: (patch: ProtectPatch) => request<ProtectStatus>("PUT", "/v1/protect", patch),
-  underAttack: (on: boolean, minutes?: number) => request<ProtectStatus>("POST", "/v1/protect/under-attack", { on, ...(minutes ? { minutes } : {}) }),
+  underAttack: (on: boolean, minutes?: number, hosts?: string[]) =>
+    request<ProtectStatus>("POST", "/v1/protect/under-attack", { on, ...(minutes ? { minutes } : {}), ...(hosts?.length ? { hosts } : {}) }),
+  protectTraffic: () => arr(request<S["ProtectTraffic"][] | null>("GET", "/v1/protect/traffic")),
   decisions: () => arr(request<ProtectDecision[] | null>("GET", "/v1/protect/decisions")),
   protectAlerts: () => arr(request<ProtectAlert[] | null>("GET", "/v1/protect/alerts?limit=50")),
   ban: (ip: string, duration: string, reason: string) => request<unknown>("POST", "/v1/protect/bans", { ip, duration, reason }),

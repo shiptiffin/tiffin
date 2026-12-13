@@ -98,8 +98,7 @@ or `tiffin go-live` made. `--from <box>` names another, for example
 - **stops** the project here: its apps go down, its data stays (`tiffin projects start
   <project>` brings it back). Destroy it here once you are happy with the move.
 
-If the import fails, an app of it not starting included, nothing here changes. Agents get the same as the `project_move` tool
-of `tiffin mcp`, when the CLI knows more than one box.
+If the import fails, an app of it not starting included, nothing here changes. Run a cross-box move in the owner’s terminal with both boxes configured and without a TIFFIN_TOKEN override.
 
 ### Stop and start
 

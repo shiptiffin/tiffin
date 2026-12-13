@@ -137,7 +137,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			return nil, unavailable(err)
 		}
 		pr := api.PrincipalFrom(ctx)
-		if err := pr.Require(tokens.ScopeApplyReversible, in.Project); err != nil {
+		if err := pr.Require(tokens.ScopeDeploy, in.Project); err != nil {
 			return nil, err
 		}
 		if in.Body == nil || len(in.Body.Files) == 0 {
@@ -154,7 +154,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 		src := filepath.Join(r.workDir(d), "source.tgz")
 		n, err := packFiles(in.Body.Files, filepath.Join(r.workDir(d), "inline"), src)
 		if err != nil {
-			_ = r.st.deleteDeploy(ctx, d)
+			r.discardUpload(ctx, d)
 			return nil, problem(422, "validation", err.Error(), "File paths must be relative, inside the app, without '..'.")
 		}
 		d.SourceBytes = n
@@ -554,8 +554,8 @@ func (m *Module) uploadMiddleware(a huma.API) func(huma.Context, func(huma.Conte
 			writeProblem(hctx, problem(422, "validation", "invalid project or app name", ""))
 			return
 		}
-		if err := pr.Require(tokens.ScopeApplyReversible, project); err != nil {
-			writeProblem(hctx, problem(403, "forbidden", err.Error(), "Deploying needs a key with full access to this project."))
+		if err := pr.Require(tokens.ScopeDeploy, project); err != nil {
+			writeProblem(hctx, problem(403, "forbidden", err.Error(), "Deploying needs a key with deploy or full access to this project."))
 			return
 		}
 		prebuilt := hctx.Query("prebuilt") == "true"
@@ -589,8 +589,7 @@ func (m *Module) uploadMiddleware(a huma.API) func(huma.Context, func(huma.Conte
 		dest := filepath.Join(r.workDir(d), file)
 		n, err := saveBody(api.UploadBody(hctx), dest, MaxUpload)
 		if err != nil {
-			_ = r.st.deleteDeploy(ctx, d)
-			_ = os.RemoveAll(r.workDir(d))
+			r.discardUpload(ctx, d)
 			status := 400
 			if errors.Is(err, errTooLarge) {
 				status = 413
@@ -606,6 +605,20 @@ func (m *Module) uploadMiddleware(a huma.API) func(huma.Context, func(huma.Conte
 		r.start(d, dest, source)
 		_ = r.p.DB.Audit(ctx, pr.TokenID, "deploy.create", project+"/"+app, map[string]any{"deploy": d.ID, "preview": preview, "source": source, "bytes": n, "session": pr.Session})
 		writeJSON(hctx, http.StatusAccepted, d)
+	}
+}
+
+// newDeploy records the deploy before the upload finishes. A disconnect
+// cancels the request, but we still have to remove the queued record since
+// no pipeline will start to finish it.
+func (r *rt) discardUpload(ctx context.Context, d *Deploy) {
+	ctx, cancel := cleanupContext(ctx)
+	defer cancel()
+	if err := r.st.deleteDeploy(ctx, d); err != nil {
+		r.p.Log.Error("runtime: delete interrupted upload record", "deploy", d.ID, "err", err)
+	}
+	if err := os.RemoveAll(r.workDir(d)); err != nil {
+		r.p.Log.Warn("runtime: remove interrupted upload files", "deploy", d.ID, "err", err)
 	}
 }
 

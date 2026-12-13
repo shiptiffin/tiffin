@@ -1,8 +1,26 @@
 import type { Recovery } from "@/api/access";
+import type { BackupOffsite } from "@/api/modules";
 
 /** No passkey, no SSH key, no emailed link and no Google or GitHub: once this session ends, there's no way back in. */
 export function noWayBack(r: Recovery | undefined): boolean {
   return !!r && r.passkeys === 0 && r.sshKeys === 0 && !r.email && r.providers === 0;
+}
+
+/** First-run milestones. A private bucket has no passphrase acknowledgement.
+ * This records the first copy only. Backups shows age and current health. */
+export function firstSteps(r: Recovery | undefined, live: boolean, storage?: Pick<BackupOffsite, "enabled" | "state" | "lastOkAt" | "managed" | "passphraseUnsaved">) {
+  const access = !!r && !noWayBack(r);
+  const active = storage?.enabled && storage.state === "active";
+  const copied = !!active && !!storage?.lastOkAt;
+  const saved = !!active && !!storage?.managed && !storage.passphraseUnsaved;
+  const steps = [
+    { label: "Return access", done: access },
+    { label: "First app live", done: live },
+    { label: "First off-box copy", done: copied },
+    { label: "Passphrase saved", done: saved },
+  ];
+  const next = !access || !live ? undefined : storage?.passphraseUnsaved ? "Save passphrase" : !copied ? "Check backups" : !storage?.managed ? "Keep your passphrase off this server" : undefined;
+  return { steps, next };
 }
 
 /**

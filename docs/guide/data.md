@@ -313,8 +313,11 @@ tiffin restore latest --time "2026-10-07 14:32"   # Postgres to that moment (UTC
 tiffin backups schedule --incremental-every-hours 1 --retain-full 14
 ```
 
-Restore takes a safety backup first. Targets are `postgres` and `valkey` by default;
-add `--targets files` for buckets, mail and app disk folders, or `--targets all`.
+Restoring on a box with projects takes a safety backup first. The default targets
+are `postgres` and `valkey`. A list passed to `--targets` replaces those defaults.
+Use `--targets files` for buckets, mail and app disk folders alone, or
+`--targets postgres,valkey,files` for all three. Point-in-time restore requires
+`postgres`. The `all` option includes platform state and requires an empty box.
 
 **Point-in-time restore.** With `--time` (the API's `time`; RFC 3339, or `2026-10-07 14:32`
 read as UTC), the box restores the newest backup set that finished at or before that moment
@@ -404,10 +407,14 @@ What is copied, and how:
 - Copies keep **30 days** by default (`--retention-days`); older sets, and chunks no
   remaining set uses, are deleted once a day. The newest copy is never deleted.
 
-Copies run after the local backup, never inside it: a failing bucket does not stop local
-backups. It shows instead: the `offsite-backups` status check fails, and the
-`offsite-stale` alert fires, when the newest copy is more than 26 hours old. While copies
-are off, the check and the dashboard say "Backups only on this server".
+Copies run after the local backup. A failing bucket does not stop local backups.
+The `offsite-backups` check and default `offsite-stale` alert allow one hour
+beyond the scheduled backup interval (7 hours total by default). Copy age starts
+when the original backup began. Uploading an old set again cannot reset its age.
+Missing managed storage fails the health check after 15 minutes, or sooner
+when setup fails. The age alert follows the backup interval above. If you
+explicitly switch copies off, the dashboard shows that choice and suppresses
+off-box age warnings. Local age warnings still apply.
 
 **Restoring from the bucket.** On the same box, `tiffin restore <id> --from offsite`
 works like a local restore (Postgres from the bucket's repository, WAL from there too).
@@ -426,8 +433,13 @@ files and the platform state (projects, settings, secrets, deploy records, token
 people, and the box key). The new box keeps its own owner token, domain and backup
 settings, and its service restarts once to swap the state in. Until the restore, `set`
 reports the destination as `foreign` (it holds another cluster's backups) and copies
-are paused; afterwards the new box carries on copying into the same prefix. App images
-are not in backups: deploy the apps again (`tiffin deploy`).
+are paused. Restoring another cluster requires an empty box with both Postgres
+and platform state selected. The restore stops before downtime if the box cannot
+verify the selected Postgres backup and cluster. The previous local Postgres
+repository is kept under `/var/lib/tiffin/backups/previous-cluster-*/` for manual
+recovery, outside normal rotation. Check disk space and verify the new backups
+before removing old files. The new box resumes copying into the same prefix.
+Keep the source code separately and redeploy the apps (`tiffin deploy`).
 
 | Operation | What it does |
 |---|---|

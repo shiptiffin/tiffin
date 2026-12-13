@@ -78,17 +78,8 @@ export function SignInForm({ next }: { next: string }) {
 
   return (
     <div className="cp-card">
-      {social.length > 0 && (
-        <div className="cp-row">
-          {social.map((s) => (
-            <button key={s.id} type="button" className="btn btn-quiet" onClick={() => withProvider(s.id)}>
-              Continue with {s.name}
-            </button>
-          ))}
-        </div>
-      )}
       <form onSubmit={sendLink} className="cp-field" noValidate>
-        <label htmlFor="email">{social.length > 0 ? "Or get a link by email" : "Your email"}</label>
+        <label htmlFor="email">Your email</label>
         <input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
         <div className="cp-row">
           <button className="btn btn-primary" disabled={state === "sending" || !email.includes("@")}>
@@ -100,6 +91,15 @@ export function SignInForm({ next }: { next: string }) {
         <p className="cp-err" role="alert">
           {error}
         </p>
+      )}
+      {social.length > 0 && (
+        <div className="cp-row" style={{ marginTop: 16 }}>
+          {social.map((s) => (
+            <button key={s.id} type="button" className="btn btn-quiet" onClick={() => withProvider(s.id)}>
+              Continue with {s.name}
+            </button>
+          ))}
+        </div>
       )}
       <p className="cp-hint">No password to remember. New here? The same link makes your account.</p>
     </div>

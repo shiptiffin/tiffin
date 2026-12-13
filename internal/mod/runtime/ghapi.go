@@ -26,6 +26,8 @@ import (
 
 // GitHubStatus is the box's connection to GitHub.
 type GitHubStatus struct {
+	Pending       int                  `json:"pending" doc:"Saved push or pull request deliveries awaiting dispatch"`
+	OldestPending *time.Time           `json:"oldestPending,omitempty"`
 	Connected     bool                 `json:"connected" doc:"The box has a working GitHub App"`
 	Source        string               `json:"source,omitempty" enum:"box,configured,file," doc:"box: an app this box created (Connect GitHub). configured: an existing app given to the box (github use-app). file: set by the box's operator in its settings file"`
 	Shared        bool                 `json:"shared" doc:"A public app other GitHub accounts install too: the box only acts for installations made from this box"`
@@ -610,6 +612,15 @@ func (r *rt) handleSetup(w http.ResponseWriter, req *http.Request) {
 func (r *rt) githubStatus(ctx context.Context) GitHubStatus {
 	e := r.ghEndpoints()
 	out := GitHubStatus{Installations: []GitHubInstallation{}, WebhookURL: r.ghURLs().Webhook, GitHubURL: e.Web, Events: r.events(ctx)}
+	if items, err := r.p.DB.KVList(ctx, nsGitHubInbox); err == nil {
+		out.Pending = len(items)
+		for _, raw := range items {
+			var item inboxItem
+			if json.Unmarshal(raw, &item) == nil && (out.OldestPending == nil || item.Received.Before(*out.OldestPending)) {
+				out.OldestPending = &item.Received
+			}
+		}
+	}
 	out.Reachable, out.ReachableHint = r.reachable(e)
 	c, err := r.github(ctx)
 	if errors.Is(err, errNoGitHub) {

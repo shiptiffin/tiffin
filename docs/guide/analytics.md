@@ -71,12 +71,27 @@ connected, of each payment: see [Marketing attribution](#marketing-attribution).
 ## The script (optional)
 
 For single-page apps, custom events, outbound link clicks and file downloads, add
-the 1.6 KB script to your pages. `tiffin analytics setup --project shop` prints
-the exact tag:
+the optional script to your pages. Run `tiffin analytics setup --project shop`
+for your exact tag and examples.
 
 ```html
 <script defer src="https://t.<box domain>/script.js"></script>
 ```
+
+Give a button or link a fixed label for the action it starts.
+
+```html
+<button type="button" data-tiffin-event="signup_clicked">Sign up</button>
+```
+
+Start with a letter and use up to 120 ASCII letters, digits, underscores
+or hyphens. The name `pageview` is reserved. The nearest tag wins over
+an automatic outbound or download event. The tag sends the event name
+with the page origin and path. Keep form values and user identifiers
+out of names and properties.
+
+For a custom action, call the tracker when the action succeeds. Record
+the same outcome in one place to avoid counting it twice.
 
 ```js
 tiffin.track("Signup", { plan: "pro" })
@@ -352,8 +367,141 @@ tiffin analytics events --project shop --period 30d    # custom events and their
 ```
 
 Agents get the same as MCP tools (`analytics_overview`, `analytics_box`, `analytics_realtime`,
-`analytics_events`, `analytics_vitals`, `analytics_setup`, `analytics_privacy`). Paths, referrers and event names come from
+`analytics_events`, `analytics_next`, `analytics_funnel`, `analytics_vitals`, `analytics_setup`, `analytics_privacy`). Paths, referrers and event names come from
 visitors, so tools mark their output as untrusted data.
+
+### What happened next?
+
+Open **Analytics → Overview** and select a page or event under **What
+happened next?** You can also use the arrow on a page or event row.
+For example, do people who check an answer try another exercise, read
+the explanation, or visit pricing? You can start with pages alone.
+
+```bash
+tiffin analytics next --project school --app web --after page:/practice --period 7d
+
+tiffin analytics next --project school --app web --after answer_checked \
+  --entry /practice --events explanation_opened,next_exercise,checkout_started --json
+```
+
+Agents can call `analytics_next` directly. The dashboard, CLI and MCP use
+the same read operation at `GET /v1/analytics/next`. Choose a public path
+with the exact trailing slash or a fixed event name. Keep names free of
+identifiers. Paths with sensitive segments, long identifiers and other
+unsupported observations are grouped as unclassified.
+
+* **Reach** counts visits with the starting step at least once, out of
+  visits with a recorded page in the chosen range. Each app is separate.
+  `withoutPage` counts excluded groups such as unlinked server events.
+* **Next** counts the next different page or selected action after the
+  first occurrence in each reached visit. Repeats of the starting step
+  are skipped. The optional `events` list selects up to 30 custom events.
+  Pages always count. Use `entry` to choose a landing audience. The
+  single-page filter would hide later steps, so the dashboard clears
+  it for this report and the API rejects it.
+* **Later** is an ordered funnel. Choose two steps to check whether a
+  visit eventually reached the second, even with other activity between.
+
+Each reached visit contributes exactly one outcome. The report groups
+the tail after 20 named outcomes. It separates simultaneous steps with
+unclear order, visits still open, visits cut off by the end of the range,
+and visits with no further observation after 30 minutes of inactivity.
+Even unselected events extend activity. Results reflect recorded times.
+A blocked request or a return on another device can leave a gap.
+
+Check source coverage separately. A retained campaign tag, a referral
+and an unknown source partition the reached visits. Unknown includes
+direct arrivals. These counts cannot establish paid clicks or revenue.
+Read the ad platform for spend and the payment ledger for orders.
+
+If the app sends a second event for the same action, add only those
+exact copies to `services.analytics.excludedEvents`, for example
+`excludedEvents: ["paid_answer_checked"]`. This setting skips them only
+in next-step reports. Collection and ordered funnels stay unchanged.
+No prefix is reserved. Configuring journeys leaves retention, cookies
+and Attribution as they were.
+
+### Ordered funnels
+
+In **Analytics → Overview**, open **Funnel** in the Events panel. Choose
+2 to 12 steps in the order you expect visitors to take them. You can start
+with pages alone. Basic analytics already counts page views. Add custom
+events to see what happens on a page, such as adding an item to a cart.
+Copy the dashboard URL to share the steps and filters with a teammate
+who has project access.
+
+```bash
+tiffin analytics funnel --project shop --app web --period 7d \
+  --steps page:/,page:/pricing,page:/start
+
+tiffin analytics funnel --project shop --app web --period 7d \
+  --steps page:/product,add_to_cart,checkout_start
+```
+
+The CLI reserves `page:` for an exact path, including any trailing slash.
+Use the path shown in Overview without a host, query or fragment. Separate
+steps with commas. Each step is case-sensitive and can use up to 120 bytes
+including the prefix. Commas in paths or event names are unsupported.
+
+Each row counts visits that reached that step after all earlier steps. If 100
+visits viewed a product, 40 added an item and 30 started checkout, the last row
+shows 30 `sessions`, 10 `dropped`, a `stepRate` of 0.75 and a `conversionRate`
+of 0.30 from the first step. A zero denominator gives a rate of zero.
+
+All steps must occur in one app session inside the chosen range. A visit
+counts once per step. Other activity may happen in between. Repeating a
+step requires another occurrence. A drop means the next step was missing
+in the recorded order. Visitors may take another route, return later or
+block a request. Requests sent together can arrive out of order.
+
+Use `--entry` to select visits by landing page. A `--page` filter keeps only
+hits on that path, so clear it when measuring a journey across pages.
+Overview filters also work on `GET /v1/analytics/funnel`. Filtering by
+campaign requires that campaign tags were being kept during those visits.
+Building a funnel does not change your Attribution settings.
+
+### A primary funnel for the project
+
+Decide what counts as success. For a practice app it might be the first
+completed exercise. For a paid plan, use a confirmed payment from your
+payment system. A checkout click measures intent. An asynchronous webhook
+can arrive outside the visit, so reconcile revenue separately.
+
+Try the sequence with `--steps`. To show one funnel on Overview and let
+agents read it by default, merge the following field into the existing
+`services.analytics` in `tiffin.config.ts`. Keep the surrounding settings.
+
+```ts
+funnel: {
+  name: "First exercise",
+  steps: ["page:/practice", "first_answer", "exercise_completed"],
+},
+```
+
+Review the config with `tiffin plan` and apply through your normal project
+workflow. This describes a query over existing data. It adds no collection
+and can be changed without deleting events. The last step is the conversion.
+Changing a definition recomputes both periods with the new steps.
+
+```bash
+tiffin analytics funnel --project shop --period 7d --json
+tiffin analytics funnel --project shop --period 7d --device mobile --json
+```
+
+Agents can call `analytics_funnel` directly in the default MCP tool set.
+Other analytics tools are available through `run` or `tiffin mcp --tools all`.
+Pass `steps` to `analytics_funnel` to explore another route
+without saving it. If a project has no definition, inspect the pages in
+`analytics_overview` and names in `analytics_events` first. The
+`analytics_setup` tool provides the project's script and examples.
+
+Read `summary.started` and `summary.completed` before the rate. Compare
+`previous` over equally complete periods. The `largestDrop` value picks
+the transition that lost the most visits by count, with the first winning
+ties. Each step's `observedSessions` counts visits reaching that step in
+any order. Zero calls for a check of tags, filters, traffic and dates.
+A large difference from `sessions` can reveal an alternate path. Verify
+the path, test one change and measure it again with the same definition.
 
 ### Every project at once
 

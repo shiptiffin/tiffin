@@ -28,6 +28,7 @@ import (
 type Scope string
 
 const (
+	ScopeDeploy            Scope = "deploy"             // upload code to an existing project, independent of the apply ladder
 	ScopeRead              Scope = "read"               // see state, plans' inputs, changes, audit
 	ScopePlan              Scope = "plan"               // compute plans (never writes)
 	ScopeApplyReversible   Scope = "apply:reversible"   // apply plans whose risk is at most reversible
@@ -40,7 +41,7 @@ const (
 var ladder = []Scope{ScopeRead, ScopePlan, ScopeApplyReversible, ScopeApplyOutbound, ScopeApplyIrreversible}
 
 // AllScopes lists every grantable scope, for docs and validation.
-var AllScopes = []Scope{ScopeRead, ScopePlan, ScopeApplyReversible, ScopeApplyOutbound, ScopeApplyIrreversible, ScopeTokens, ScopeAll}
+var AllScopes = []Scope{ScopeDeploy, ScopeRead, ScopePlan, ScopeApplyReversible, ScopeApplyOutbound, ScopeApplyIrreversible, ScopeTokens, ScopeAll}
 
 // Kinds of principal.
 const (
@@ -76,11 +77,14 @@ type Principal struct {
 	PersonName string `json:"personName,omitempty"`
 	Role       string `json:"role,omitempty" enum:"owner,admin,member,viewer,"`
 	// Access is the caller's level: full (apply changes) or read (read and plan).
-	Access string `json:"access,omitempty" enum:"full,read," doc:"full: can apply changes in its projects. read: can only read and plan."`
+	Access string `json:"access,omitempty" enum:"full,deploy,read," doc:"deploy: release code to existing apps. full: can apply changes in its projects. read: can only read and plan."`
 }
 
 // Has reports whether p holds scope s, directly or via the ladder.
 func (p *Principal) Has(s Scope) bool {
+	if s == ScopeDeploy && p.Has(ScopeApplyReversible) {
+		return true
+	}
 	if slices.Contains(p.Scopes, ScopeAll) || slices.Contains(p.Scopes, s) {
 		return true
 	}

@@ -617,11 +617,6 @@ func (a *app) boxImportCmd() *cobra.Command {
 					return err
 				}
 			}
-			if bx != nil {
-				if err := a.refreshAgentToken(ctx, boxName); err != nil {
-					a.say("could not mint a new agent token: %v", err)
-				}
-			}
 			var st map[string]any
 			_ = a.getJSON(ctx, pc, "/v1/status", &st)
 			if restored.IsZero() {
@@ -754,27 +749,4 @@ func (a *app) importClient(c *client, bx *boxConfig, caPEM string) (*client, err
 	cp := *c
 	cp.transport = tr
 	return &cp, nil
-}
-
-// refreshAgentToken mints a new agent key if the box's changed tokens no
-// longer know the CLI's (an import brings the source box's tokens), or if
-// the one it has is narrower than full access to all projects.
-func (a *app) refreshAgentToken(ctx context.Context, name string) error {
-	f, err := a.loadBoxes()
-	if err != nil {
-		return err
-	}
-	bx := f.Boxes[name]
-	if bx == nil {
-		return nil
-	}
-	c, err := a.boxClient(bx, bx.Token)
-	if err != nil {
-		return err
-	}
-	changed, err := ensureAgentKey(ctx, a, c, bx)
-	if err != nil || !changed {
-		return err
-	}
-	return a.saveBoxes(f)
 }

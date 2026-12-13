@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,6 +14,21 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/shiptiffin/tiffin/internal/change"
 )
+
+// Share only the extracted executables. Each test still creates a fresh
+// cluster, data directory and port. Repeated XZ decompression under -race
+// can use the whole package timeout before the last tests even start.
+var testPGBinaries string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "tiffin-postgres-test-bin-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	testPGBinaries = dir
+	m.Run()
+}
 
 // embedded starts a real Postgres (embedded, downloaded once into
 // ~/.embedded-postgres-go) and returns a superuser connection to db
@@ -53,7 +69,7 @@ func embeddedPort(t *testing.T) int {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V18).Port(uint32(port)).
+		Version(embeddedpostgres.V18).BinariesPath(testPGBinaries).Port(uint32(port)).
 		RuntimePath(filepath.Join(dir, "run")).DataPath(filepath.Join(dir, "data")).
 		Username("tiffin").Password("tiffin").Database("postgres").
 		StartParameters(map[string]string{"fsync": "off"}).

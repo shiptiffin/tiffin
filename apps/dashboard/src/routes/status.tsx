@@ -117,7 +117,7 @@ export function StatusPage() {
   else if (firing.length > 0) head = firing.length === 1 ? `An alert is firing: ${firing[0].summary.replace(/\.$/, "")}.` : `${words(firing.length, true)} alerts are firing.`;
   else head = "";
   const tail: string[] = [];
-  if (attack?.on) tail.push(`Under-attack mode is on for ${duration(attack.minutesLeft * 60)} more.`);
+  if (attack?.on && !protect.data?.edge.error) tail.push(`Under-attack mode is on for ${duration(attack.minutesLeft * 60)} more.`);
   if (staleBackup) tail.push(last ? `The last backup was ${relative(last, now)}.` : "Nothing has been backed up yet.");
   if (open.length > 0) {
     const worst = [...open].sort((a, b) => b.count - a.count)[0];
@@ -231,6 +231,8 @@ export function StatusPage() {
             status={
               !protect.data ? (
                 protect.isError ? "Protection runs on a box." : "…"
+              ) : protect.data.edge.error ? (
+                <span className="text-danger">The latest protection settings could not be applied.</span>
               ) : attack?.on ? (
                 <span className="text-warn-ink">Under-attack mode, {duration(attack.minutesLeft * 60)} left.</span>
               ) : (

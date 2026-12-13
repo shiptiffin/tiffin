@@ -83,31 +83,31 @@ agent_apply() {
 }
 
 # 3. claude-code scales the API and adds an env var (reversible).
-sed -i '' 's/instances: 2/instances: 3/' "$H"
+sed -i.bak 's/instances: 2/instances: 3/' "$H"
 agent_apply "$CLAUDE" claude-code-1 "$WORK/hello" "Scale the API to three instances before the launch post"
-sed -i '' 's/LOG_LEVEL: "info",/LOG_LEVEL: "debug",\n    FEATURE_SEARCH: "on",/' "$H"
+sed -i.bak 's/LOG_LEVEL: "info",/LOG_LEVEL: "debug",\n    FEATURE_SEARCH: "on",/' "$H"
 agent_apply "$CLAUDE" claude-code-1 "$WORK/hello" "Turn on search and debug logging to chase the slow query"
 
 # 4. The owner undoes the debug logging change.
 UNDO_ID="$(last_change)"
 uh="$({ "$BIN" undo "$UNDO_ID" --json || true; } | jq -r .plan.hash)"
 "$BIN" undo "$UNDO_ID" --confirm "$uh" -m "Debug logs were too noisy; put it back" --json >/dev/null
-sed -i '' -e 's/LOG_LEVEL: "debug",/LOG_LEVEL: "info",/' -e '/FEATURE_SEARCH/d' "$H"
+sed -i.bak -e 's/LOG_LEVEL: "debug",/LOG_LEVEL: "info",/' -e '/FEATURE_SEARCH/d' "$H"
 
 # 5. codex adds a worker app to notes.
-sed -i '' 's/site: { framework: "static", path: "site", routes: \["notes"\] }/site: { framework: "static", path: "site", routes: ["notes"] },\n    search: { framework: "bun", path: "search", role: "worker", memoryMB: 256 }/' "$WORK/notes/tiffin.config.ts"
+sed -i.bak 's/site: { framework: "static", path: "site", routes: \["notes"\] }/site: { framework: "static", path: "site", routes: ["notes"] },\n    search: { framework: "bun", path: "search", role: "worker", memoryMB: 256 }/' "$WORK/notes/tiffin.config.ts"
 agent_apply "$CODEX" codex-7f3a "$WORK/notes" "Add a search indexer worker for the notes site"
 
 # 6. claude-code adds a bucket for previews (reversible; undoing it would delete the bucket).
-sed -i '' 's/exports: {}/exports: {}, thumbnails: {}/' "$WORK/notes/tiffin.config.ts"
+sed -i.bak 's/exports: {}/exports: {}, thumbnails: {}/' "$WORK/notes/tiffin.config.ts"
 agent_apply "$CLAUDE" claude-code-2 "$WORK/notes" "Add a thumbnails bucket for PDF previews"
 
 # 7. claude-code makes the exports bucket public (outbound).
-sed -i '' 's/exports: {}/exports: { public: true }/' "$WORK/notes/tiffin.config.ts"
+sed -i.bak 's/exports: {}/exports: { public: true }/' "$WORK/notes/tiffin.config.ts"
 agent_apply "$CLAUDE" claude-code-2 "$WORK/notes" "Share the exports bucket so readers can download PDFs"
 
 # 8. The owner drops the uploads bucket (irreversible).
-sed -i '' '/buckets: {/,/},$/{/uploads: { public: true },/d;}' "$H"
+sed -i.bak '/buckets: {/,/},$/{/uploads: { public: true },/d;}' "$H"
 perl -0pi -e 's/storage: \{\s*buckets: \{\s*\},\s*\},/storage: {},/s' "$H"
 apply "$WORK/hello" "Drop the uploads bucket; files moved to the notes project"
 

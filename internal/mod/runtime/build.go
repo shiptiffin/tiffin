@@ -415,7 +415,7 @@ func (b *boxBuilder) railpack(ctx context.Context, req BuildRequest, ref string,
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	// Railpack (a root process on the host) gets the app's env as
+	// The isolated Railpack planner gets the app's env as
 	// arguments, never in its own environment, where names like PATH or
 	// SSL_CERT_FILE would reconfigure it (see secretArgs).
 	for _, k := range keys {
@@ -424,7 +424,7 @@ func (b *boxBuilder) railpack(ctx context.Context, req BuildRequest, ref string,
 		}
 	}
 	fmt.Fprintf(req.Log, "==> planning the build (Railpack %s)\n", RailpackVersion)
-	if err := runLogged(ctx, req.Log, req.SrcDir, b.tool("railpack"), args...); err != nil {
+	if err := b.preparePlan(ctx, req, args); err != nil {
 		return BuildResult{}, &BuildError{Msg: "Railpack could not plan a build for this app: " + err.Error(),
 			Hint: planHint(req.Spec)}
 	}
@@ -462,51 +462,55 @@ func (b *boxBuilder) railpack(ctx context.Context, req BuildRequest, ref string,
 	// under names of the box's own. Railpack prefixes each cache mount with
 	// cache-key: the app's own namespace.
 	sargs, senv := secretArgs(keys, env)
-	solve := func(planDir, output string, log io.Writer) (first string, oom bool, dg string, err error) {
+	solve := func(planDir, output string, log io.Writer) (*buildOutput, error) {
 		bargs := append(b.railpackArgs(req.SrcDir, planDir, cacheNamespace(d.Project, d.App), output),
 			"--opt", "build-arg:secrets-hash="+envHash(env, keys))
 		bargs = append(bargs, sargs...)
 		out := &buildOutput{}
-		err = runLoggedEnv(ctx, io.MultiWriter(log, out), req.SrcDir, senv, b.tool("buildctl"), bargs...)
-		first, oom, dg = out.result()
-		return first, oom, dg, err
+		err := runLoggedEnv(ctx, io.MultiWriter(log, out), req.SrcDir, senv, b.tool("buildctl"), bargs...)
+		_ = out.Close()
+		return out, err
 	}
-	buildErr := func(first string, oom bool, err error) error {
+	buildErr := func(out *buildOutput, err error) error {
+		if interrupted := out.interruption(); interrupted != nil {
+			return interrupted
+		}
 		hint := "Read the build log (deploys build-log): the first error is usually the cause."
 		msg := "the build failed: " + err.Error()
-		if first != "" {
-			msg = "the build failed: " + first
+		if out.first != "" {
+			msg = "the build failed: " + out.first
 			hint = "That is the first error in the build log; fix it and deploy again (deploys build-log has the rest)."
 		}
-		if oom {
-			hint = "The build ran out of memory. Build elsewhere and deploy with --prebuilt, or give the box more memory."
+		if out.oom && out.first == "" {
+			hint = killedBuildHint
 		} else {
 			hint += onNodeHint(req.Spec)
 		}
 		return &BuildError{Msg: msg, Hint: hint}
 	}
 	if files != nil {
-		if first, oom, _, err := solve(planDir, output, req.Log); err != nil {
-			return BuildResult{}, buildErr(first, oom, err)
+		if out, err := solve(planDir, output, req.Log); err != nil {
+			return BuildResult{}, buildErr(out, err)
 		}
 		return BuildResult{}, nil
 	}
 	legacy := func() (BuildResult, error) {
-		first, oom, dg, err := solve(planDir, output, req.Log)
+		out, err := solve(planDir, output, req.Log)
 		if err != nil {
-			return BuildResult{}, buildErr(first, oom, err)
+			return BuildResult{}, buildErr(out, err)
 		}
+		dg := out.digest
 		if dg == "" {
 			dg, _ = b.eng.ImageDigest(ctx, ref)
 		}
 		return BuildResult{Image: ref, Digest: dg}, nil
 	}
-	var oom bool // of the last build on the shared base
+	var last *buildOutput // of the last build on the shared base
 	return b.onSharedBase(ctx, req, planPath, ref, legacy, func(planDir, name string, log io.Writer) (string, string, error) {
-		first, o, dg, err := solve(planDir, "type=image,name="+name+",unpack=true", log)
-		oom = o
-		return dg, first, err
-	}, func(first string, err error) error { return buildErr(first, oom, err) })
+		out, err := solve(planDir, "type=image,name="+name+",unpack=true", log)
+		last = out
+		return out.digest, out.first, err
+	}, func(_ string, err error) error { return buildErr(last, err) })
 }
 
 // railpackArgs are buildctl's arguments for a Railpack build of the plan in

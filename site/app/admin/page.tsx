@@ -3,6 +3,7 @@
 // everything else, the website project's Database browser has the tables.
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { unavailableServices } from "@/lib/cloud/readiness";
 import { isAdmin } from "@/lib/cloud/config";
 import { db, tablesReady } from "@/lib/cloud/db";
 import { boxDomain } from "@/lib/cloud/names";
@@ -18,6 +19,7 @@ export default async function Admin() {
   if (!isAdmin(acct)) notFound();
   if (!(await tablesReady())) return <p className="wrap cp">The provisioner hasn&rsquo;t made its tables yet.</p>;
   const s = db();
+  const missing = await unavailableServices();
   const boxes = await s`select id, name, email, status, plan_status, dns_state, founding, server_type, location, ipv4, last_heartbeat_at, last_version, kill_reason, attention,
     first_paid_at, refunded_at, stripe_subscription_id, heartbeat_refused_at, heartbeat_refused_why, created_at
     from cloud_boxes where status <> 'awaiting_payment' order by created_at desc limit 300`;
@@ -32,6 +34,7 @@ export default async function Admin() {
     <section className="cp wrap">
       <p className="kicker">Admin</p>
       <h1>Boxes and reports</h1>
+      {missing.length > 0 && <p className="cp-err" role="alert">New checkouts paused. Check {missing.join(", ")}.</p>}
       <p className="cp-sub">
         {counts?.active} active boxes · {counts?.deleted} deleted · {counts?.founding} of 100 founding prices used · {counts?.jobs} jobs waiting or running · {counts?.failed} failed in the last day
       </p>

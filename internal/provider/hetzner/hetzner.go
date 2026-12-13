@@ -874,9 +874,19 @@ type DestroyReport struct {
 // DestroyAll deletes the server, firewall and SSH key, and the volume only
 // when deleteData is set (otherwise it is detached and kept).
 func (p *Provider) DestroyAll(ctx context.Context, deleteData bool, progress func(string)) (*DestroyReport, error) {
+	return p.DestroyChecked(ctx, deleteData, progress, nil)
+}
+
+// DestroyChecked runs check on the exact resource list used for deletion.
+func (p *Provider) DestroyChecked(ctx context.Context, deleteData bool, progress func(string), check func(*Inventory) error) (*DestroyReport, error) {
 	in, err := p.Inventory(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if check != nil {
+		if err := check(in); err != nil {
+			return nil, err
+		}
 	}
 	rep := &DestroyReport{}
 	if prot := Protected(in, deleteData); len(prot) > 0 {
@@ -939,6 +949,9 @@ func (p *Provider) DestroyAll(ctx context.Context, deleteData bool, progress fun
 				return rep, apiErr("read the volume", err)
 			}
 			continue
+		}
+		if check != nil && (v.Labels[LabelOwner] != p.cfg.Owner || v.Labels[LabelBox] != p.cfg.Name || v.Labels[LabelKind] != "box" || v.Server != nil) {
+			return rep, errors.New("the volume changed or is still attached; verify it in Hetzner")
 		}
 		if v.Server != nil {
 			act, _, err := p.c.Volume.Detach(ctx, v)
@@ -1007,4 +1020,31 @@ func apiErr(what string, err error) error {
 		return fmt.Errorf("%s: Hetzner said %s (%s)", what, he.Message, he.Code)
 	}
 	return fmt.Errorf("%s: %w", what, err)
+}
+
+// VerifyDeletion checks IDs independently of labels. Relabelling a resource
+// while deletion is under way must never count as a successful deletion.
+func (p *Provider) VerifyDeletion(ctx context.Context, server, volume, firewall int64, deleteData bool) error {
+	srv, _, err := p.c.Server.GetByID(ctx, server)
+	if err != nil {
+		return apiErr("verify server removal", err)
+	}
+	if srv != nil {
+		return errors.New("the server is still present")
+	}
+	fw, _, err := p.c.Firewall.GetByID(ctx, firewall)
+	if err != nil {
+		return apiErr("verify firewall removal", err)
+	}
+	if fw != nil {
+		return errors.New("the firewall is still present")
+	}
+	vol, _, err := p.c.Volume.GetByID(ctx, volume)
+	if err != nil {
+		return apiErr("verify the data volume", err)
+	}
+	if deleteData != (vol == nil) || (vol != nil && vol.Server != nil) {
+		return errors.New("could not verify the requested outcome for the data volume")
+	}
+	return nil
 }
