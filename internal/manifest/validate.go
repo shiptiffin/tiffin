@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata" // cron time zones validate the same on every machine
+	"unicode"
 )
 
 // FieldError is one thing wrong with a manifest.
@@ -76,6 +77,20 @@ func Validate(m *Manifest) error {
 	return newValidationError(errs)
 }
 
+// ValidateFunnelStep checks one trimmed step in a config or a funnel query.
+// Commas separate steps in the query. Repeated steps are allowed.
+func ValidateFunnelStep(step string) error {
+	if step == "" || step != strings.TrimSpace(step) || step == "pageview" || len(step) > 120 ||
+		strings.Contains(step, ",") || strings.IndexFunc(step, unicode.IsControl) >= 0 {
+		return fmt.Errorf("must be a page:/path or event name of 1 to 120 bytes without commas or control characters")
+	}
+	if path, page := strings.CutPrefix(step, "page:"); page &&
+		(!strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#") || strings.IndexFunc(path, unicode.IsSpace) >= 0) {
+		return fmt.Errorf("needs an exact path such as page:/pricing without a query or fragment")
+	}
+	return nil
+}
+
 // semanticErrors implements the rules JSON Schema cannot express.
 func semanticErrors(m *Manifest) []FieldError {
 	var errs []FieldError
@@ -85,6 +100,29 @@ func semanticErrors(m *Manifest) []FieldError {
 	if sleepRe.MatchString(m.SleepAfter) {
 		if _, err := ParseSleepAfter(m.SleepAfter); err != nil {
 			errs = append(errs, FieldError{Path: "/sleepAfter", Message: fmt.Sprintf("must be between 1h and 30d (got %q)", m.SleepAfter)})
+		}
+	}
+	if a := m.Services.Analytics; a != nil {
+		for i, name := range a.ExcludedEvents {
+			if name == "pageview" || strings.TrimSpace(name) != name {
+				errs = append(errs, FieldError{Path: fmt.Sprintf("/services/analytics/excludedEvents/%d", i), Message: "use an exact custom event without surrounding spaces"})
+			}
+		}
+	}
+	if a := m.Services.Analytics; a != nil && a.Funnel != nil {
+		f := a.Funnel
+		const base = "/services/analytics/funnel"
+		// Enforce the byte limits after trimming. JSON Schema measures
+		// characters on the raw input before normalization.
+		if f.Name == "" || len(f.Name) > 80 || strings.IndexFunc(f.Name, func(r rune) bool {
+			return unicode.IsControl(r) || bidiControl(r) || r == '\u2028' || r == '\u2029'
+		}) >= 0 {
+			errs = append(errs, FieldError{Path: base + "/name", Message: "must be one line of 1 to 80 bytes without control characters"})
+		}
+		for i, step := range f.Steps {
+			if err := ValidateFunnelStep(step); err != nil {
+				errs = append(errs, FieldError{Path: fmt.Sprintf("%s/steps/%d", base, i), Message: err.Error()})
+			}
 		}
 	}
 	owners := map[string]string{} // normalized route -> owning app

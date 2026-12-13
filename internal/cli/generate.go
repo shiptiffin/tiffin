@@ -171,6 +171,8 @@ var trailingArg = map[string]string{"sql": "sql", "sql-write": "sql", "kv-get": 
 // examples replace a generated command's example where a sample reads
 // better than the bare command (a JSON body, say).
 var examples = map[string]string{
+	"analytics-next":   "  tiffin analytics next --project shop --app web --after page:/pricing --period 7d",
+	"analytics-funnel": "  tiffin analytics funnel --project shop --steps page:/,page:/pricing,Signup --period 7d",
 	"dns-records-delete": "  tiffin dns records delete --records '[{\"type\":\"A\",\"name\":\"old.example.com\"}]'\n" +
 		"  tiffin dns records delete --records '[{\"type\":\"TXT\",\"name\":\"example.com\",\"value\":\"google-site-verification=abc\"}]'",
 }

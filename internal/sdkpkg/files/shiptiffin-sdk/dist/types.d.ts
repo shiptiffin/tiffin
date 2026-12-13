@@ -296,6 +296,21 @@ export interface AnalyticsConfig {
      * so: `tiffin analytics privacy` prints the text.
      */
     attribution?: AttributionConfig;
+    /** Exact event names to skip only in next-step journeys. Events are still collected. */
+    excludedEvents?: string[];
+    /** Primary funnel for this project. Uses existing data and leaves attribution unchanged. */
+    funnel?: AnalyticsFunnelConfig;
+}
+/** Measure visits that reach an ordered series of pages and events. */
+export interface AnalyticsFunnelConfig {
+    /** Display name, 1 to 80 bytes after trimming, without control characters. */
+    name: string;
+    /**
+     * Two to twelve steps in order. Use `page:/path` for an exact page view
+     * without a query or fragment, or a custom event name. Each step takes
+     * 1 to 120 bytes without commas or control characters. Repeats are allowed.
+     */
+    steps: string[];
 }
 /** Marketing attribution's settings. */
 export interface AttributionConfig {

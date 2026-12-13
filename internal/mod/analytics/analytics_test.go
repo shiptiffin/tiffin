@@ -190,6 +190,10 @@ func TestFixtureTrafficExactCounts(t *testing.T) {
 		}
 		return res.StatusCode
 	}
+	var setup Setup
+	if c := get("/v1/analytics/setup?project=shop", &setup); c != 200 || !strings.Contains(setup.Click, "data-tiffin-event=") || !strings.Contains(setup.FunnelExample, "signup_clicked") {
+		t.Fatalf("expected matching click and primary funnel examples, status %d", c)
+	}
 	var o Overview
 	if c := get("/v1/analytics/overview?project=shop&period=today", &o); c != 200 {
 		t.Fatalf("overview %d %+v", c, o)
@@ -265,7 +269,7 @@ func TestTrackerScript(t *testing.T) {
 	if len(trackerJS) > 1600 {
 		t.Fatalf("tracker is %d bytes; keep it under 1.6 KB", len(trackerJS))
 	}
-	for _, s := range []string{"sendBeacon", "pushState", "replaceState", "popstate", "data-initial", "Outbound Link: Click", "File Download"} {
+	for _, s := range []string{"sendBeacon", "pushState", "replaceState", "popstate", "data-initial", "data-tiffin-event", "Outbound Link: Click", "File Download"} {
 		if !bytes.Contains(trackerJS, []byte(s)) {
 			t.Fatalf("tracker lacks %q", s)
 		}

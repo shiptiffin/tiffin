@@ -26,6 +26,12 @@ export type AnalyticsSearch = {
   from?: string;
   to?: string;
   app?: string;
+  /** Ordered page views and events, or build for an empty funnel editor. */
+  funnel?: string;
+  /** A journey starts at the first occurrence of this page or event. */
+  after?: string;
+  /** Limit the next step to these custom events, plus all page views. */
+  events?: string;
   interval?: "hour" | "day";
   metric?: Metric;
   /** "off" hides the period before (on by default). */
@@ -43,6 +49,50 @@ export type AnalyticsSearch = {
 const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined);
 const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
 
+export const MAX_FUNNEL_STEPS = 12;
+
+export function validFunnelStep(name: string) {
+  const value = name.trim();
+  if (value.startsWith("page:") && !/^page:\/(?!\/)[^?#\s]*$/u.test(value)) return false;
+  return !!value && value !== "pageview" && !/[,\p{Cc}]/u.test(value) && new TextEncoder().encode(value).length <= 120;
+}
+
+function funnelParam(value: unknown) {
+  if (typeof value !== "string" || value.length > 1451) return;
+  if (value === "build") return value;
+  const steps = value.split(",").map((s) => s.trim());
+  return steps.length >= 2 && steps.length <= MAX_FUNNEL_STEPS && steps.every(validFunnelStep) ? steps.join(",") : undefined;
+}
+
+// Keep private-looking paths out of shared journey URLs and the picker.
+// The server validates the same constraints before reading any visits.
+export const MAX_NEXT_EVENTS = 30;
+export function validNextStep(value: string) {
+  if (value === "Outbound Link: Click") return true;
+  if (!value || /\d{6}|[a-f\d]{20}|[a-z\d]{41}|[a-f\d]{8}-[a-f\d]{4}-/i.test(value)) return false;
+  if (!value.startsWith("page:")) return value !== "pageview" && value === value.trim() && /^[a-z][a-z\d _.-]{0,79}$/i.test(value);
+  if (!validFunnelStep(value)) return false;
+  const path = value.slice(5);
+  if (path === "/") return true;
+  if (path.includes("//")) return false;
+  const parts = path.slice(1).replace(/\/$/, "").split("/");
+  if (parts.length > 5 || !parts.every((s) => /^[a-z][a-z\d]*(?:[_.-][a-z\d]+)*$/i.test(s))) return false;
+  return parts.slice(0, -1).every((s, i) => {
+    if (/^pass$/i.test(s)) return i + 2 === parts.length && parts[i + 1] === "welcome";
+    return !/^(?:users?|account|reset|invite|orders?|checkout|auth|token|receipt|password|sign-in|verify|magic|session|payment|profile|share|callback|recover|login|download|access|admin|api|private|customers?|billing|secret|link|email|unsubscribe|confirm|oauth|reset-password|host|play|make|proof|gift|return|studio|parcel|edit|party|members|subscriber|unsubscribe-token|c)$/i.test(s);
+  });
+}
+
+function journeyParams(after: unknown, events: unknown) {
+  if (typeof after !== "string" || !validNextStep(after)) return {};
+  if (events === undefined || events === "") return { after };
+  // A malformed selection must never silently widen the audience.
+  if (typeof events !== "string" || events.length > MAX_NEXT_EVENTS * 81 - 1) return {};
+  const names = [...new Set(events.split(",").map((v) => v.trim()))];
+  if (names.length > MAX_NEXT_EVENTS || !names.every((v) => !v.startsWith("page:") && validNextStep(v))) return {};
+  return { after, events: names.join(",") };
+}
+
 /** Only what the page understands; empty values are left out of the URL. */
 export function analyticsSearch(s: Record<string, unknown>): AnalyticsSearch {
   const out: AnalyticsSearch = {
@@ -53,6 +103,8 @@ export function analyticsSearch(s: Record<string, unknown>): AnalyticsSearch {
     from: day(s.from),
     to: day(s.to),
     app: str(s.app),
+    funnel: funnelParam(s.funnel),
+    ...journeyParams(s.after, s.events),
     interval: s.interval === "hour" || s.interval === "day" ? s.interval : undefined,
     metric: s.metric === "pageviews" || s.metric === "bounce" || s.metric === "duration" ? s.metric : undefined,
     compare: s.compare === "off" ? "off" : undefined,

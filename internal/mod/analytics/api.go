@@ -35,28 +35,30 @@ type Timeseries struct {
 
 // Overview is the analytics dashboard for a project or one app.
 type Overview struct {
-	Project            string     `json:"project"`
-	App                string     `json:"app,omitempty"`
-	Period             string     `json:"period"`
-	From               time.Time  `json:"from"`
-	To                 time.Time  `json:"to"`
-	Filters            Filters    `json:"filters" doc:"The filters applied"`
-	Totals             Totals     `json:"totals"`
-	Previous           Totals     `json:"previous" doc:"The same-length range just before, for comparison"`
-	Timeseries         Timeseries `json:"timeseries"`
-	PreviousTimeseries Timeseries `json:"previousTimeseries" doc:"The range just before, step for step, to draw beside the timeseries"`
-	Pages              []Count    `json:"pages"`
-	EntryPages         []Count    `json:"entryPages" doc:"First page of each visit; pageviews counts visits"`
-	ExitPages          []Count    `json:"exitPages" doc:"Last page of each visit; pageviews counts visits"`
-	Sources            []Count    `json:"sources" doc:"Referrer sources (Google, news.ycombinator.com, utm_source); direct traffic is not listed"`
-	Countries          []Count    `json:"countries" doc:"ISO country codes from DB-IP Lite (IP Geolocation by DB-IP, https://db-ip.com)"`
-	Browsers           []Count    `json:"browsers"`
-	OS                 []Count    `json:"os"`
-	Devices            []Count    `json:"devices"`
-	UTMSources         []Count    `json:"utmSources"`
-	UTMMediums         []Count    `json:"utmMediums"`
-	Campaigns          []Count    `json:"utmCampaigns"`
-	Source             string     `json:"source" doc:"Where the totals came from: daily rollups (whole days) or raw events (24h)"`
+	ExcludedEvents     []string    `json:"excludedEvents,omitempty" doc:"Project event names omitted only from next-step reports"`
+	Funnel             *FunnelView `json:"funnel,omitempty" doc:"Project primary funnel with ordered steps and prior-period comparison when services.analytics.funnel is configured"`
+	Project            string      `json:"project"`
+	App                string      `json:"app,omitempty"`
+	Period             string      `json:"period"`
+	From               time.Time   `json:"from"`
+	To                 time.Time   `json:"to"`
+	Filters            Filters     `json:"filters" doc:"The filters applied"`
+	Totals             Totals      `json:"totals"`
+	Previous           Totals      `json:"previous" doc:"The same-length range just before, for comparison"`
+	Timeseries         Timeseries  `json:"timeseries"`
+	PreviousTimeseries Timeseries  `json:"previousTimeseries" doc:"The range just before, step for step, to draw beside the timeseries"`
+	Pages              []Count     `json:"pages"`
+	EntryPages         []Count     `json:"entryPages" doc:"First page of each visit; pageviews counts visits"`
+	ExitPages          []Count     `json:"exitPages" doc:"Last page of each visit; pageviews counts visits"`
+	Sources            []Count     `json:"sources" doc:"Referrer sources (Google, news.ycombinator.com, utm_source); direct traffic is not listed"`
+	Countries          []Count     `json:"countries" doc:"ISO country codes from DB-IP Lite (IP Geolocation by DB-IP, https://db-ip.com)"`
+	Browsers           []Count     `json:"browsers"`
+	OS                 []Count     `json:"os"`
+	Devices            []Count     `json:"devices"`
+	UTMSources         []Count     `json:"utmSources"`
+	UTMMediums         []Count     `json:"utmMediums"`
+	Campaigns          []Count     `json:"utmCampaigns"`
+	Source             string      `json:"source" doc:"Where the totals came from: daily rollups (whole days) or raw events (24h)"`
 }
 
 type rangeQuery struct {
@@ -260,6 +262,14 @@ func (m *Module) Overview(ctx context.Context, in rangeQuery, now time.Time) (*O
 		}
 		*dst = c
 	}
+	spec, _ := m.spec(ctx, in.Project)
+	o.ExcludedEvents = spec.ExcludedEvents
+	if spec.Funnel != nil {
+		o.Funnel, err = m.funnelView(ctx, q, label, spec.Funnel.Name, spec.Funnel.Steps)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return o, nil
 }
 
@@ -321,16 +331,18 @@ type EventsView struct {
 
 // Setup tells a person or agent how to add the tracker and track().
 type Setup struct {
-	Project   string   `json:"project"`
-	Enabled   bool     `json:"enabled"`
-	Hosts     []string `json:"hosts" doc:"App hosts whose pageviews are counted from the edge (no script needed)"`
-	ScriptURL string   `json:"scriptUrl"`
-	Snippet   string   `json:"snippet" doc:"Optional: add to pages for SPA navigations, custom events, outbound clicks and downloads"`
-	Track     string   `json:"track" doc:"Server-side custom events"`
-	Browser   string   `json:"browser" doc:"Browser-side custom events (with the snippet)"`
-	Vitals    string   `json:"vitals" doc:"Web Vitals from a Next.js app: render this once in the root layout"`
-	Env       []string `json:"env" doc:"Env vars apps of this project receive"`
-	Privacy   string   `json:"privacy"`
+	Project       string   `json:"project"`
+	Enabled       bool     `json:"enabled"`
+	Hosts         []string `json:"hosts" doc:"App hosts whose pageviews are counted from the edge (no script needed)"`
+	ScriptURL     string   `json:"scriptUrl"`
+	Snippet       string   `json:"snippet" doc:"Optional: add to pages for SPA navigations, custom events, outbound clicks and downloads"`
+	Track         string   `json:"track" doc:"Server-side custom events"`
+	Browser       string   `json:"browser" doc:"Browser-side custom events (with the snippet)"`
+	Click         string   `json:"click" doc:"Optional script click tag. Use a fixed event name, never visitor input."`
+	FunnelExample string   `json:"funnelExample" doc:"Example primary funnel. Merge just the funnel field into services.analytics and keep existing settings. Test steps with analytics funnel first."`
+	Vitals        string   `json:"vitals" doc:"Web Vitals from a Next.js app: render this once in the root layout"`
+	Env           []string `json:"env" doc:"Env vars apps of this project receive"`
+	Privacy       string   `json:"privacy"`
 }
 
 // RegisterAPI adds the analytics operations.
@@ -338,10 +350,13 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 	m.registerPrivacyAPI(a)
 	m.registerRevenueAPI(a)
 	m.registerBoxAPI(a)
+	m.registerFunnelAPI(a)
+	m.registerNextAPI(a)
 	huma.Register(a, api.Untrusted(api.Op("analytics-overview", http.MethodGet, "/v1/analytics/overview", "analytics overview", api.RiskRead,
 		"Show web analytics",
 		"Visitors, pageviews, sessions, bounce rate, visit duration and custom events for a project or one app over a period, "+
 			"with the previous period for comparison (totals and a timeseries), a timeseries by hour or day and top pages, entry and exit pages, sources, countries, browsers, OS, devices and UTM tags. "+
+			"Includes the primary funnel when configured. Use analytics next to see the next page or action and analytics funnel to check a particular sequence. "+
 			"Filters (page, entry, exit, source, utmSource, utmMedium, utmCampaign, country, browser, os, device) narrow everything to the visits that match; combine them freely. "+
 			"Bots and visitors whose browser sends Global Privacy Control are excluded. Cookieless: visitors are unique per day."+untrusted, "analytics")),
 		api.Wrap(func(ctx context.Context, in *rangeQuery) (*struct{ Body *Overview }, error) {
@@ -432,7 +447,7 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 
 	huma.Register(a, api.Op("analytics-setup", http.MethodGet, "/v1/analytics/setup", "analytics setup", api.RiskRead,
 		"Show how to add analytics",
-		"Whether analytics is on for the project, which hosts are counted automatically, and the script tag and track() calls for more.", "analytics"),
+		"See automatic page tracking, optional click tags, browser and server events and how to define a primary funnel. Choose the last step to match a verified outcome.", "analytics"),
 		api.Wrap(func(ctx context.Context, in *struct {
 			Project string `query:"project" required:"true" doc:"Project"`
 		}) (*struct{ Body Setup }, error) {
@@ -446,14 +461,15 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 				hosts = []string{}
 			}
 			s := Setup{Project: in.Project, Enabled: on, Hosts: hosts, ScriptURL: ScriptURL(m.p),
-				Snippet: `<script defer src="` + ScriptURL(m.p) + `"></script>`,
-				Track:   `import { track } from "@shiptiffin/sdk/analytics"; await track("Signup", { plan: "pro" }, { request })`,
-				Browser: `tiffin.track("Signup", { plan: "pro" })`,
-				Vitals:  `import { WebVitals } from "@shiptiffin/sdk/next/vitals"; <WebVitals />`,
-				Env:     []string{"TIFFIN_ANALYTICS_URL", "TIFFIN_ANALYTICS_KEY", "TIFFIN_ANALYTICS_SCRIPT"},
-				Privacy: "No cookies or storage on the visitor's device. Visitors are a daily-salted hash of project, IP address and browser; the IP address and browser string are never stored, and each day's salt is deleted after 48 hours. " +
-					"Query strings are dropped except utm_* and ref, email addresses in paths become [email], and referrers keep only the site. Countries, never cities. " +
-					"Browsers that send Global Privacy Control are not counted. Everything stays on this box."}
+				Snippet:       `<script defer src="` + ScriptURL(m.p) + `"></script>`,
+				Track:         `import { track } from "@shiptiffin/sdk/analytics"; await track("Signup", { plan: "pro" }, { request })`,
+				Browser:       `tiffin.track("Signup", { plan: "pro" })`,
+				Click:         `<button type="button" data-tiffin-event="signup_clicked">Sign up</button>`,
+				FunnelExample: `funnel: { name: "Signups", steps: ["page:/pricing", "signup_clicked", "Signup"] }`,
+				Vitals:        `import { WebVitals } from "@shiptiffin/sdk/next/vitals"; <WebVitals />`,
+				Env:           []string{"TIFFIN_ANALYTICS_URL", "TIFFIN_ANALYTICS_KEY", "TIFFIN_ANALYTICS_SCRIPT"},
+				Privacy: "Basic analytics uses no cookies or browser storage. Visits are counted on this box. Raw IP addresses and browser strings are discarded. Global Privacy Control is respected. " +
+					"Funnels reuse recorded pages and events. Keep personal information out of event names and properties. See analytics privacy for your project's attribution and cookie settings."}
 			if !on {
 				s.Env = []string{}
 			}

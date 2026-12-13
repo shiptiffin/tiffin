@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { api, ApiError, isProblem, type ApplyResult } from "@/api/client";
 import { mod2 } from "@/api/modules";
@@ -116,6 +117,8 @@ export function AttributionView({ project, onRevenue }: { project: string; onRev
       <p className="state-sentence max-w-[40rem] text-ink">Marketing attribution is on.</p>
       <p className="mt-1.5 max-w-[40rem] text-[0.875rem] text-ink-3">Sources and campaigns are kept with each sign-up. Visitors whose browser sends Global Privacy Control are left out.</p>
 
+      <FunnelLink project={project} campaigns={live.campaigns} />
+
       <div className="mt-8 grid items-start gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-8">
           <section aria-labelledby="attr-settings">
@@ -204,6 +207,18 @@ function Setting({ id, title, line, children }: { id: string; title: string; lin
   );
 }
 
+function FunnelLink({ project, campaigns }: { project: string; campaigns?: boolean }) {
+  return (
+    <p className="mt-3 max-w-[44rem] text-[0.84375rem] text-ink-2">
+      <Link to="/projects/$project/analytics" params={{ project }} search={{ funnel: "build" }} hash="events"
+        className="font-[550] text-brass-ink underline decoration-brass/40 underline-offset-[3px] hover:decoration-brass">
+        Build a funnel
+      </Link>{" "}
+      to see where visits drop off using existing page views and events.{campaigns && " Filter by campaign to compare traffic sources."}
+    </p>
+  );
+}
+
 /** Attribution off: what it does, in a sentence and three facts, and Turn on. */
 function Off({ project, writer, onTurnOn, children }: { project: string; writer: boolean; onTurnOn: () => void; children: ReactNode }) {
   const facts = [
@@ -232,6 +247,7 @@ function Off({ project, writer, onTurnOn, children }: { project: string; writer:
         )}
         <p className="text-[0.8125rem] text-ink-3">Off for {project}. Basic analytics needs no cookies and keeps nothing about people.</p>
       </div>
+      <FunnelLink project={project} />
       {children}
     </div>
   );

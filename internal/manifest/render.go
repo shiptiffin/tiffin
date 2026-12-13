@@ -431,6 +431,15 @@ func servicesNode(s Services) *node {
 			}
 			p.set("attribution", q)
 		}
+		if len(a.ExcludedEvents) > 0 {
+			p.set("excludedEvents", strs(a.ExcludedEvents))
+		}
+		if f := a.Funnel; f != nil {
+			q := obj()
+			q.set("name", str(f.Name))
+			q.set("steps", strs(f.Steps))
+			p.set("funnel", q)
+		}
 		setUnlessEmpty(n, "analytics", p)
 	}
 	return n
