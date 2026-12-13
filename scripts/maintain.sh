@@ -116,14 +116,16 @@ if [ "$BOXPASS" = 1 ]; then
   tf() { bin/tiffin "$@"; }
 
   step "box: Ubuntu updates"
-  # Everything pending except PGDG: Postgres minors go through Tiffin's own
-  # maintenance window, which restarts Postgres safely.
+  # Everything pending except PGDG (Postgres minors go through Tiffin's own
+  # maintenance window, which restarts Postgres safely) and CrowdSec (pinned
+  # in internal/mod/protect/crowdsec.go; bump the pin instead, or the next
+  # tiffin up refuses to downgrade it).
   # sudo: a box reached as a sudo user (ssh boxes such as oregon) rather than root.
   if "${SSH[@]}" 'sudo -n bash -s' <<'EOF'
 set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-pkgs=$(apt list --upgradable 2>/dev/null | awk -F/ 'NR>1 && $2 !~ /pgdg/ {print $1}')
+pkgs=$(apt list --upgradable 2>/dev/null | awk -F/ 'NR>1 && $2 !~ /pgdg/ && $1 != "crowdsec" {print $1}')
 if [ -n "$pkgs" ]; then
   echo "$pkgs" | tr '\n' ' '; echo
   apt-get install -y -qq --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold $pkgs >/dev/null
