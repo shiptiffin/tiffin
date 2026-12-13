@@ -2,8 +2,10 @@ package cloud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strings"
 
 	"github.com/shiptiffin/tiffin/internal/dnskit"
@@ -15,9 +17,11 @@ import (
 //	<name>.shiptiffin.app      the box's domain
 //	*.<name>.shiptiffin.app    dashboard.<name>…, <project>.<name>…, previews
 //
-// They are "DNS only" records: the box serves HTTPS itself and gets a
-// certificate for each name it serves over HTTP-01, so it never holds a DNS
-// credential. The zone's token lives only in the control plane's secrets.
+// They are "DNS only" records: the box serves HTTPS itself. It gets one
+// wildcard certificate for *.<name>.shiptiffin.app over DNS-01: the box asks
+// (POST /api/box/acme) and this worker publishes the answer at
+// _acme-challenge.<name>.shiptiffin.app (SetChallenge). The box never holds a
+// DNS credential: the zone's token lives only in the control plane's secrets.
 type DNS struct {
 	P    dnskit.Provider
 	Zone string // "shiptiffin.app"
@@ -78,4 +82,38 @@ func (d DNS) Remove(ctx context.Context, name string) error {
 		recs = append(recs, dnskit.Record{Name: h, Type: "A"}, dnskit.Record{Name: h, Type: "AAAA"})
 	}
 	return dnskit.DeleteRecords(ctx, d.P, d.Zone, recs)
+}
+
+// ChallengeName is where a box's ACME DNS-01 answers go. One name answers
+// for both <name>.shiptiffin.app and *.<name>.shiptiffin.app.
+func (d DNS) ChallengeName(name string) string { return "_acme-challenge." + d.Domain(name) }
+
+var challengeValue = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+// ValidChallenge reports whether v looks like a DNS-01 answer: the
+// base64url of a SHA-256 digest, nothing else.
+func ValidChallenge(v string) bool { return challengeValue.MatchString(v) }
+
+// SetChallenge publishes a DNS-01 answer for the box, beside any other
+// answer already there. The record's name comes from the box's name alone.
+func (d DNS) SetChallenge(ctx context.Context, name, value string) error {
+	if err := ValidName(name); err != nil {
+		return fmt.Errorf("box name %q: %w", name, err)
+	}
+	if !ValidChallenge(value) {
+		return errors.New("not a DNS-01 answer")
+	}
+	return dnskit.AddRecords(ctx, d.P, d.Zone, []dnskit.Record{{Name: d.ChallengeName(name), Type: "TXT", Value: value, TTL: 60}})
+}
+
+// RemoveChallenge deletes one DNS-01 answer of the box; other answers stay.
+func (d DNS) RemoveChallenge(ctx context.Context, name, value string) error {
+	if err := ValidName(name); err != nil && !strings.Contains(err.Error(), "reserved") {
+		return fmt.Errorf("box name %q: %w", name, err)
+	}
+	if !ValidChallenge(value) {
+		return nil
+	}
+	_, err := dnskit.DeleteValues(ctx, d.P, d.Zone, []dnskit.Record{{Name: d.ChallengeName(name), Type: "TXT", Value: value}})
+	return err
 }

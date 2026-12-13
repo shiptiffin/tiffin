@@ -794,3 +794,59 @@ func TestPageURL(t *testing.T) {
 		t.Fatalf("space %v", pb)
 	}
 }
+
+// Google's front end answers some servers' IPv6 addresses with an HTML 403
+// page. The call is made again over IPv4, and later calls go there first.
+func TestGoogleRefusesAnAddress(t *testing.T) {
+	var first, v4 int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Test-IPv4") == "" {
+			first++
+			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("<!DOCTYPE html><title>Error 403 (Forbidden)!!1</title>"))
+			return
+		}
+		v4++
+		if r.Method == http.MethodPost {
+			b, _ := io.ReadAll(r.Body)
+			if string(b) != `{"a":1}` {
+				t.Errorf("the second try lost its body: %q", b)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	g := &gclient{http: srv.Client(), http4: &http.Client{Transport: headerRT{"X-Test-IPv4", "1"}}, base: srv.URL, token: "t", expires: time.Now().Add(time.Hour)}
+	var out struct{ OK bool }
+	if err := g.call(context.Background(), http.MethodPost, searchAPI+"/sites", map[string]int{"a": 1}, &out); err != nil || !out.OK {
+		t.Fatalf("call = %v, %+v; want the IPv4 answer", err, out)
+	}
+	if err := g.call(context.Background(), http.MethodGet, searchAPI+"/sites", nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if first != 1 || v4 != 2 {
+		t.Fatalf("refused %d, IPv4 %d; want one refusal, then IPv4 only", first, v4)
+	}
+
+	// Refused over IPv4 too: said plainly, not as an API that is off.
+	g = &gclient{http: srv.Client(), http4: srv.Client(), base: srv.URL, token: "t", expires: time.Now().Add(time.Hour)}
+	err := g.call(context.Background(), http.MethodGet, searchAPI+"/sites", nil, nil)
+	var ge *GoogleError
+	if !errors.As(err, &ge) || ge.Status != 403 || !strings.HasPrefix(ge.Message, addressRefused) {
+		t.Fatalf("err = %v, want the address refusal", err)
+	}
+	if msg := apiOff(err, "Google Search Console API", "searchconsole.googleapis.com", "123").Error(); strings.Contains(msg, "is off") || !strings.Contains(msg, "address") {
+		t.Fatalf("apiOff = %q", msg)
+	}
+}
+
+// headerRT adds one header to every request.
+type headerRT [2]string
+
+func (h headerRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set(h[0], h[1])
+	return http.DefaultTransport.RoundTrip(r)
+}

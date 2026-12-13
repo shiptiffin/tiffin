@@ -2,18 +2,19 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Link from "next/link";
 import { ENTITY, jsonLd, pageMeta } from "@/lib/meta";
-import { regionalServers, regionalTotals } from "@/lib/regional-pricing";
+import { regionalServers } from "@/lib/regional-pricing";
 import { AgentSetup } from "./agent-setup";
 import { Art } from "./art";
 import { WatchDeploy } from "./watch-deploy";
 import { HeroTin } from "./hero-tin";
 import { Compare } from "./compare";
 import { Pricing } from "./pricing";
+import { AnyCloud, Ways } from "./ways";
 
 export const metadata = pageMeta({
-  title: "ShipTiffin: host all your apps on your own Hetzner server",
+  title: "ShipTiffin: host all your apps on one server you own",
   description:
-    "Run your apps on one server in your Hetzner account, with Postgres, auth, jobs and backups. Watch a deployment and compare managed pricing in the EU and US.",
+    "Run all your apps on one server you own, at any provider, with Postgres, auth, jobs and backups. Try it free on a Mac, or have it managed for $19 a month.",
   path: "/",
   absoluteTitle: true,
 });
@@ -36,7 +37,7 @@ function BoxDrawing() {
       </svg>
       <div className="tin-lid">
         <span className="tin-lid-name">Your box</span>
-        <span className="tin-lid-note">your server, your Hetzner account</span>
+        <span className="tin-lid-note">your server, your account</span>
       </div>
       <ol className="tin-tiers">
         {TIERS.map((t) => (
@@ -54,8 +55,7 @@ function BoxDrawing() {
         <li className="tier tier-room">Room for the next one</li>
       </ol>
       <figcaption id="tin-caption" className="tin-caption">
-        Each project is a tier with the limit you give it. One that hits its limit is held there; the rest keep
-        running.
+        Projects share spare capacity. Set a budget for each busy app and check Usage to see when it reaches its limit.
       </figcaption>
     </figure>
   );
@@ -64,7 +64,7 @@ function BoxDrawing() {
 /* What's in the box: the plain name, then what it is underneath. */
 const PARTS = [
   ["Apps", "Next.js first, Hono, FastAPI and more", "Deploy from GitHub or with git push. Every deploy keeps its own address, and rolling back takes one step."],
-  ["Previews", "One per pull request", "Each pull request gets its own address and its own copy of the database."],
+  ["Previews", "Opt in for trusted branches", "Each preview gets its own address and a database branch by default."],
   ["Database", "Postgres 18", "One for each project, behind a connection pooler, with branches made in milliseconds."],
   ["KV", "Redis-compatible", "For caches, sessions, rate limits and counters."],
   ["Files", "S3-compatible", "Private or public buckets, with image resizing."],
@@ -91,20 +91,20 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     a: (
       <p>
         Two bills. ShipTiffin is $19 a month per box ($12 for our first 100 customers, locked for 24 months). Your
-        server is billed directly by Hetzner. Our smallest listed configurations cost {regionalServers} before tax,
-        including IPv4 and a 40 GB data volume. Our fee
-        never changes with traffic: there are no usage charges, seats or per-project fees from us. Hetzner&rsquo;s
-        price includes 20 TB of traffic a month in Europe (at least 1 TB in the US); past that, Hetzner charges
-        for the extra.
+        server is billed by its provider, whichever one you use. At Hetzner, the smallest configurations we list cost{" "}
+        {regionalServers} before tax, including IPv4 and a 40 GB data volume. Our fee never changes with traffic: there
+        are no usage charges, seats or per-project fees from us. Traffic past what your provider&rsquo;s price includes
+        is on their bill.
       </p>
     ),
   },
   {
-    q: "Do I need a Hetzner account?",
+    q: "Which servers work?",
     a: (
       <p>
-        Yes. Sign-up asks for an API key from a Hetzner Cloud project, and your server lives in that account. If
-        you don&rsquo;t have one yet, making one takes a few minutes at hetzner.com.
+        Any Ubuntu 26.04 or 24.04 server with a public IPv4 address, at any provider. Bring one you already have and
+        run one command on your computer: we never get a login to it. No server yet? Paste an API key from a Hetzner
+        Cloud project and we make one there for you.
       </p>
     ),
   },
@@ -112,7 +112,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "What happens if I stop paying ShipTiffin?",
     a: (
       <p>
-        Your server and your apps keep running in your Hetzner account. Updates and the managed extras stop:
+        Your server and your apps keep running in your own account. Updates and the managed extras stop:
         monitoring, backup copies off the server, resizing from your account, and support. Your shiptiffin.app address keeps working for 30 days, with
         an email when that starts, a week before it goes and when it goes, so you can point your own domain at
         the box. Your data was always on your server, in standard formats.
@@ -134,10 +134,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "What happens when one project gets busy?",
     a: (
       <p>
-        Without a limit, it grows into what the box has free, and slows down rather than failing when the box is
-        busy. With a limit, it&rsquo;s held at it: its apps, database, cache and builds. Either way the other
-        projects keep running, the bills stay the same, and the project&rsquo;s Usage page shows when a limit held
-        it back. When the box itself is full, move to a bigger server in a click.
+        Projects can use spare capacity. Set CPU and memory budgets for busy projects and check Usage to see what reached a limit. The disk and network are shared, so heavy use can slow other apps. Our fee stays flat. Your provider can charge for extra capacity or bandwidth.
       </p>
     ),
   },
@@ -145,9 +142,9 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "Is there a free plan or a trial?",
     a: (
       <p>
-        Not for the managed service. Instead there&rsquo;s a 14-day money-back guarantee on what you pay us. Your
-        server is yours either way: if you change your mind, delete it in Hetzner and Hetzner stops billing. Or run
-        it yourself for free: it&rsquo;s open source.
+        Yes, on your own Mac. <code>tiffin try</code> runs a full box in a Linux VM with a starter site on it, with no
+        account, card or server. The managed service has a 14-day money-back guarantee on what you pay us, and the
+        server is yours either way. You can also run it yourself on a server for free: it&rsquo;s open source.
       </p>
     ),
   },
@@ -157,7 +154,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
       <p>
         Yes. The software on every box is on{" "}
         <a href="https://github.com/shiptiffin/tiffin">GitHub</a> under the AGPL-3.0 licence, and the SDK your apps
-        use is Apache-2.0. You can run it yourself on Hetzner or any Ubuntu server for free; paying us gets you a box
+        use is Apache-2.0. You can run it yourself on any Ubuntu server for free; paying us gets you a box
         we set up, update, monitor and back up for you.
       </p>
     ),
@@ -233,7 +230,7 @@ const LD = [
 
 /* Plain facts under the hero, each true today. */
 const PROOF = [
-  ["About 5 minutes", "from a Hetzner key to a working box"],
+  ["About 5 minutes", "from sign-up to a working box"],
   ["12 parts", "every app needs, on one server"],
   ["7 days", "of database history, restorable to the second"],
   ["AGPL-3.0", "open source; run it yourself for free"],
@@ -241,8 +238,8 @@ const PROOF = [
 
 /* The trust story, short. The long version is /security. Keep each line true to the sign-up flow. */
 const YOURS_POINTS = [
-  ["Your Hetzner account", "The server is yours and Hetzner bills you for it. Cancel us and it keeps running."],
-  ["A key we use once", "We build the server with your key, then forget it. Every call we made is listed in your account."],
+  ["Your server, any provider", "It runs in your account and your provider bills you for it. Cancel us and it keeps running."],
+  ["No way in for us", "On a server you bring, we never get a login. When we make one at Hetzner, we use your key once, forget it, and list every call we made."],
   ["Open source", "The software on every box is on GitHub under AGPL-3.0. Read it, change it, run it yourself."],
   ["A door out", "Export any project to one file with its code, data and files. Postgres, S3, Redis and SMTP move anywhere."],
 ] as const;
@@ -267,8 +264,8 @@ const PROMPT = readFileSync(join(process.cwd(), "public", "agent-setup.md"), "ut
 /* What the agent stops and asks for, from the prompt's [Me] steps. */
 const YOURS = [
   ["Your account", "Sign in with your email, Google or GitHub."],
-  ["Your Hetzner key", "Paste it into the setup page to see available servers."],
-  ["Your server and payment", "Choose a size and location, review both bills, then pay."],
+  ["Your server", "One you already have at any provider, or a Hetzner key for a new one."],
+  ["Your payment", "Review both bills, then pay."],
   ["A passkey", "It lives on your device."],
   ["The agent's key", "Create it in your dashboard and configure it locally in your agent."],
 ] as const;
@@ -281,21 +278,25 @@ export default function Home() {
         <div className="wrap bb-inner">
           <div className="bb-copy">
             <h1 id="bb-title" className="bb-title">
-              Deploy your apps on one <span className="hero-mark">Hetzner</span> server.
+              Ship your next app on a server <span className="hero-mark">you own</span>.
             </h1>
             <p className="bb-lede">
-              Push from GitHub. Give each project its own Postgres database and resource budget.
-              ShipTiffin manages the server in your Hetzner account.
+              Push from GitHub. Get Postgres, sign-in, jobs and analytics in one dashboard.
+              We handle updates, monitoring and encrypted backups for $19 a month per server, plus your provider’s bill.
             </p>
             <div className="actions bb-actions">
               <Link className="btn btn-primary" href="/start">
                 Set up a managed server
               </Link>
+              <Link className="btn btn-quiet" href="#ways">Try free on Mac</Link>
               <WatchDeploy />
             </div>
             <p className="bb-fine">
-              With a 4 GB server, the standard plan costs {regionalTotals} before tax.{" "}
-              <Link href="/pricing#servers">See server sizes</Link> or <Link href="/open-source">self-host for free</Link>.
+              Bring Ubuntu or create a server at Hetzner.{" "}
+              <Link href="/pricing#servers">Compare total costs</Link> or <Link href="/open-source">self-host for free</Link>.
+            </p>
+            <p className="bb-evidence">
+              <Link href="/guides/how-many-apps-on-an-8gb-vps">How we fit 35 projects on 8 GB · 23 running containers</Link>
             </p>
           </div>
           <div className="bb-stage">
@@ -303,6 +304,8 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+      <Ways />
 
       <section id="deploy-demo" className="band" aria-labelledby="portfolio-title">
         <div className="wrap deploy-demo-grid">
@@ -350,6 +353,8 @@ export default function Home() {
           </dl>
         </div>
       </section>
+
+      <AnyCloud />
 
       <Compare />
 
@@ -424,17 +429,18 @@ export default function Home() {
             </h2>
             <ol className="steps">
               <li>
-                <h3>Paste a Hetzner key.</h3>
+                <h3>Bring a server, or get a new one.</h3>
                 <p>
-                  Sign in, then paste an API key from a dedicated Hetzner Cloud project. Pick a server size and
-                  location, review the price, and pay.
+                  Sign in and name your box. Use any Ubuntu server you already have, at any provider, or paste a
+                  Hetzner key and pick a size for a new one. Review the price and pay.
                 </p>
               </li>
               <li>
-                <h3>We set up your box in about 5 minutes.</h3>
+                <h3>Your box is ready in about 5 minutes.</h3>
                 <p>
-                  The server, its disk and firewall in your account, with every part installed. You get a dashboard
-                  and a free <code>yourname.shiptiffin.app</code> address.
+                  On your own server you run one command. At Hetzner we make the server, its disk and its firewall
+                  in your account. Either way every part is installed, and you get a dashboard and a free{" "}
+                  <code>yourname.shiptiffin.app</code> address.
                 </p>
               </li>
               <li>
@@ -495,7 +501,7 @@ export default function Home() {
               Your server, your key, your code.
             </h2>
             <p className="section-sub">
-              ShipTiffin builds the box in your Hetzner account and then gets out of the way. Everything on it is
+              ShipTiffin sets up the box on your server and then gets out of the way. Everything on it is
               open source and made of standard parts, so you can always leave.
             </p>
           </div>
@@ -570,7 +576,7 @@ export default function Home() {
               All your apps on one box, in about 5 minutes.
             </h2>
             <p className="section-sub">
-              $19 a month plus your Hetzner server. The first 100 customers pay $12, locked for 24 months.
+              $19 a month plus your server, at any provider. The first 100 customers pay $12, locked for 24 months.
             </p>
           </div>
           <div className="actions">

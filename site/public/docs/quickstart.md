@@ -5,7 +5,22 @@ A box is one Linux server you own, with Tiffin and every service on it.
 
 ## 1. Get a box
 
-Pick one way. All three give you the same box.
+Pick one way. To try Tiffin first, use this computer: a box on a server is for real apps.
+
+### On this computer, to try it (free)
+
+Install `minisign` first (`brew install minisign` on macOS or your Linux package manager). [Inspect the installer](https://shiptiffin.com/install.sh) and compare its public key with [the release keys](https://github.com/shiptiffin/tiffin/blob/main/internal/release/keys.go) from a trusted checkout. The installer requires a valid signature and matching SHA-256.
+
+```bash
+curl -fsSL https://shiptiffin.com/install.sh | sh
+tiffin try
+```
+
+`tiffin try` starts a box in a Lima VM on your Mac, trusts its certificate, deploys a
+starter site to `https://hello-tiffin.tiffin.localhost:8443` and opens the dashboard. It
+asks before installing Lima with Homebrew. Run it again to reuse the box and the project.
+The box is for trying Tiffin. Custom domains do not work on it. When the project is ready
+for a server, move it to one. [Try it on your Mac](https://shiptiffin.com/docs/local.md) has every step.
 
 ### Managed (recommended)
 
@@ -18,6 +33,16 @@ Pick one way. All three give you the same box.
    customers, locked for 24 months). Hetzner bills the displayed regional server price
    separately. Pay through Stripe and keep the page open. Setup starts automatically and
    your box is ready at `<name>.shiptiffin.app` in about five minutes.
+
+Already have a server at another provider? On the same page choose **On a server you
+already have**, pick a name and pay, then run the one command the page shows:
+
+```bash
+tiffin go-live root@YOUR_SERVER_IP --name <name> --code <code>
+```
+
+It needs Ubuntu 26.04 or 24.04, a public IPv4 address and ports 80 and 443 open.
+ShipTiffin never gets a login to that server.
 
 The managed service includes updates, monitoring, encrypted off-server backups and support.
 [See EU and US pricing](https://shiptiffin.com/pricing#servers) or
@@ -66,21 +91,12 @@ Until a box has a domain of its own, a self-hosted box answers at
 
 ### A box you made with `tiffin up`
 
-Nothing to do. The computer that ran `tiffin up` remembers the box (in `~/.tiffin`) and
-every `tiffin` command talks to it. Check with `tiffin whoami`. Connect Claude Code:
-
-```bash
-claude mcp add -s user tiffin -- tiffin mcp
-```
-
-`tiffin mcp` uses the box's own agent key, so there is no key to paste. `-s user` makes
-it work in every folder; without it, Claude Code adds the server for the current folder
-only.
+The computer remembers the box. Run `tiffin whoami` in your own terminal to check. For an agent, open Settings → API keys, select a project and use the connection command shown with the key.
 
 ### A managed box, or a box from another computer
 
 Make an API key in the dashboard: **Settings › API keys → Create key**. For your own use,
-pick All projects and Full access (or one project, to keep it narrower). The key is shown
+select a project and choose only the access you need. The key is shown
 once. There is no saved login for a box you didn't make with `tiffin up`: the CLI reads
 the box's address and the key from two environment variables. Then install the CLI
 and point it at the box:
@@ -92,7 +108,7 @@ export TIFFIN_TOKEN=<key>
 tiffin whoami                                               # shows the key's name
 ```
 
-Put the two `export` lines in your shell profile (`~/.zshrc` or `~/.bashrc`) to keep them.
+Keep credentials outside shared shell profiles and agent transcripts.
 
 For your coding agent, make a second key named after it (for example `claude-code`). The
 dialog that shows a new key also shows the Claude Code line for your box:
@@ -104,11 +120,7 @@ claude mcp add -s user --transport http tiffin https://dashboard.<name>.shiptiff
 
 Codex, Cursor and VS Code: see [connecting an agent](https://shiptiffin.com/docs/agent-onboarding.md#connecting-an-agent).
 
-Each agent should have its own key, so History shows who did what. A key with full access
-to all projects can do what you can. Claude Code asks you before it runs anything
-destructive (deleting a database, say) unless you've allowed that tool, and most changes
-can be undone. For an agent that should only touch one project, or only read, make a
-narrower key: `tiffin tokens create --name ci --projects shop --access read`.
+Give each agent a separate key. Start with read and plan, or deploy access for trusted code. Full access across all projects includes box administration. [Check existing keys when upgrading](https://shiptiffin.com/docs/agents.md#api-keys).
 
 ## 3. Ship your first project
 

@@ -656,7 +656,7 @@ func (a *app) serveCmd() *cobra.Command {
 			} else if fresh != "" {
 				fmt.Fprintf(a.io.Err, "\nOwner token (shown once, also saved to %s):\n  %s\n\n"+
 					"Give agents their own API key, never this token, so History shows who did what:\n"+
-					"  TIFFIN_TOKEN=<owner token> tiffin --url %s tokens create --name claude-code --projects all --access full\n"+
+					"  TIFFIN_TOKEN=<owner token> tiffin --url %s tokens create --name claude-code --projects demo --access read --expires-in-days 1\n"+
 					"  claude mcp add --transport http tiffin %s/mcp --header \"Authorization: Bearer <key>\"\n\n",
 					filepath.Join(a.home, ownerTokenFile), fresh, base, base)
 			}
@@ -927,10 +927,8 @@ func (a *app) mcpCmd() *cobra.Command {
 		Use:   "mcp",
 		Short: "Run an MCP server on stdio",
 		Long: "Speaks MCP over stdin/stdout, for agents that launch tools as subprocesses:\n" +
-			"  claude mcp add tiffin -- tiffin mcp\n" +
-			"It talks to the box from `tiffin up` as that box's agent API key: full access to every project,\n" +
-			"recorded in History as an agent, never the owner. TIFFIN_URL and TIFFIN_TOKEN point it at another\n" +
-			"box or key (a box in --home gets its own local agent key, also with full access to every project).\n" +
+			"Create a project key in Settings → API keys and use the connection command there.\n" +
+			"TIFFIN_TOKEN is required. Set TIFFIN_URL for another box.\n" +
 			"History labels each change with TIFFIN_SESSION if set (else mcp:stdio-<random>) and TIFFIN_MODEL.\n" +
 			"--tools core (the default) lists the ~40 most-used tools plus run, which calls any other operation by name;\n" +
 			"--tools all lists every operation as its own tool.",
@@ -944,6 +942,9 @@ func (a *app) mcpCmd() *cobra.Command {
 			spec := api.New(api.Deps{Version: version.Version})
 			var h http.Handler
 			token := a.token
+			if token == "" {
+				return agentKeyRequired()
+			}
 			_, bx := a.currentBox()
 			switch {
 			case a.url != "":
@@ -963,9 +964,6 @@ func (a *app) mcpCmd() *cobra.Command {
 					return err
 				}
 				h = proxyTo(u, tr)
-				if token == "" {
-					token = bx.AgentToken
-				}
 			default:
 				b, _, err := openBox(ctx, a.home)
 				if err != nil {
@@ -973,24 +971,8 @@ func (a *app) mcpCmd() *cobra.Command {
 				}
 				defer b.Close()
 				h = b.api.Handler()
-				if token == "" {
-					// Agents never get the owner token implicitly: they get a
-					// local agent key (full access to every project, recorded as an agent).
-					t, err := b.agentToken(ctx)
-					if err != nil {
-						return err
-					}
-					token = t
-				}
-			}
-			if token == "" {
-				return &exitError{ExitAuth, "no token: set TIFFIN_TOKEN"}
 			}
 			srv := tmcp.NewServer(spec, h, version.Version, tmcp.Static(token), group)
-			if a.url == "" && bx != nil && !a.homeExplicit && a.token == "" {
-				name, _ := a.currentBox()
-				a.addMoveTool(srv, name, bx) // a move spans two of the CLI's boxes
-			}
 			return srv.Run(ctx, &sdk.StdioTransport{})
 		},
 	}

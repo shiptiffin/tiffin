@@ -48,6 +48,8 @@ export type BoxView = {
   signin: "held" | "asked" | "expired" | null;
   signinUntil: string;
   serverType: string | null;
+  /** A server the customer already had (tiffin go-live): we can't resize or delete it, and they hold its SSH. */
+  own: boolean;
   /** "$12 a month" while a subscription runs; null once it ended. */
   price: string | null;
   sizes: string[];
@@ -169,7 +171,7 @@ export function BoxActions({ box }: { box: BoxView }) {
   const canResize = running && box.active && box.sizes.length > 0;
   const canCancel = box.hasSubscription && box.active && managed;
   // A server we can delete: set up, or a setup that stopped part way.
-  const canDelete = Boolean(box.name) && (running || box.status === "cert_pending" || box.status === "failed");
+  const canDelete = !box.own && Boolean(box.name) && (running || box.status === "cert_pending" || box.status === "failed");
   const name = box.name ?? "";
   const addr = box.domain ?? "its address";
 
@@ -276,7 +278,7 @@ export function BoxActions({ box }: { box: BoxView }) {
         <p className="cp-dialog-text">
           We drop the sign-in link we hold and never ask your box for another, so Open dashboard takes you to the box&rsquo;s own sign-in page. Sign in there
           with your passkey. Without one, run <code>{`ssh root@${addr} tiffin login`}</code> on a computer with your SSH key, or{" "}
-          <code>tiffin login</code> in the server&rsquo;s console at Hetzner, and open the link it prints.
+          <code>tiffin login</code> in the server&rsquo;s console at {box.own ? "your provider" : "Hetzner"}, and open the link it prints.
         </p>
         <Status msg={msg} />
         <DialogButtons busy={busy} onBack={close}>
@@ -378,7 +380,9 @@ function CancelDialog({
   const keep = (
     <ul className="cp-dialog-list">
       <li>The subscription ends on {end}. Until then nothing changes.</li>
-      <li>After that, the server and apps keep running in your Hetzner account. Updates, monitoring and off-site backups stop.</li>
+      <li>
+        After that, the server and apps keep running {box.own ? "at your provider" : "in your Hetzner account"}. Updates, monitoring and off-site backups stop.
+      </li>
       <li>{addr} goes 30 days later.</li>
       <li>You can undo this until {end}.</li>
     </ul>
@@ -419,7 +423,7 @@ function CancelDialog({
               <input type="radio" name={`${id}-choice`} value="delete" checked={choice === "delete"} onChange={() => setChoice("delete")} />
               <b>Delete the server</b>
               <ul className="cp-dialog-list">
-                <li>The server is deleted now, with its data unless you choose to keep it, and {box.domain ?? "its address"} is removed.</li>
+                <li>The server and {box.domain ?? "its address"} are removed. You keep the data volume unless you choose to delete it.</li>
                 <li>The subscription ends now. The month already paid isn&rsquo;t refunded.</li>
                 <li>Next, you paste a Hetzner token and type the box&rsquo;s name.</li>
               </ul>
@@ -477,13 +481,13 @@ function TypeName({ id, name, value, onChange }: { id: string; name: string; val
   );
 }
 
-function DeleteForm({ name, addr, price, busy, msg, act, onBack }: FormProps) {
+function DeleteForm({ name, addr, price, busy, msg, act, onBack, previous }: FormProps & { previous?: boolean }) {
   const id = useId();
   const [typed, setTyped] = useState("");
   const [token, setToken] = useState("");
-  // Ticked by default: a deleted box's volume would sit in the project, billed, holding data nothing uses.
-  const [data, setData] = useState(true);
-  const ready = typed.trim() === name && tokenOk(token);
+  // A manual retry may never silently change a decision to keep the volume.
+  const [data, setData] = useState(false);
+  const ready = typed.trim() === name && tokenOk(token) && (previous === undefined || data === previous);
   return (
     <form
       className="cp-dialog-form"
@@ -493,22 +497,23 @@ function DeleteForm({ name, addr, price, busy, msg, act, onBack }: FormProps) {
       }}
     >
       <ul className="cp-dialog-list">
-        <li>{addr} is removed first.</li>
+        <li>We check your Hetzner project before removing {addr}.</li>
         <li>
           Then the server and its firewall are deleted: only what carries this box&rsquo;s <span className="cp-mono">shiptiffin-box</span> label.
         </li>
-        <li>The data volume goes too, unless you untick the box below.</li>
+        <li>Hetzner bills you for a kept volume until you delete it there.</li>
       </ul>
       <TokenInput id={`${id}-token`} value={token} onChange={setToken} hint="We delete only with a token you paste now; it is used for this, then forgotten." />
       <label className="cp-check">
-        <input type="checkbox" checked={data} onChange={(e) => setData(e.target.checked)} aria-describedby={`${id}-data`} />
+        <input type="checkbox" disabled={previous === false} checked={data} onChange={(e) => setData(e.target.checked)} aria-describedby={`${id}-data`} />
         <span>
           Also delete the data volume: everything your apps stored. This can&rsquo;t be undone.
           <span className="cp-hint cp-check-note" id={`${id}-data`}>
-            Your data is also kept in off-site backups for 7 days.
+            Save an export and your recovery passphrase before deleting. Any existing managed copies expire seven days after deletion. Recovery requires support.
           </span>
         </span>
       </label>
+      {previous !== undefined && <p role="status">{previous ? "You previously requested data deletion. Confirm it again to retry." : "Your earlier choice to keep the data volume is locked for this retry."}</p>}
       <Money price={price} />
       <TypeName id={`${id}-name`} name={name} value={typed} onChange={setTyped} />
       <Status msg={msg} />
@@ -522,7 +527,7 @@ function DeleteForm({ name, addr, price, busy, msg, act, onBack }: FormProps) {
 }
 
 /** A delete that stopped: paste a key and try again (the address is already gone; the rest picks up where it stopped). */
-export function RetryDelete({ id, name, domain }: { id: string; name: string; domain: string }) {
+export function RetryDelete({ id, name, domain, previous }: { id: string; name: string; domain: string; previous: boolean }) {
   const { msg, setMsg, busy, act } = useAct(id);
   const [open, setOpen] = useState(false);
   const close = () => {
@@ -538,7 +543,7 @@ export function RetryDelete({ id, name, domain }: { id: string; name: string; do
         </button>
       </div>
       <Dialog open={open} onClose={close} title={`Delete ${name}’s server`} busy={busy}>
-        <DeleteForm name={name} addr={domain} price={null} busy={busy} msg={msg} act={act} onBack={close} />
+        <DeleteForm previous={previous} name={name} addr={domain} price={null} busy={busy} msg={msg} act={act} onBack={close} />
       </Dialog>
     </>
   );

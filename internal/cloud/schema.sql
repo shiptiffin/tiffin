@@ -1,12 +1,7 @@
--- ShipTiffin control plane tables, in the website project's Postgres. The
--- provisioner (its own project, which reaches this database with the
--- website's DATABASE_URL as CONTROL_DATABASE_URL) applies this at start; it
--- is safe to run again. The website reads and writes the same tables. The
--- owner can read them in the website project's Database browser.
---
--- Before launch there are no migrations: when a column is missing (tables
--- from an earlier build) the worker refuses to start and says to drop the
--- old cloud_* tables.
+-- ShipTiffin control plane tables in the website project's Postgres.
+-- By default the provisioner applies this schema and worker_views.sql at
+-- startup. In restricted mode the database owner runs tiffin-provisioner
+-- migrate separately before deploying the worker. See cmd/tiffin-provisioner/README.md.
 
 create table if not exists cloud_boxes (
   id text primary key,
@@ -103,6 +98,14 @@ alter table cloud_boxes add column if not exists offsite_purged_at timestamptz;
 alter table cloud_boxes add column if not exists ssh_keys jsonb not null default '[]';
 alter table cloud_boxes add column if not exists host_keys text;
 alter table cloud_boxes add column if not exists ssh_open boolean not null default false;
+alter table cloud_boxes add column if not exists provider text not null default 'hetzner';
+alter table cloud_boxes add column if not exists enroll_hash text;
+alter table cloud_boxes add column if not exists enroll_expires_at timestamptz;
+alter table cloud_boxes add column if not exists enroll_ip text;
+alter table cloud_boxes add column if not exists enroll_config text;
+alter table cloud_boxes drop constraint if exists cloud_boxes_provider_check;
+alter table cloud_boxes add constraint cloud_boxes_provider_check check (provider in ('hetzner', 'own'));
+create unique index if not exists cloud_boxes_enroll_hash on cloud_boxes (enroll_hash) where enroll_hash is not null;
 -- Columns dropped since: a customer's Hetzner token lives only on its job.
 alter table cloud_boxes drop column if exists token_sealed;
 alter table cloud_boxes drop column if exists token_kept_at;
@@ -153,13 +156,17 @@ comment on column cloud_boxes.checkout_attempt is 'The Checkout request being ma
 comment on column cloud_boxes.dns_state is 'none, pending (records are being published, or a publish failed half way: treated as live for removal), live, removed (grace period over, setup failed, released or deleted), parked (no check-in for 72 hours; the next one brings it back) or killed (abuse kill switch; only an admin restores it).';
 comment on column cloud_boxes.ssh_keys is 'The owner''s SSH public keys the setup installed for root (in /etc/ssh/authorized_keys.d/root on the box), read back from the server: [{type, fingerprint, bits?, source, added}]. What the setup left; the owner may change them on the box since (Settings › Server access).';
 comment on column cloud_boxes.host_keys is 'known_hosts lines for <name>.shiptiffin.app and the IPv4: the host keys the setup worker saw on its first connection (trust on first use), recorded during setup.';
+comment on column cloud_boxes.provider is 'hetzner: we made the server in the customer''s Hetzner project (provision). own: a server the customer already had, at any provider, which enrolled itself (enroll): no Hetzner ids, no resize, no delete, and its address is the one it enrolled from.';
+comment on column cloud_boxes.enroll_hash is 'SHA-256 of the one-time code the customer''s server enrolls with (the code itself is shown once on /start and never stored). Cleared at the box''s first check-in.';
+comment on column cloud_boxes.enroll_ip is 'The IPv4 address the enrolling server asked from: the only address an enroll job points the name at.';
+comment on column cloud_boxes.enroll_config is 'The managed settings (with the licence) the enroll job signed, kept until the server has fetched them and checked in once.';
 comment on column cloud_boxes.ssh_open is 'The box''s firewall lets port 22 in from anywhere, for the owner''s keys only: set at setup when keys were installed and sshd takes keys only, or by an open-ssh job.';
 comment on column cloud_boxes.last_heartbeat_at is 'The last check-in that counted: a licence of the current generation, sent from the box''s own address.';
 
 create table if not exists cloud_jobs (
   id bigint generated always as identity primary key,
   box_id text not null references cloud_boxes (id),
-  kind text not null check (kind in ('provision', 'resize', 'delete_server', 'cleanup', 'dns_set', 'dns_remove', 'open-ssh')),
+  kind text not null check (kind in ('provision', 'enroll', 'resize', 'delete_server', 'cleanup', 'dns_set', 'dns_remove', 'open-ssh')),
   status text not null default 'queued' check (status in ('queued', 'running', 'done', 'failed')),
   args jsonb not null default '{}',
   token_sealed text,
@@ -176,12 +183,32 @@ create table if not exists cloud_jobs (
   lease_until timestamptz
 );
 alter table cloud_jobs drop constraint if exists cloud_jobs_kind_check;
-alter table cloud_jobs add constraint cloud_jobs_kind_check check (kind in ('provision', 'resize', 'delete_server', 'cleanup', 'dns_set', 'dns_remove', 'open-ssh'));
+alter table cloud_jobs add constraint cloud_jobs_kind_check check (kind in ('provision', 'enroll', 'resize', 'delete_server', 'cleanup', 'dns_set', 'dns_remove', 'open-ssh'));
 create index if not exists cloud_jobs_queue on cloud_jobs (status, id);
 create index if not exists cloud_jobs_box on cloud_jobs (box_id, created_at desc);
 -- One running job per box: infrastructure work on a box never overlaps.
 create unique index if not exists cloud_jobs_one_running on cloud_jobs (box_id) where status = 'running';
 comment on table cloud_jobs is 'Work for the provisioner. token_sealed holds a customer''s Hetzner token only while its job waits or runs (and never past token_expires_at); it is cleared when the job ends. lease_gen fences a worker that lost its lease; checkpoint records the phases a retry skips; not_before delays a retry. open-ssh opens port 22 on a box''s firewall for the owner''s keys (with a token pasted for it).';
+
+-- DNS-01 answers managed boxes ask us to publish (POST /api/box/acme), so each
+-- box gets one wildcard certificate for *.<name>.shiptiffin.app. The website
+-- writes rows; the provisioner, which alone holds the zone's token, publishes
+-- and removes the TXT records. Not a job: a box asks for its certificate
+-- while its setup job still runs, and jobs of one box never overlap.
+create table if not exists cloud_acme (
+  id bigint generated always as identity primary key,
+  box_id text not null references cloud_boxes (id),
+  generation bigint not null,
+  value text not null check (value ~ '^[A-Za-z0-9_-]{43}$'),
+  state text not null default 'wanted' check (state in ('wanted', 'live', 'failed', 'remove')),
+  error text,
+  claimed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (box_id, value)
+);
+create index if not exists cloud_acme_work on cloud_acme (id) where state in ('wanted', 'remove');
+comment on table cloud_acme is 'ACME DNS-01 answers of managed boxes. value is the TXT value for _acme-challenge.<name>.shiptiffin.app (the name comes from the box row, never from the request). wanted: to publish; live: published; failed: refused or the DNS provider failed (error says why); remove: to delete. The provisioner deletes a row once its record is gone, and removes any answer older than an hour.';
 
 create table if not exists cloud_hetzner_calls (
   id bigint generated always as identity primary key,
@@ -264,3 +291,19 @@ comment on table cloud_billing_log is 'Billing actions we took on our own: a dup
 update cloud_boxes b set status = 'deleted', deleted_at = j.finished_at, data_deleted = coalesce((j.args->>'deleteData')::boolean, false)
 from (select distinct on (box_id) box_id, status, finished_at, args from cloud_jobs where kind = 'delete_server' order by box_id, id desc) j
 where j.box_id = b.id and j.status = 'done' and b.status = 'released';
+
+-- Control plane capability checks and customer-reported backup state.
+create table if not exists cloud_readiness (
+  service text primary key,
+  healthy boolean not null,
+  checked_at timestamptz not null default now()
+);
+alter table cloud_boxes add column if not exists backup_report jsonb;
+
+-- One lease per task across worker revisions and signed fallback timers.
+create table if not exists cloud_schedule (
+  task text primary key check (task in ('monitor', 'outbox')),
+  run_id uuid not null,
+  started_at timestamptz not null,
+  due_at timestamptz not null
+);

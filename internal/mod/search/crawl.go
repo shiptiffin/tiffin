@@ -268,6 +268,21 @@ func (cl *crawlLog) verified(b *bot, ip string) bool {
 	return false
 }
 
+// CrawlerPurpose classifies traffic with the same published network
+// lists as Search. It returns no address or user agent to the dashboard.
+func (m *Module) CrawlerPurpose(userAgent, ip string) string {
+	b := botFor(userAgent)
+	if b == nil {
+		return "unclassified"
+	}
+	m.crawl.mu.Lock()
+	defer m.crawl.mu.Unlock()
+	if !m.crawl.verified(b, ip) {
+		return "unverified"
+	}
+	return b.Purpose
+}
+
 // crawlLine records one access log line when it is a known bot on a
 // findable host.
 func (m *Module) crawlLine(ctx context.Context, line []byte) {
@@ -372,7 +387,8 @@ func (m *Module) track(ctx context.Context, hosts map[string]bool, now time.Time
 	cl.mu.Lock()
 	defer cl.mu.Unlock()
 	cl.tracked = hosts
-	oldest := now.AddDate(0, 0, -crawlDays).Format(time.DateOnly)
+	cutoff := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -crawlDays)
+	oldest := cutoff.Format(time.DateOnly)
 	for host := range cl.recs {
 		if !hosts[host] {
 			delete(cl.recs, host)
@@ -389,6 +405,11 @@ func (m *Module) track(ctx context.Context, hosts map[string]bool, now time.Time
 			for d := range s.Days {
 				if d < oldest {
 					delete(s.Days, d)
+				}
+			}
+			for path, at := range s.Pages {
+				if at.Before(cutoff) {
+					delete(s.Pages, path)
 				}
 			}
 			s.Errs = slices.DeleteFunc(s.Errs, func(e crawlErr) bool { return e.At.UTC().Format(time.DateOnly) < oldest })
@@ -416,8 +437,11 @@ func (m *Module) crawled(ctx context.Context, host string, now time.Time) ([]Cra
 	cl.mu.Lock()
 	defer cl.mu.Unlock()
 	r := cl.load(ctx, m, host)
-	week := now.AddDate(0, 0, -6).Format(time.DateOnly)
-	since := now.Add(-7 * 24 * time.Hour)
+	// Hits and unverified claims are stored by UTC date. Count distinct
+	// pages in the exact same seven dates, including today.
+	today := now.UTC().Truncate(24 * time.Hour)
+	start, end := today.AddDate(0, 0, -6), today.AddDate(0, 0, 1)
+	first, last := start.Format(time.DateOnly), today.Format(time.DateOnly)
 	out := []Crawler{}
 	for _, b := range bots {
 		s := r.Bots[b.Name]
@@ -426,13 +450,13 @@ func (m *Module) crawled(ctx context.Context, host string, now time.Time) ([]Cra
 		}
 		c := Crawler{Bot: b.Name, Operator: b.Operator, Purpose: b.Purpose, LastAt: s.LastAt, LastPath: s.LastPath, LastStatus: s.LastStatus}
 		for d, n := range s.Days {
-			if d >= week {
+			if d >= first && d <= last {
 				c.Hits7d += n.Hits
 				c.Errors7d += n.Errors
 			}
 		}
 		for _, t := range s.Pages {
-			if t.After(since) {
+			if !t.Before(start) && t.Before(end) {
 				c.Pages7d++
 			}
 		}
@@ -445,7 +469,7 @@ func (m *Module) crawled(ctx context.Context, host string, now time.Time) ([]Cra
 	sort.SliceStable(out, func(i, j int) bool { return out[i].LastAt.After(out[j].LastAt) })
 	fakes := 0
 	for d, n := range r.Fakes {
-		if d >= week {
+		if d >= first && d <= last {
 			fakes += n
 		}
 	}

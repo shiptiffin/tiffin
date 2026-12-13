@@ -5,6 +5,7 @@
 // A box being deleted is a live progress card instead (deleting.tsx); a
 // deleted one, a quiet row under "Deleted" (DeletedRow). Pure (no
 // database): the page passes the rows in.
+import { overdueBackup } from "@/lib/cloud/readiness";
 import { renewable } from "@/lib/cloud/actions";
 import { DNS_GRACE_DAYS, ENDED, extrasOn, UNMANAGED } from "@/lib/cloud/billing";
 import type { BoxRow, CallRow, JobRow } from "@/lib/cloud/db";
@@ -42,7 +43,7 @@ function statusPill(b: BoxRow): [string, Tone] {
     case "failed":
       return ["Setup stopped", "bad"];
     case "paid":
-      return ["Waiting for Hetzner", "warn"];
+      return [b.provider === "own" ? "Waiting for your server" : "Waiting for Hetzner", "warn"];
     case "awaiting_payment":
       return ["Not paid", undefined];
     case "deleted":
@@ -117,6 +118,7 @@ function notes(b: BoxRow, job: JobRow | null): Note[] {
 
 /** Where a server is: "Hetzner cx23, Falkenstein (fsn1), 203.0.113.5". */
 function serverWords(b: BoxRow): string {
+  if (b.provider === "own") return `Your own server${b.ipv4 ? `, ${b.ipv4}` : ""}`;
   const city = CITY[b.location ?? ""];
   return `Hetzner ${b.server_type}, ${city ?? b.location}${city ? ` (${b.location})` : ""}${b.ipv4 ? `, ${b.ipv4}` : ""}`;
 }
@@ -224,7 +226,7 @@ export function BoxCard({ b, calls, job, now = new Date(), openAccess = false }:
       <Deleting
         box={{ id: b.id, name: b.name }}
         status={b.status}
-        job={j && { status: j.status, steps: j.steps, error: j.error }}
+        job={j && { deleteData: j.delete_data, status: j.status, steps: j.steps, error: j.error }}
         deletedAt={b.deleted_at?.toISOString() ?? null}
         dataDeleted={b.data_deleted}
       />
@@ -247,16 +249,26 @@ export function BoxCard({ b, calls, job, now = new Date(), openAccess = false }:
     signin: b.status === "active" && !b.handoff_closed_at ? (held ? "held" : b.signin_requested_at ? "asked" : "expired") : null,
     signinUntil: held ? when(b.signin_expires_at) : "",
     serverType: b.server_type,
+    own: b.provider === "own",
     price: b.stripe_subscription_id && !ENDED.has(b.plan_status) && !b.refunded_at ? priceWords(b.founding) : null,
     sizes: RESIZE_TYPES.filter((t) => b.server_type && t !== b.server_type && family(t) === family(b.server_type)),
   };
   const released = b.status === "released";
   const facts: [string, React.ReactNode][] = released ? [] : [["Subscription", planWords(b, now)]];
-  if (b.server_type) facts.push(["Server", serverWords(b)]);
+  if (b.server_type || (b.provider === "own" && b.ipv4)) facts.push(["Server", serverWords(b)]);
   if (b.status === "active" || b.status === "cert_pending") {
     facts.push(["Last check-in", `${when(b.last_heartbeat_at)}${b.last_version ? `, Tiffin ${b.last_version}` : ""}`]);
   }
   const list = notes(b, job);
+  if (b.status === "active") {
+    const r = b.backup_report;
+    const copy = r?.lastCopyAt && when(new Date(r.lastCopyAt));
+    const point = r?.recoveryPointAt && when(new Date(r.recoveryPointAt));
+    facts.push(["Off-site backups", !r ? "No report yet" : r.state === "disabled" ? "Turned off on the box" : r.state === "custom" ? "Your own bucket" : copy ? `Last copy ${copy}` : "Waiting for the first confirmed copy"]);
+    if (point) facts.push(["Recovery point", point]);
+    if (active && overdueBackup(r, b.ready_at, now)) list.push({ tone: "bad", body: "Off-site copy overdue. Open Backups on your box to check the latest attempt." });
+    if (r?.state === "managed" && !r.passphraseSaved) list.push({ tone: "warn", body: "Save the recovery passphrase in Backups. You’ll need it if you lose this server." });
+  }
   return (
     <article className="cp-card cp-box" id={b.id} aria-labelledby={`${b.id}-name`}>
       <header className="cp-box-head">
@@ -302,9 +314,9 @@ export function BoxCard({ b, calls, job, now = new Date(), openAccess = false }:
 
       <BoxActions box={view} />
 
-      {b.name && (b.status === "active" || b.status === "cert_pending") && <ServerAccessFold b={b} name={b.name} open={openAccess} />}
+      {b.provider !== "own" && b.name && (b.status === "active" || b.status === "cert_pending") && <ServerAccessFold b={b} name={b.name} open={openAccess} />}
 
-      <details className="cp-fold">
+      <details className="cp-fold" hidden={b.provider === "own" || undefined}>
         <summary>
           Hetzner activity <span className="cp-count">{calls.length === 200 ? "200+" : calls.length} calls</span>
         </summary>

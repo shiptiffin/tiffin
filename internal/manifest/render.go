@@ -323,7 +323,7 @@ func appNode(name string, a App, implied string) *node {
 		if g.Path != "" {
 			gn.set("path", str(g.Path))
 		}
-		if g.Previews != PreviewsSameRepo {
+		if g.Previews != PreviewsOff {
 			gn.set("previews", str(string(g.Previews)))
 		}
 		n.set("git", gn)
@@ -430,6 +430,15 @@ func servicesNode(s Services) *node {
 				q.set("firstVisitCookie", str(at.FirstVisitCookie))
 			}
 			p.set("attribution", q)
+		}
+		if len(a.ExcludedEvents) > 0 {
+			p.set("excludedEvents", strs(a.ExcludedEvents))
+		}
+		if f := a.Funnel; f != nil {
+			q := obj()
+			q.set("name", str(f.Name))
+			q.set("steps", strs(f.Steps))
+			p.set("funnel", q)
 		}
 		setUnlessEmpty(n, "analytics", p)
 	}

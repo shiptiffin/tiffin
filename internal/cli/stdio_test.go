@@ -2,10 +2,12 @@ package cli
 
 import (
 	"encoding/json"
+	"github.com/shiptiffin/tiffin/internal/tokens"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -20,7 +22,21 @@ func TestStdioMCPBinary(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	cmd := exec.Command(bin, "mcp")
-	cmd.Env = append(os.Environ(), "TIFFIN_HOME="+filepath.Join(t.TempDir(), "box"), "TIFFIN_TOKEN=")
+	home := filepath.Join(t.TempDir(), "box")
+	box, secret, err := openBox(t.Context(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := box.tokens.Authenticate(t.Context(), secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, err := box.tokens.CreateKey(t.Context(), owner, tokens.KeyRequest{Name: "local-agent", Projects: tokens.Projects{"demo"}, Access: tokens.LevelRead, TTL: time.Hour})
+	box.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Env = append(os.Environ(), "TIFFIN_HOME="+home, "TIFFIN_TOKEN="+key, "TIFFIN_URL=")
 	cs, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "1"}, nil).
 		Connect(t.Context(), &sdk.CommandTransport{Command: cmd}, nil)
 	if err != nil {
@@ -37,7 +53,7 @@ func TestStdioMCPBinary(t *testing.T) {
 	var who map[string]any
 	b, _ := json.Marshal(res.StructuredContent)
 	_ = json.Unmarshal(b, &who)
-	if who["kind"] != "agent" || who["name"] != "local-agent" {
+	if who["kind"] != "agent" || who["name"] != "local-agent" || who["access"] != "read" {
 		t.Fatalf("stdio MCP must run as the local agent token, got %v", who)
 	}
 	m := map[string]any{"project": "demo", "services": map[string]any{"postgres": map[string]any{}}}

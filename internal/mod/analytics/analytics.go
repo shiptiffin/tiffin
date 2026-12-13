@@ -28,6 +28,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/change"
 	"github.com/shiptiffin/tiffin/internal/edge"
+	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/analytics/enrich"
 	"github.com/shiptiffin/tiffin/internal/mod/auth"
 	"github.com/shiptiffin/tiffin/internal/mod/backup"
@@ -205,7 +206,9 @@ func (m *Module) applyRetention(ctx context.Context) {
 }
 
 type serviceSpec struct {
-	RetentionDays int `json:"retentionDays"`
+	ExcludedEvents []string                  `json:"excludedEvents,omitempty"`
+	RetentionDays  int                       `json:"retentionDays"`
+	Funnel         *manifest.AnalyticsFunnel `json:"funnel,omitempty"`
 }
 
 func (m *Module) spec(ctx context.Context, project string) (serviceSpec, bool) {

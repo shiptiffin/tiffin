@@ -100,32 +100,8 @@ func readOwnerToken(home string) string {
 	return ""
 }
 
-const agentTokenFile = "agent-token"
-
-// agentToken returns the box's local agent token, minting (or re-minting
-// once expired, revoked or narrower) a 90-day key with full access to all projects.
-func (b *box) agentToken(ctx context.Context) (string, error) {
-	path := filepath.Join(b.home, agentTokenFile)
-	if raw, err := os.ReadFile(path); err == nil {
-		s := strings.TrimSpace(string(raw))
-		// Older versions minted a narrower token; the agent key now has full
-		// access to all projects, so replace it.
-		if p, err := b.tokens.Authenticate(ctx, s); err == nil && p.BoxAdmin() {
-			return s, nil
-		}
-	}
-	owner, err := b.tokens.Authenticate(ctx, readOwnerToken(b.home))
-	if err != nil {
-		return "", fmt.Errorf("cannot mint the local agent key: owner token unavailable (%v); set TIFFIN_TOKEN", err)
-	}
-	secret, _, err := b.tokens.CreateKey(ctx, owner, tokens.KeyRequest{Name: "local-agent", Projects: tokens.Projects{tokens.AllProjects}, Access: tokens.LevelFull, TTL: 90 * 24 * time.Hour})
-	if err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(path, []byte(secret+"\n"), 0o600); err != nil {
-		return "", err
-	}
-	return secret, nil
+func agentKeyRequired() error {
+	return &exitError{ExitAuth, "set TIFFIN_TOKEN to a project API key from Settings → API keys. Start with read and plan access. Revoke unused legacy agent keys there."}
 }
 
 // client talks to the API: in-process for a local box, over HTTP otherwise.
@@ -154,6 +130,9 @@ func (a *app) notes() func(string) {
 func (c *client) roundTripper() http.RoundTripper { return newRetryTransport(c.transport, c.note) }
 
 func (a *app) client(ctx context.Context) (*client, error) {
+	if a.agentRun() && a.token == "" {
+		return nil, agentKeyRequired()
+	}
 	if a.url != "" {
 		u, err := url.Parse(a.url)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -173,11 +152,6 @@ func (a *app) client(ctx context.Context) (*client, error) {
 				return nil, err
 			}
 			tok := orDefault(a.token, bx.Token)
-			if a.token == "" && bx.AgentToken != "" && a.agentRun() {
-				// An agent's shell acts as the box's agent key, as `tiffin mcp` does,
-				// so History shows the agent rather than the owner.
-				tok = bx.AgentToken
-			}
 			return &client{base: strings.TrimRight(bx.URL, "/"), token: tok, session: a.session, model: a.model, transport: tr, close: func() error { return nil }, note: a.notes()}, nil
 		}
 	}

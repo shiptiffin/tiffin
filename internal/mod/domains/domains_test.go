@@ -700,3 +700,43 @@ func mustJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
 }
+
+type managedDNS struct{ platform.ChallengeDNS }
+
+// TestManagedWildcard: a managed box on its shiptiffin.app name gets its
+// wildcard through the control plane; a connected provider or the box's own
+// domain goes the usual way.
+func TestManagedWildcard(t *testing.T) {
+	h := newHarness(t)
+	h.p.Reach.ACME = true
+	fake := &managedDNS{}
+	platform.HandleManagedChallenge(func(domain string) platform.ChallengeDNS {
+		if domain == "shop.shiptiffin.app" {
+			return fake
+		}
+		return nil
+	})
+	t.Cleanup(func() { platform.HandleManagedChallenge(nil) })
+
+	h.p.Domain, h.p.Reach.AppsDomain = "shop.shiptiffin.app", ""
+	w := h.m.certState().Wildcard
+	if w == nil || w.Name != ManagedProvider || w.Provider != platform.ChallengeDNS(fake) {
+		t.Fatalf("wildcard on the shiptiffin.app name: %+v", w)
+	}
+	// On its own domain, with no provider connected: a certificate per name.
+	h.p.Domain = "box.test"
+	if w := h.m.certState().Wildcard; w != nil {
+		t.Fatalf("wildcard on the box's own domain: %+v", w)
+	}
+	// Apps on a domain of their own: the question is about that domain.
+	h.p.Domain, h.p.Reach.AppsDomain = "shop.shiptiffin.app", "apps.test"
+	if w := h.m.certState().Wildcard; w != nil {
+		t.Fatalf("wildcard for apps elsewhere: %+v", w)
+	}
+	// A box that is not managed.
+	platform.HandleManagedChallenge(nil)
+	h.p.Reach.AppsDomain = ""
+	if w := h.m.certState().Wildcard; w != nil {
+		t.Fatalf("wildcard without the control plane: %+v", w)
+	}
+}

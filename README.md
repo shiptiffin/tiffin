@@ -42,14 +42,35 @@ including the Hetzner server. [See the regional prices](https://shiptiffin.com/p
 Run it yourself and you pay only for the server.
 
 You also stop juggling: one dashboard instead of five, no keys to copy between services, and
-your data in one place you control. Each project gets a hard limit on CPU, memory and its
-share of the database, so a busy app can't slow the others or grow the bill.
+your data in one place you control. Projects can use spare capacity by default. Set CPU and memory limits when apps compete for resources. Disk, network and the host remain shared.
 
 Your savings depend on the region and the services you already pay for.
 
 ## Get started
 
-Three ways to run it. Pick one.
+Start on this computer, with no account, card or server. Or run it on a server of your own.
+
+### Try it on this computer
+
+Install `minisign` first (`brew install minisign` on macOS or your Linux package manager). [Inspect the installer](https://shiptiffin.com/install.sh) and compare its public key with [the release keys](https://github.com/shiptiffin/tiffin/blob/main/internal/release/keys.go) from a trusted checkout. The installer requires a valid signature and matching SHA-256.
+
+```bash
+curl -fsSL https://shiptiffin.com/install.sh | sh
+tiffin try
+```
+
+`tiffin try` starts Tiffin in a Linux VM on your Mac (Lima runs it; it asks before
+installing Lima with Homebrew), trusts the box's certificate, deploys a starter site to
+`https://hello-tiffin.tiffin.localhost:8443` and opens the dashboard. Run it again to reuse
+the box and the project. The box is for trying Tiffin. Custom domains do not work on it.
+When you want the project on a real server, get any Ubuntu server and run
+`tiffin up --provider ssh --name prod --host root@YOUR_SERVER_IP`, then
+`tiffin projects move hello-tiffin --from local --to prod`.
+[More about the local box](docs/guide/local.md).
+
+### Or run it on a server
+
+Three ways. Pick one.
 
 ### 1. Managed: ready in about 5 minutes
 
@@ -59,8 +80,13 @@ server size, location and SSH access. Review both monthly charges and pay throug
 Keep the page open as ShipTiffin builds the box in **your own** Hetzner account. The key is
 used for that job and then forgotten. When setup finishes, click **Open your dashboard**.
 
+Already have a server at another provider? Choose **On a server you already have** on the
+same page, pick a name and pay, then run the one command it shows:
+`tiffin go-live root@YOUR_SERVER_IP --name <name> --code <code>`. Any Ubuntu 26.04 or
+24.04 server with a public IPv4 address works, and ShipTiffin never gets a login to it.
+
 - **$19 a month per box** ($12 for the first 100 customers, locked for 24 months).
-  Hetzner bills the selected server, IPv4 address and 40 GB data volume separately.
+  Hetzner, or your own provider, bills the server separately.
 - You get updates, monitoring from outside the box, encrypted off-server backups every 6
   hours (kept 30 days, with a key only you hold), a free `name.shiptiffin.app` address,
   resizing from your account and support by email.
@@ -97,9 +123,7 @@ link.
 
 ### Connect your computer and your agent
 
-A box you made with `tiffin up` is already connected: every `tiffin` command on that
-computer talks to it, and `claude mcp add --scope user tiffin -- tiffin mcp` connects Claude Code
-(`codex mcp add tiffin -- tiffin mcp` for Codex).
+Your own terminal remembers the box created by `tiffin up`. Give each agent a separate, expiring project key from Settings → API keys. Start with read and plan. Deploy access can publish code to existing apps.
 
 For a managed box, or from another computer, create an API key in the dashboard
 (Settings › API keys), install the CLI as above, and point it at the box:
@@ -177,8 +201,7 @@ claude mcp add --transport http --scope user tiffin https://dashboard.<box domai
 codex mcp add tiffin --url https://dashboard.<box domain>/mcp --bearer-token-env-var TIFFIN_TOKEN
 ```
 
-On the computer that ran `tiffin up` there is no key to make: `claude mcp add --scope user tiffin -- tiffin mcp`,
-or `codex mcp add tiffin -- tiffin mcp`.
+The dashboard supplies the connection command for each key. Existing users should [review and revoke unused legacy agent keys](docs/guide/agents.md#api-keys).
 
 If `tiffin init` cannot identify the framework in an app’s folder, select one with
 `tiffin init --framework <name>` (see `tiffin init --help`). It also writes `AGENTS.md` (Codex and Claude Code both read it)

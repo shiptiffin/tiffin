@@ -108,7 +108,7 @@ func manifest(args []string) error {
 	channels := fs.String("channels", "", "channels to publish to, comma-separated (default: stable,edge for a release, edge for a pre-release)")
 	minVer := fs.String("min-version", "", "the oldest version that may update to this one directly")
 	notes := fs.String("notes", "", "release notes URL")
-	rollout := fs.Int("rollout", 100, "percentage of boxes that apply it automatically")
+	rollout := fs.Int("rollout", 10, "percentage of boxes that apply it automatically")
 	edge := fs.Bool("edge-restart", false, "the edge's code changed: boxes restart tiffin-edge after updating")
 	baseURL := fs.String("base-url", "", "URL the builds are downloaded from (default: next to the manifest)")
 	keyFile := fs.String("key", "", "the secret key file (or $TIFFIN_RELEASE_KEY)")

@@ -2,6 +2,7 @@ import type { TiffinConfig } from "./types";
 
 export type {
   AnalyticsConfig,
+  AnalyticsFunnelConfig,
   AppConfig,
   AssetsConfig,
   AttributionConfig,

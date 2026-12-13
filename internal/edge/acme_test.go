@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	pdb "github.com/letsencrypt/pebble/v2/db"
 	pva "github.com/letsencrypt/pebble/v2/va"
 	pwfe "github.com/letsencrypt/pebble/v2/wfe"
+	"github.com/libdns/libdns"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/shiptiffin/tiffin/internal/dnskit/dnstest"
@@ -664,5 +666,65 @@ func TestACMEHalfWrittenAccount(t *testing.T) {
 	defer e.Stop()
 	if ci := waitCert(t, "dashboard.half.test", "live", 30*time.Second); !strings.Contains(ci.Issuer, "Pebble") {
 		t.Errorf("issuer = %q", ci.Issuer)
+	}
+}
+
+// recordingDNS notes the zone and absolute name of every record it is asked
+// to publish.
+type recordingDNS struct {
+	*dnstest.Provider
+	mu    sync.Mutex
+	asked []string
+}
+
+func (r *recordingDNS) AppendRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	r.mu.Lock()
+	for _, rec := range recs {
+		rr := rec.RR()
+		r.asked = append(r.asked, zone+" "+rr.Type+" "+libdns.AbsoluteName(rr.Name, zone))
+	}
+	r.mu.Unlock()
+	return r.Provider.AppendRecords(ctx, zone, recs)
+}
+
+// A managed box's domain is a name inside ShipTiffin's zone
+// (<name>.shiptiffin.app): the wildcard's DNS-01 answer goes to
+// _acme-challenge.<name>.<zone>, in the parent zone, which is the one record
+// the control plane publishes for the box (internal/mod/managed/challenge.go).
+func TestACMEWildcardUnderAParentZone(t *testing.T) {
+	isolate(t)
+	dns := dnstest.Start(t)
+	dns.AddZone("parent.test")
+	dns.Set("*.shop.parent.test", "A", "127.0.0.1")
+	prov := &recordingDNS{Provider: dnstest.NewProvider(dns)}
+	ports := freePorts(t, 2)
+	pb := startPebble(t, dns.Addr(), ports[0], ports[1], 0)
+	up := upstreamServer(t, "platform")
+	SetCertSource(func() CertState {
+		return CertState{Wildcard: &DNSChallenge{Name: "shiptiffin", Provider: prov, Resolvers: []string{dns.Addr()}, PropagationTimeout: -1}}
+	})
+	defer SetCertSource(nil)
+	e, err := Start(context.Background(), Config{
+		Domain: "shop.parent.test", Upstream: addr(up), DataDir: filepath.Join(t.TempDir(), "caddy"),
+		HTTPPort: ports[0], HTTPSPort: ports[1],
+		ACME: &ACME{CA: pb.dir, TrustedRoots: pb.roots},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Stop()
+	if ci := waitCert(t, "dashboard.shop.parent.test", "live", 30*time.Second); ci.Subject != "*.shop.parent.test" {
+		t.Errorf("dashboard is covered by %q, want the wildcard", ci.Subject)
+	}
+	prov.mu.Lock()
+	asked := slices.Clone(prov.asked)
+	prov.mu.Unlock()
+	if len(asked) == 0 {
+		t.Fatal("no DNS-01 answer was published")
+	}
+	for _, a := range asked {
+		if a != "parent.test. TXT _acme-challenge.shop.parent.test." {
+			t.Errorf("published %q, want only the box's own challenge name in the parent zone", a)
+		}
 	}
 }

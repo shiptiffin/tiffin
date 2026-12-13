@@ -135,7 +135,7 @@ export function Panel({ id, title, tabs, tab = 0, onTab, right, children, classN
   );
 }
 
-export type Row = { key: string; label: ReactNode; value: number; title: string; icon?: ReactNode; extra?: number };
+export type Row = { key: string; label: ReactNode; value: number; title: string; icon?: ReactNode; extra?: number; action?: ReactNode };
 
 /**
  * Ranked rows: a bar as long as the row's share of the largest, the count and
@@ -164,6 +164,7 @@ export function Rows({
   extraName?: string;
 }) {
   const most = Math.max(1, ...rows.map((r) => r.value));
+  const hasActions = rows.some((r) => r.action);
   const list = show ? rows.slice(0, show) : rows;
   return (
     <ul className="flex flex-col gap-px">
@@ -185,11 +186,11 @@ export function Rows({
             </span>
             {extraName && <span className="w-16 shrink-0 text-right text-[0.84375rem] text-ink-2 tnum">{int(r.extra ?? 0)}</span>}
             <span className="w-14 shrink-0 text-right text-[0.84375rem] text-ink tnum">{int(r.value)}</span>
-            <span className="w-10 shrink-0 text-right text-[0.75rem] text-ink-3 tnum">{total ? pct(r.value / total) : ""}</span>
+            <span className={cn("w-10 shrink-0 text-right text-[0.75rem] text-ink-3 tnum", hasActions && "max-sm:hidden")}>{total ? pct(r.value / total) : ""}</span>
           </>
         );
         return (
-          <li key={r.key}>
+          <li key={r.key} className={cn(hasActions && "flex items-center gap-1")}>
             {onSelect ? (
               <button
                 type="button"
@@ -197,13 +198,14 @@ export function Rows({
                 aria-pressed={on}
                 title={on ? `Remove the filter on ${r.title}` : `Show only visits with ${what} ${r.title}`}
                 aria-label={`${on ? "Remove filter" : "Filter by"} ${what} ${r.title}: ${int(r.value)} visitors`}
-                className="group flex w-full items-center gap-3 rounded-[6px] pr-1 text-left outline-offset-0"
+                className="group flex w-full min-w-0 items-center gap-3 rounded-[6px] pr-1 text-left outline-offset-0"
               >
                 {body}
               </button>
             ) : (
-              <div className="flex items-center gap-3 pr-1">{body}</div>
+              <div className="flex min-w-0 flex-1 items-center gap-3 pr-1">{body}</div>
             )}
+            {hasActions && (r.action ?? <span className="w-8 shrink-0" />)}
           </li>
         );
       })}
@@ -212,13 +214,14 @@ export function Rows({
 }
 
 /** The column names over a list of rows. */
-export function RowsHead({ name, extraName }: { name: string; extraName?: string }) {
+export function RowsHead({ name, extraName, actions }: { name: string; extraName?: string; actions?: boolean }) {
   return (
     <div className="flex items-center gap-3 pr-1 pb-1 text-[0.71875rem] text-ink-3">
       <span className="min-w-0 flex-1 pl-2.5">{name}</span>
       {extraName && <span className="w-16 shrink-0 text-right">{extraName}</span>}
       <span className="w-14 shrink-0 text-right">Visitors</span>
-      <span className="w-10 shrink-0" />
+      <span className={cn("w-10 shrink-0", actions && "max-sm:hidden")} />
+      {actions && <span className="-mr-1 -ml-1 w-8 shrink-0 text-center">Next</span>}
     </div>
   );
 }
@@ -284,7 +287,7 @@ export function AllRows({
           </label>
         </DialogHeader>
         <DialogBody className="pb-4">
-          <RowsHead name={name} extraName={extraName} />
+          <RowsHead name={name} extraName={extraName} actions={found.some((r) => r.action)} />
           {found.length === 0 ? (
             <p className="py-6 text-[0.875rem] text-ink-3">{rows.length === 0 ? "Nothing in this period." : `Nothing matches “${q.trim()}”.`}</p>
           ) : (

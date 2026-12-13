@@ -69,6 +69,8 @@ type Worker struct {
 	TempDir string
 	// AccessRoot prefixes the paths the access script edits on a server (tests).
 	AccessRoot string
+	// ChallengeEvery is how often waiting DNS-01 answers are looked at (default 2 s).
+	ChallengeEvery time.Duration
 	// Concurrency is how many jobs run at once (default 3).
 	Concurrency int
 	// Lease is how long a claim lasts without renewal (default 5 minutes).
@@ -80,6 +82,9 @@ type Worker struct {
 func (w *Worker) defaults() {
 	if w.PollInterval == 0 {
 		w.PollInterval = 2 * time.Second
+	}
+	if w.ChallengeEvery == 0 {
+		w.ChallengeEvery = 2 * time.Second
 	}
 	if w.Connect == nil {
 		w.Connect = func(ctx context.Context, t remote.Target) (Machine, error) {
@@ -148,10 +153,39 @@ func (w *Worker) Run(ctx context.Context) {
 	sem := make(chan struct{}, w.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	// DNS-01 answers have a loop of their own: a box asks for its
+	// certificate while its setup job runs, and every job slot may be busy.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for ctx.Err() == nil {
+			w.RunChallenges(ctx)
+			sleepCtx(ctx, w.ChallengeEvery)
+		}
+	}()
+	// Storage checks must not block provisioning or the certificate loop.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for ctx.Err() == nil {
+			err := w.checkStorage(ctx)
+			if err != nil && w.Offsite != nil {
+				w.Log.Warn("backup storage readiness check failed", "err", err)
+			}
+			if err := w.Store.Readiness(ctx, "storage", err == nil); err != nil {
+				w.Log.Warn("record storage readiness", "err", err)
+			}
+			sleepCtx(ctx, offsiteEvery)
+		}
+	}()
 	lastSweep, lastOffsite := time.Time{}, time.Time{}
 	for ctx.Err() == nil {
 		if time.Since(lastSweep) > time.Minute {
-			if did, err := w.Store.Sweep(ctx, w.Now()); err != nil {
+			did, err := w.Store.Sweep(ctx, w.Now())
+			if recordErr := w.Store.Readiness(ctx, "provisioner", err == nil); recordErr != nil {
+				w.Log.Warn("record worker readiness", "err", recordErr)
+			}
+			if err != nil {
 				w.Log.Warn("sweep", "err", err)
 			} else if did != "" {
 				w.Log.Info("sweep", "did", did)
@@ -185,6 +219,79 @@ func (w *Worker) Run(ctx context.Context) {
 			w.RunJob(ctx, job)
 		}()
 	}
+}
+
+// ChallengeStale is how long a DNS-01 answer may stay published: a CA reads
+// it within minutes, and the box asks for its removal right after.
+const ChallengeStale = time.Hour
+
+// RunChallenges publishes and removes the DNS-01 answers managed boxes asked
+// for (cloud_acme), so each box gets one wildcard certificate for
+// *.<name>.shiptiffin.app instead of a certificate per app.
+func (w *Worker) RunChallenges(ctx context.Context) {
+	cs, err := w.Store.ClaimChallenges(ctx, ChallengeStale, 20)
+	if err != nil {
+		if ctx.Err() == nil {
+			w.Log.Warn("dns-01 answers", "err", err)
+		}
+		return
+	}
+	for _, c := range cs {
+		w.challenge(ctx, c)
+	}
+}
+
+func (w *Worker) challenge(ctx context.Context, c Challenge) {
+	box, err := w.Store.Box(ctx, c.BoxID)
+	if err != nil {
+		w.Log.Warn("dns-01 answer: read the box", "box", c.BoxID, "err", err)
+		return
+	}
+	if c.State == "remove" {
+		// A row left unclaimed is tried again in a minute.
+		if box.Name != "" {
+			if err := w.DNS.RemoveChallenge(ctx, box.Name, c.Value); err != nil {
+				w.Log.Warn("dns-01 answer: remove", "box", c.BoxID, "err", err)
+				return
+			}
+		}
+		if err := w.Store.ChallengeGone(ctx, c.ID); err != nil {
+			w.Log.Warn("dns-01 answer: forget", "box", c.BoxID, "err", err)
+		}
+		return
+	}
+	state, why := "live", challengeRefusal(box, c)
+	if why == "" {
+		if err := w.DNS.SetChallenge(ctx, box.Name, c.Value); err != nil {
+			why = "the DNS provider refused the record: " + firstLine(err.Error())
+		}
+	}
+	if why != "" {
+		state = "failed"
+		w.Log.Info("dns-01 answer not published", "box", c.BoxID, "why", why)
+	}
+	if err := w.Store.ChallengeResult(ctx, c.ID, state, why); err != nil {
+		w.Log.Warn("dns-01 answer: record the result", "box", c.BoxID, "err", err)
+	}
+}
+
+// challengeRefusal says why a box gets no DNS-01 answer published ("" when
+// it does). The website checked the same before it wrote the row; this is
+// the check that holds the zone's token.
+func challengeRefusal(box *Box, c Challenge) string {
+	switch {
+	case box.Killed:
+		return "the box was turned off for abuse"
+	case box.Status != "provisioning" && box.Status != "cert_pending" && box.Status != "active":
+		return "the box is " + box.Status
+	case !extrasOn(box):
+		return "the subscription isn't active"
+	case c.Gen != box.Generation:
+		return "the box was set up again since"
+	case ValidName(box.Name) != nil:
+		return "the box has no name"
+	}
+	return ""
 }
 
 // CheckCertificates looks again at boxes whose dashboard had no valid
@@ -308,6 +415,12 @@ func (w *Worker) handle(ctx context.Context, job *Job) error {
 			return err
 		}
 		return w.provision(ctx, job, box, a, progress)
+	case "enroll":
+		var a EnrollArgs
+		if err := json.Unmarshal(job.Args, &a); err != nil {
+			return err
+		}
+		return w.enroll(ctx, job, box, a, progress)
 	case "resize":
 		var a ResizeArgs
 		if err := json.Unmarshal(job.Args, &a); err != nil {
@@ -358,6 +471,7 @@ type ResizeArgs struct {
 // DeleteArgs deletes the customer's server (they asked and pasted a key).
 type DeleteArgs struct {
 	DeleteData bool `json:"deleteData"`
+	Resume     bool `json:"resume,omitempty"`
 }
 
 // CleanupArgs removes what a failed setup made.
@@ -937,14 +1051,70 @@ func (w *Worker) serverMayBeOff(ctx context.Context, job *Job, box *Box, progres
 	_ = w.Store.QueueEmail(ctx, job.Lease, box.ID, "server_off", fmt.Sprint(job.ID), nil)
 }
 
-// deleteServer deletes the customer's server when they ask: the address
-// first (so no name points at an IP Hetzner may hand to someone else), then
-// only the resources carrying this box's label; then the box is deleted,
-// for good, and the customer emailed. Each phase is checkpointed; a retry
-// skips what is done. The account page reads the steps (site/lib/cloud/progress.ts).
+// A fresh job must find all three resources. An interrupted job may have
+// removed some. Only the very same job (and sealed credential), with a
+// preflight receipt, may proceed on an entirely empty inventory.
+func checkDeleteInventory(box *Box, in *hetzner.Inventory, resume, sameJob bool) error {
+	mismatch := errors.New("could not verify this box's server, firewall and data volume. Check that your token belongs to the original Hetzner project and its labels are intact")
+	if box.Provider != "hetzner" || box.ServerID == 0 || box.VolumeID == 0 || box.FirewallID == 0 || len(in.PrimaryIPs) != 0 {
+		return mismatch
+	}
+	if !sameJob && len(in.Servers)+len(in.Volumes)+len(in.Firewalls) == 0 {
+		return mismatch
+	}
+	if !sameJob && !resume && (len(in.Servers) != 1 || len(in.Volumes) != 1 || len(in.Firewalls) != 1) {
+		return mismatch
+	}
+	for _, s := range in.Servers {
+		if s.ID != box.ServerID {
+			return mismatch
+		}
+	}
+	for _, f := range in.Firewalls {
+		if f.ID != box.FirewallID {
+			return mismatch
+		}
+	}
+	for _, v := range in.Volumes {
+		if v.ID != box.VolumeID || (v.Server != nil && v.Server.ID != box.ServerID) {
+			return mismatch
+		}
+	}
+	for _, k := range in.SSHKeys {
+		if k.ID != box.SSHKeyID {
+			return mismatch
+		}
+	}
+	return nil
+}
+
 func (w *Worker) deleteServer(ctx context.Context, job *Job, box *Box, a DeleteArgs, progress func(string)) error {
 	if box.Status != "deleting" {
 		return fmt.Errorf("the box is %s, not being deleted", box.Status)
+	}
+	token, err := w.token(job, box)
+	if err != nil {
+		return err
+	}
+	hp, err := w.hetzner(job, box, "delete", token, hetzner.Config{})
+	if err != nil {
+		return err
+	}
+	expected := Resources{Server: box.ServerID, Firewall: box.FirewallID, Volume: box.VolumeID, SSHKey: box.SSHKeyID}
+	var previous Resources
+	sameJob := json.Unmarshal(job.Checkpoint["verified_inventory"], &previous) == nil && previous == expected
+	check := func(in *hetzner.Inventory) error { return checkDeleteInventory(box, in, a.Resume, sameJob) }
+	in, err := hp.Inventory(ctx)
+	if err != nil {
+		return err
+	}
+	if err := check(in); err != nil {
+		return err
+	}
+	if !sameJob {
+		if err := w.Store.Checkpoint(ctx, job.Lease, "verified_inventory", expected); err != nil {
+			return err
+		}
 	}
 	if _, done := job.Checkpoint["dns"]; !done {
 		if box.Name != "" {
@@ -961,25 +1131,8 @@ func (w *Worker) deleteServer(ctx context.Context, job *Job, box *Box, a DeleteA
 		}
 	}
 	if _, done := job.Checkpoint["hetzner"]; !done {
-		token, err := w.token(job, box)
-		if err != nil {
-			return err
-		}
-		hp, err := w.hetzner(job, box, "delete", token, hetzner.Config{})
-		if err != nil {
-			return err
-		}
 		progress("Deleting the server in your Hetzner project")
-		in, err := hp.Inventory(ctx)
-		if err != nil {
-			return err
-		}
-		for _, s := range in.Servers {
-			if box.ServerID != 0 && s.ID != box.ServerID {
-				return fmt.Errorf("a server labelled for this box (%s, id %d) isn't the one we recorded (id %d); nothing was deleted: write to hello@shiptiffin.com", s.Name, s.ID, box.ServerID)
-			}
-		}
-		rep, err := hp.DestroyAll(ctx, a.DeleteData, progress)
+		rep, err := hp.DestroyChecked(ctx, a.DeleteData, progress, check)
 		if err != nil {
 			return err
 		}
@@ -992,6 +1145,12 @@ func (w *Worker) deleteServer(ctx context.Context, job *Job, box *Box, a DeleteA
 		if err := w.Store.Checkpoint(ctx, job.Lease, "hetzner", rep); err != nil {
 			return err
 		}
+	}
+	if err := hp.VerifyDeletion(ctx, expected.Server, expected.Volume, expected.Firewall, a.DeleteData); err != nil {
+		return err
+	}
+	if err := w.Store.Checkpoint(ctx, job.Lease, "verified_removal", expected); err != nil {
+		return err
 	}
 	if err := w.Store.Deleted(ctx, job.Lease, box.ID, a.DeleteData); err != nil {
 		return err

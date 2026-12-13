@@ -174,7 +174,7 @@ func (s *Server) apply(ctx context.Context, snap Snapshot) (Ack, error) {
 func (s *Server) loadCaddy(ctx context.Context, r Rendered) error {
 	raw, _ := json.Marshal(r)
 	sum := sha256.Sum256(raw)
-	if s.caddyOn && sum == s.caddySum {
+	if s.caddyOn && sum == s.caddySum && s.fallback == "" {
 		return nil
 	}
 	if !s.caddyOn && len(s.fds) > 0 {

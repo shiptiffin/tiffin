@@ -7,7 +7,8 @@
 //
 // Settings (the provisioner project's secrets):
 //
-//	CONTROL_DATABASE_URL   the website project's DATABASE_URL (the cloud_* tables)
+//	CONTROL_DATABASE_URL   website database connection, preferably the dedicated worker login
+//	CONTROL_DATABASE_MODE  restricted skips migrations and refuses owner credentials
 //	CLOUD_SEAL_KEY         base64 X25519 private key: opens customers' Hetzner tokens
 //	CLOUD_LICENCE_KEY      base64 32-byte ed25519 seed: signs box licences
 //	CLOUDFLARE_API_TOKEN   Zone · DNS · Edit on the shiptiffin.app zone only
@@ -57,6 +58,17 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		err := migrate(ctx, os.Args[2:])
+		cancel()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("Control database migration complete.")
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "keygen" {
 		keygen(os.Stdout)
 		return
@@ -101,9 +113,32 @@ func env(k, def string) string {
 	return def
 }
 
+func migrate(ctx context.Context, args []string) error {
+	if len(args) > 1 || (len(args) == 1 && strings.TrimSpace(args[0]) == "") {
+		return fmt.Errorf("usage: tiffin-provisioner migrate [existing-worker-role]")
+	}
+	url := strings.TrimSpace(os.Getenv("CONTROL_MIGRATION_DATABASE_URL"))
+	if url == "" {
+		return fmt.Errorf("migrate requires CONTROL_MIGRATION_DATABASE_URL for the database owner")
+	}
+	role := ""
+	if len(args) == 1 {
+		role = args[0]
+	}
+	return cloud.Migrate(ctx, url, role)
+}
+
 // configure builds the worker, or names what is missing.
 func configure(ctx context.Context, log *slog.Logger) (*cloud.Worker, []string) {
 	var missing []string
+	open := cloud.OpenPG
+	switch env("CONTROL_DATABASE_MODE", "auto") {
+	case "auto":
+	case "restricted":
+		open = cloud.OpenWorkerPG
+	default:
+		missing = append(missing, "CONTROL_DATABASE_MODE (auto or restricted)")
+	}
 	dbURL := strings.TrimSpace(os.Getenv("CONTROL_DATABASE_URL"))
 	if dbURL == "" {
 		missing = append(missing, "CONTROL_DATABASE_URL")
@@ -125,7 +160,7 @@ func configure(ctx context.Context, log *slog.Logger) (*cloud.Worker, []string) 
 	}
 	var store *cloud.PG
 	for {
-		store, err = cloud.OpenPG(ctx, dbURL)
+		store, err = open(ctx, dbURL)
 		if err == nil {
 			break
 		}

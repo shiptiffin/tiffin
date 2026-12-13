@@ -145,9 +145,8 @@ so restarting or updating `tiffin` never interrupts the apps; `tiffin` sends it 
 
 ## A local box
 
-To try Tiffin without a server, run a box in a Lima VM on your Mac. It is for trying and
-developing Tiffin only: people who use ShipTiffin get a box on a server (README, Get
-started). To develop, use a dev box (next section) beside it.
+A local box is a Lima VM on your Mac that runs Tiffin. To try the released Tiffin, run
+`tiffin try` (README, Get started). To run a box from this source tree:
 
 ```bash
 make build
@@ -158,7 +157,8 @@ bin/tiffin login --open         # the dashboard, at https://dashboard.tiffin.loc
 
 Apps are served at `https://<project>.tiffin.localhost:8443`. Run `tiffin up` again to
 update the box in place (it rolls back by itself if an update is unhealthy).
-`tiffin down --confirm local` deletes it and everything on it.
+`tiffin down --confirm local` deletes it and everything on it. To work on Tiffin itself, use
+a dev box (next section) beside it.
 
 ## A dev box
 
@@ -208,12 +208,19 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`: `make release` builds
 and the workflow publishes the builds and points the rolling `channel-stable` /
 `channel-edge` releases at the new manifest, which boxes read. Per-release settings
 (`Rollout: 10`, `Min-Version: 1.3.0`, `Edge-Restart: true`) go in the annotated tag's
-message; running the workflow by hand with a tag and a percentage widens a rollout.
+message. Automatic updates start at 10% by default. Widen them manually only
+after checking edge policy activation, certificate renewal, deploy health and
+recent backup copies on the first boxes. The workflow tests the resolved tag
+revision before publishing. The optional macOS signing step uses the repository
+variable `TIFFIN_APPLE_SIGNING=true` and the Developer ID and notary settings
+in the workflow.
 
 The signing key never goes in the repository. Make one with
 `go run ./cmd/tiffin-release keygen -out ~/tiffin-release.key` (or `minisign -G -W`), put its
 public key in `internal/release/keys.go` and the secret key file's contents in the
 `TIFFIN_RELEASE_KEY` repository secret. To rotate, add the new public key, release, then
-sign with the new key; drop the old one once every box runs a build that trusts the new.
+switch the manifest signer and the pinned key in `site/public/install.sh` together.
+Keep the old key trusted by the updater until every box trusts the new one.
+The installer requires minisign and checks the channel and binary checksum.
 `go run ./cmd/tiffin-release verify dist/stable/manifest.json` (or `minisign -Vm ... -P <key>`)
 checks a signed manifest.

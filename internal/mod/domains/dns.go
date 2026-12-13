@@ -11,6 +11,7 @@ import (
 
 	"github.com/shiptiffin/tiffin/internal/dnskit"
 	"github.com/shiptiffin/tiffin/internal/edge"
+	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
 // providerRecord is a connected DNS provider as stored: the credentials
@@ -140,17 +141,25 @@ func (m *Module) providerForLocked(name string) (*providerState, string) {
 	return best, bestZone
 }
 
-// wildcardLocked is the DNS-01 challenge for *.<apps domain>, when a
-// connected provider holds the apps domain's zone.
+// ManagedProvider names ShipTiffin's control plane as the DNS provider of a
+// managed box's wildcard certificate.
+const ManagedProvider = "shiptiffin"
+
+// wildcardLocked is the DNS-01 challenge for *.<apps domain>: through a
+// connected provider that holds the apps domain's zone, or, on a managed box
+// still on its shiptiffin.app name, through the control plane
+// (platform.ManagedChallenge).
 func (m *Module) wildcardLocked() *edge.DNSChallenge {
 	if m.p == nil || m.p.AppsDomain() == "" {
 		return nil
 	}
-	st, _ := m.providerForLocked(m.p.AppsDomain())
-	if st == nil {
-		return nil
+	if st, _ := m.providerForLocked(m.p.AppsDomain()); st != nil {
+		return &edge.DNSChallenge{Name: st.rec.Name, Provider: st.prov, Resolvers: m.p.Reach.Resolvers}
 	}
-	return &edge.DNSChallenge{Name: st.rec.Name, Provider: st.prov, Resolvers: m.p.Reach.Resolvers}
+	if p := platform.ManagedChallenge(m.p.AppsDomain()); p != nil {
+		return &edge.DNSChallenge{Name: ManagedProvider, Provider: p, Resolvers: m.p.Reach.Resolvers}
+	}
+	return nil
 }
 
 // setRecords writes records through whichever provider holds each zone.

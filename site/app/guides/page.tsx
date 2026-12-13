@@ -8,9 +8,9 @@ import "./guides.css";
 export const dynamic = "force-static";
 
 export const metadata = pageMeta({
-  title: "Guides to running apps on your own Hetzner server",
+  title: "Guides to running apps on your own server",
   description:
-    "Choose a server using measurements from 35 projects, deploy a Next.js app with Postgres and HTTPS, or move an existing app from Vercel to your own server.",
+    "Deploy Next.js, Django, FastAPI, Flask, Astro, Nuxt or TanStack Start to your own VPS at any provider, size the server from measurements, or move off Vercel.",
   path: "/guides",
 });
 
@@ -19,7 +19,8 @@ export default function Guides() {
     <>
       <PageHead kicker="Guides" title="Guides" crumbs={[["Guides", "/guides"]]} updated={guidesUpdated}>
         <p>
-          Size a server for your apps, deploy your first project or move one over from Vercel. For every option and limit, see the{" "}
+          Deploy your framework to a server at the provider you choose, size that server from measurements, or move an app
+          over from Vercel. For every option and limit, see the{" "}
           <Link href="/docs">docs</Link>.
         </p>
       </PageHead>
@@ -43,7 +44,7 @@ export default function Guides() {
       </div>
 
       <CtaBand title="Start with one box">
-        $19 a month per box, plus your server at Hetzner&rsquo;s price. Or run it yourself, free.
+        $19 a month per box, plus your server at your provider&rsquo;s price. Or run it yourself, free.
       </CtaBand>
     </>
   );

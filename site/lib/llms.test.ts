@@ -46,7 +46,7 @@ describe("agent files", () => {
   test("the setup prompt marks the person's steps and says to stop there", () => {
     const prompt = files["agent-setup.md"];
     expect(prompt.startsWith("Set up ShipTiffin for me")).toBe(true);
-    const managed = prompt.split("\nA. Managed\n")[1].split("\nB. Self-hosted on Hetzner")[0];
+    const managed = prompt.split("\nB. Managed\n")[1].split("\nC. Self-hosted on Hetzner")[0];
     const steps = managed.split("\n");
     expect(steps[0]).toContain("sign in");
     expect(steps[1]).toContain("Check the key");

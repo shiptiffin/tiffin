@@ -14,9 +14,9 @@ export const ACCOUNT = `${SITE}/account`;
 export type Mail = { to: string; subject: string; text: string; html?: string };
 
 /** The box an email is about. `id` sends "Open your dashboard" through the account; ssh_keys, the keys put on it at setup. */
-type Box = { email: string; name: string | null; id?: string; ssh_keys?: BoxCtx["sshKeys"] | null };
+type Box = { email: string; name: string | null; id?: string; ssh_keys?: BoxCtx["sshKeys"] | null; provider?: string | null };
 
-const ctx = (b: Box): BoxCtx => ({ name: b.name, id: b.id, site: SITE, sshKeys: Array.isArray(b.ssh_keys) ? b.ssh_keys : [] });
+const ctx = (b: Box): BoxCtx => ({ name: b.name, id: b.id, site: SITE, sshKeys: Array.isArray(b.ssh_keys) ? b.ssh_keys : [], own: b.provider === "own" });
 
 async function build(to: string, e: Built): Promise<Mail> {
   const { html, text } = await renderEmail(e.element);
@@ -80,6 +80,12 @@ export async function render(
   switch (kind) {
     case "paid":
       return mails.paid(box);
+    case "backup_overdue":
+      return {
+        to: box.email,
+        subject: `Check off-site backups for ${box.name ?? "your box"}`,
+        text: `Your box has not reported a recent off-site recovery point. Open Backups in the dashboard to check the latest copy and save your recovery passphrase. Please keep an independent export until copying is confirmed. ${ACCOUNT}`,
+      };
     case "ready":
       return mails.ready(box);
     case "setup_failed":

@@ -169,15 +169,26 @@ func (a *app) root() *cobra.Command {
 	if t := codexThread(env); a.session == "" && len(t) >= 8 {
 		a.session = "codex:" + t[len(t)-8:] // Codex thread IDs are UUIDv7: the start is the time, the end is random
 	}
-	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		a.started = true
 		a.homeExplicit = env("TIFFIN_HOME") != "" || cmd.Flags().Changed("home")
+		if a.agentRun() {
+			top := cmd
+			for top.Parent() != nil && top.Parent() != root {
+				top = top.Parent()
+			}
+			switch top.Name() {
+			case "owner", "bootstrap-link", "up", "down", "try", "go-live", "provision", "install-units", "serve":
+				return &exitError{ExitAuth, "ask the box owner to run this setup command in their own terminal"}
+			}
+		}
+		return nil
 	}
 	root.CompletionOptions.HiddenDefaultCmd = true
 
 	root.AddCommand(a.versionCmd(), a.licensesCmd(), a.planCmd(), a.applyCmd(), a.undoCmd(), a.initCmd(),
 		a.serveCmd(), a.edgeCmd(), a.mcpCmd(), a.doctorCmd(), a.ownerCmd(), a.pullCmd(),
-		a.upCmd(), a.downCmd(), a.loginCmd(), a.bootstrapLinkCmd(), a.trustCmd(), a.selfUpdateCmd(), a.installUnitsCmd(), a.provisionCmd(), a.boxCmd(), a.domainCmd(), a.sdkCmd(), a.projectsCmd(), a.watchCmd())
+		a.upCmd(), a.tryCmd(), a.goLiveCmd(), a.downCmd(), a.loginCmd(), a.bootstrapLinkCmd(), a.trustCmd(), a.selfUpdateCmd(), a.installUnitsCmd(), a.provisionCmd(), a.boxCmd(), a.domainCmd(), a.sdkCmd(), a.projectsCmd(), a.watchCmd())
 	root.AddCommand(a.runtimeCmds()...) // deploy, logs, rollback, git-remote (internal/cli/deploy.go)
 	for _, kind := range []string{"db", "kv"} {
 		subgroup(root, kind).AddCommand(a.tunnelCmd(kind)) // the generated db and kv commands join these groups

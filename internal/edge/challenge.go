@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"math/bits"
+	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -47,10 +48,12 @@ func init() { caddy.RegisterModule(ChallengeHandler{}) }
 
 // ChallengeHandler is the Caddy module http.handlers.tiffin_challenge.
 type ChallengeHandler struct {
-	Secret     string         `json:"secret"`     // hex, at least 32 bytes
-	Difficulty int            `json:"difficulty"` // leading zero bits
-	TTL        caddy.Duration `json:"ttl,omitempty"`
-	Exempt     []string       `json:"exempt,omitempty"` // path prefixes never challenged
+	Secret         string              `json:"secret"`     // hex, at least 32 bytes
+	Difficulty     int                 `json:"difficulty"` // leading zero bits
+	TTL            caddy.Duration      `json:"ttl,omitempty"`
+	HostDifficulty map[string]int      `json:"host_difficulty,omitempty"`
+	ExemptPosts    map[string][]string `json:"exempt_posts,omitempty"`
+	Exempt         []string            `json:"exempt,omitempty"` // path prefixes never challenged
 
 	key []byte
 	now func() time.Time
@@ -72,6 +75,11 @@ func (h *ChallengeHandler) Provision(caddy.Context) error {
 	}
 	if h.Difficulty < minDifficulty || h.Difficulty > maxDifficulty {
 		return fmt.Errorf("tiffin_challenge: difficulty %d: want %d–%d", h.Difficulty, minDifficulty, maxDifficulty)
+	}
+	for _, bits := range h.HostDifficulty {
+		if bits < minDifficulty || bits > maxDifficulty {
+			return fmt.Errorf("tiffin_challenge: host difficulty %d out of range", bits)
+		}
 	}
 	if h.TTL <= 0 {
 		h.TTL = caddy.Duration(24 * time.Hour)
@@ -106,6 +114,13 @@ func (h *ChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, nex
 
 func (h *ChallengeHandler) exempt(r *http.Request) bool {
 	p := r.URL.Path
+	if r.Method == http.MethodPost {
+		for _, endpoint := range h.ExemptPosts[requestHost(r)] {
+			if p == endpoint {
+				return true
+			}
+		}
+	}
 	// Webhook senders (/_tiffin/hooks, and the retired /_tiffin/stripe that
 	// tells them to move) are servers, which can't pass a challenge; their
 	// events are signed instead.
@@ -148,11 +163,18 @@ func (h *ChallengeHandler) sign(kind, host, payload string) string {
 	return hex.EncodeToString(m.Sum(nil)[:16])
 }
 
+func (h *ChallengeHandler) difficulty(host string) int {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	return max(h.Difficulty, h.HostDifficulty[strings.TrimSuffix(host, ".")])
+}
+
 // newToken returns "1.<random>.<unix>.<bits>.<bind>.<sig>" (hex, digits and dots).
 func (h *ChallengeHandler) newToken(host, bind string) string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])
-	payload := fmt.Sprintf("1.%s.%d.%d.%s", hex.EncodeToString(b[:]), h.now().Unix(), h.Difficulty, bind)
+	payload := fmt.Sprintf("1.%s.%d.%d.%s", hex.EncodeToString(b[:]), h.now().Unix(), h.difficulty(host), bind)
 	return payload + "." + h.sign("challenge", host, payload)
 }
 
@@ -306,7 +328,7 @@ func (h *ChallengeHandler) challenge(w http.ResponseWriter, r *http.Request, hos
 	page := strings.NewReplacer(
 		"{{NONCE}}", nonce,
 		"{{TOKEN}}", h.newToken(host, bind),
-		"{{BITS}}", strconv.Itoa(h.Difficulty),
+		"{{BITS}}", strconv.Itoa(h.difficulty(host)),
 		"{{NEXT}}", html.EscapeString(next),
 		"{{NOTE}}", note,
 	).Replace(challengeHTML)

@@ -1,11 +1,13 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Accordion } from "radix-ui";
 import { ChevronRight, Monitor, Smartphone, Tablet } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { notOnBox } from "@/api/client";
 import { mod2, type AnalyticsCount, type AnalyticsEvent, type AnalyticsOverview, type AnalyticsQuery } from "@/api/modules";
 import { q as api } from "@/api/queries";
+import { EventsPanel, PrimaryFunnel } from "@/components/analytics-funnel";
+import { focusJourney, Journey, NextAction } from "@/components/analytics-next";
 import { AttributionView } from "@/components/analytics-attribution";
 import { RevenueView } from "@/components/analytics-revenue";
 import { SearchView } from "@/components/analytics-search-view";
@@ -27,7 +29,7 @@ import { ViewToggle } from "@/components/usage-charts";
 import { fromSpec, specOf } from "@/lib/attribution";
 import { cn } from "@/lib/cn";
 import { dec, int, num, pct } from "@/lib/format";
-import { analyticsSearch, FILTERS, type AnalyticsSearch, type FilterKey, type Metric, type Vital } from "@/routes/analytics-search";
+import { analyticsSearch, FILTERS, validNextStep, type AnalyticsSearch, type FilterKey, type Metric, type Vital } from "@/routes/analytics-search";
 
 /**
  * Analytics: one page, read top to bottom. The toolbar picks the app, the
@@ -230,7 +232,7 @@ function OverviewPage({ project, search }: { project: string; search: AnalyticsS
 
   if (o.isError && notOnBox(o.error)) return <NotOnBox what="Analytics" />;
   const d = o.data;
-  const neverVisited = d && first.data === null && d.totals.pageviews === 0 && d.previous.pageviews === 0 && !anyFilter;
+  const neverVisited = d && first.data === null && d.totals.pageviews === 0 && d.previous.pageviews === 0 && !d.totals.events && !d.funnel && !search.funnel && !search.after && !anyFilter;
 
   const lists: Record<FilterKey, AnalyticsCount[]> = {
     page: d?.pages ?? [],
@@ -245,12 +247,49 @@ function OverviewPage({ project, search }: { project: string; search: AnalyticsS
     browser: d?.browsers ?? [],
     os: d?.os ?? [],
   };
-  const rowsOf = (key: FilterKey): Row[] => lists[key].map((c) => ({ key: c.value, label: shown(key, c.value), title: shown(key, c.value), value: c.visitors, extra: c.pageviews, icon: iconFor(key, c.value) }));
+  const excluded = d?.excludedEvents ?? [];
+  const eventNames = (ev.data?.events ?? []).map((e) => e.name).filter((v) => !v.startsWith("page:"));
+  const journeySteps = [...eventNames, ...lists.page.map((p) => "page:" + p.value), ...(d?.funnel?.steps ?? []).map((s) => s.name)];
+  const jumpTo = (step: string, entry?: string) => {
+    if (!validNextStep(step) || excluded.includes(step)) return;
+    return <NextAction step={step} onPick={(after) => {
+      setAll(null);
+      go({ after, entry: entry ?? search.entry });
+      requestAnimationFrame(focusJourney);
+    }} />;
+  };
+  const rowsOf = (key: FilterKey): Row[] => lists[key].map((c) => ({
+    key: c.value,
+    label: shown(key, c.value),
+    title: shown(key, c.value),
+    value: c.visitors,
+    extra: c.pageviews,
+    icon: iconFor(key, c.value),
+    action: key === "page" || key === "entry" ? jumpTo("page:" + c.value, key === "entry" ? c.value : undefined) : undefined,
+  }));
   const allName = all ? FILTERS.find((f) => f.key === all)!.name : "";
+  const events = (
+    <EventsPanel key={project} project={project} query={query} pages={lists.page} primary={d?.funnel} funnel={search.funnel} onFunnel={(funnel) => go({ funnel })}>
+      <Events next={jumpTo} data={ev.data?.events ?? []} pending={ev.isPending} visitors={d?.totals.visitors ?? 0} onSetup={setup.data ? () => setGuide(true) : undefined} />
+    </EventsPanel>
+  );
 
   return (
     <Page wide>
-      <PageHeader eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params: { project } }]} />} title="Analytics" actions={setup.data ? <SetupDialog setup={setup.data} open={guide} onOpenChange={setGuide} /> : undefined} />
+      <PageHeader
+        eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params: { project } }]} />}
+        title="Analytics"
+        actions={
+          <>
+            {d && !d.funnel && (
+              <Button variant="ghost" asChild>
+                <Link to="/projects/$project/analytics" params={{ project }} search={{ ...search, funnel: "build" }} hash="events">Build funnel</Link>
+              </Button>
+            )}
+            {setup.data && <SetupDialog setup={setup.data} open={guide} onOpenChange={setGuide} />}
+          </>
+        }
+      />
       <AnalyticsTabs project={project} tab="overview" />
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -315,6 +354,9 @@ function OverviewPage({ project, search }: { project: string; search: AnalyticsS
               onInterval={(i) => go({ interval: i === "day" ? undefined : i }, true)}
             />
           </section>
+
+          {d.funnel && <PrimaryFunnel project={project} search={search} report={d.funnel} />}
+          <Journey project={project} query={query} search={search} steps={journeySteps} excluded={excluded} onChange={go} />
 
           {d.totals.visitors === 0 && anyFilter ? (
             <div className="mt-6 rounded-[12px] border border-dashed border-rule-3 px-6 py-8 text-center">
@@ -381,9 +423,11 @@ function OverviewPage({ project, search }: { project: string; search: AnalyticsS
                   { label: "Systems", key: "os", name: "System" },
                 ]}
               />
-              <Events data={ev.data?.events ?? []} pending={ev.isPending} visitors={d.totals.visitors} onSetup={setup.data ? () => setGuide(true) : undefined} />
+              {events}
             </div>
           )}
+
+          {!d.totals.visitors && (search.funnel || d.funnel || d.totals.events > 0) && <div className="mt-6">{events}</div>}
 
           {vitals.data && (
             <div className="mt-6">
@@ -604,7 +648,7 @@ function Breakdown({
   return (
     <Panel id={id} title={title} tabs={tabs.map((t) => t.label)} tab={i} onTab={setI}>
       <div className="flex flex-1 flex-col px-2 pt-2.5 pb-2">
-        <RowsHead name={tab.name} />
+        <RowsHead name={tab.name} actions={rows.some((r) => r.action)} />
         {rows.length === 0 ? (
           <p className="px-2.5 py-6 text-[0.84375rem] text-ink-3">{tab.empty ?? "Nothing in this period."}</p>
         ) : (
@@ -649,11 +693,11 @@ function Countries({ d, rows, selected, onFilter, onAll }: { d: AnalyticsOvervie
 }
 
 /** Custom events: how many visitors did each, and the values they sent. */
-function Events({ data, pending, visitors, onSetup }: { data: AnalyticsEvent[]; pending: boolean; visitors: number; onSetup?: () => void }) {
+function Events({ data, pending, visitors, onSetup, next }: { data: AnalyticsEvent[]; pending: boolean; visitors: number; onSetup?: () => void; next: (event: string) => ReactNode }) {
   const [open, setOpen] = useState("");
   const most = Math.max(1, ...data.map((e) => e.visitors));
   return (
-    <Panel id="events" title="Events">
+    <>
       <div className="flex flex-1 flex-col px-2 pt-2.5 pb-2">
         {pending ? (
           <Skeleton className="mx-2 h-40" />
@@ -671,18 +715,20 @@ function Events({ data, pending, visitors, onSetup }: { data: AnalyticsEvent[]; 
           </div>
         ) : (
           <>
-            <div className="flex items-center gap-3 pr-1 pb-1 text-[0.71875rem] text-ink-3">
+            <div className="flex items-center gap-2 pb-1 text-[0.71875rem] text-ink-3">
               <span className="min-w-0 flex-1 pl-2.5">Event</span>
               <span className="w-14 shrink-0 text-right">Visitors</span>
               <span className="w-14 shrink-0 text-right">Count</span>
-              <span className="w-12 shrink-0 text-right" title="Share of visitors who did it">
+              <span className="w-12 shrink-0 text-right max-sm:hidden" title="Share of visitors who did it">
                 Rate
               </span>
+              <span className="w-8 shrink-0 text-center">Next</span>
             </div>
             {/* A Radix accordion: an event with properties opens to show their top values. */}
             <Accordion.Root type="single" collapsible value={open} onValueChange={setOpen} className="flex flex-col gap-px">
               {data.map((e) => {
                 const props = Object.entries(e.props ?? {});
+                const action = (!e.name.startsWith("page:") && next(e.name)) || <span className="w-8 shrink-0" />;
                 const body = (
                   <>
                     <span className="relative flex h-8 min-w-0 flex-1 items-center pl-2.5">
@@ -692,22 +738,23 @@ function Events({ data, pending, visitors, onSetup }: { data: AnalyticsEvent[]; 
                     </span>
                     <span className="w-14 shrink-0 text-right text-[0.84375rem] text-ink tnum">{int(e.visitors)}</span>
                     <span className="w-14 shrink-0 text-right text-[0.84375rem] text-ink-2 tnum">{int(e.count)}</span>
-                    <span className="w-12 shrink-0 text-right text-[0.75rem] text-ink-3 tnum">{visitors ? pct(e.visitors / visitors, 1) : "–"}</span>
+                    <span className="w-12 shrink-0 text-right text-[0.75rem] text-ink-3 tnum max-sm:hidden">{visitors ? pct(e.visitors / visitors, 1) : "–"}</span>
                   </>
                 );
                 if (!props.length)
                   return (
-                    <div key={e.name} className="flex items-center gap-3 pr-1">
-                      {body}
+                    <div key={e.name} className="flex items-center gap-2">
+                      {body}{action}
                     </div>
                   );
                 return (
                   <Accordion.Item key={e.name} value={e.name}>
-                    <Accordion.Header asChild>
-                      <div>
-                        <Accordion.Trigger className="group flex w-full items-center gap-3 rounded-[6px] pr-1 text-left">{body}</Accordion.Trigger>
-                      </div>
-                    </Accordion.Header>
+                    <div className="flex items-center gap-2">
+                      <Accordion.Header className="min-w-0 flex-1">
+                        <Accordion.Trigger className="group flex w-full items-center gap-2 rounded-[6px] text-left">{body}</Accordion.Trigger>
+                      </Accordion.Header>
+                      {action}
+                    </div>
                     <Accordion.Content className="mt-1 mb-2 ml-2.5 border-l border-rule-2 pl-3">
                       {props.map(([k, vs]) => {
                         const top = Math.max(1, ...(vs ?? []).map((v) => v.count));
@@ -739,7 +786,7 @@ function Events({ data, pending, visitors, onSetup }: { data: AnalyticsEvent[]; 
           </>
         )}
       </div>
-    </Panel>
+    </>
   );
 }
 

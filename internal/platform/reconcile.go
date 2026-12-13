@@ -29,12 +29,14 @@ type ResourceStatus struct {
 const postgresService = change.KindService + "/postgres"
 
 type reconciler struct {
-	p     *Platform
-	mu    sync.Mutex
-	queue map[string]bool  // projects waiting
-	retry map[string]retry // projects a pass left with failed resources
-	wake  chan struct{}
-	now   func() time.Time
+	p       *Platform
+	mu      sync.Mutex
+	queue   map[string]bool  // projects waiting, including updates during a pass
+	running map[string]bool  // one pass per project, including health checks
+	writer  chan struct{}    // serializes mutating work across projects
+	retry   map[string]retry // projects a pass left with failed resources
+	wake    chan struct{}
+	now     func() time.Time
 }
 
 // retry is when to converge a project again after a pass left resources
@@ -55,7 +57,10 @@ const (
 )
 
 func newReconciler(p *Platform) *reconciler {
-	return &reconciler{p: p, queue: map[string]bool{}, retry: map[string]retry{}, wake: make(chan struct{}, 1), now: time.Now}
+	return &reconciler{
+		p: p, queue: map[string]bool{}, running: map[string]bool{}, retry: map[string]retry{},
+		wake: make(chan struct{}, 1), writer: make(chan struct{}, 1), now: time.Now,
+	}
 }
 
 // ReconcileProject schedules a full converge of a project's resources,
@@ -107,34 +112,73 @@ func (p *Platform) AfterApply(c *change.Change) {
 	p.ReconcileProject(c.Project)
 }
 
+// One slow app may be checking its health while another project advances.
+// Bound the number of in-flight projects even when many fail at once.
+const maxProjectPasses = 2
+
 func (r *reconciler) run(ctx context.Context) {
 	t := time.NewTicker(retryCheck)
 	defer t.Stop()
+	done := make(chan string, maxProjectPasses)
 	for {
+		r.mu.Lock()
+		for project := range r.queue {
+			if len(r.running) >= maxProjectPasses || ctx.Err() != nil {
+				break
+			}
+			if r.running[project] {
+				continue
+			}
+			delete(r.queue, project)
+			r.running[project] = true
+			go func() {
+				r.converge(ctx, project)
+				done <- project
+			}()
+		}
+		active := len(r.running)
+		r.mu.Unlock()
 		select {
 		case <-ctx.Done():
+			// Do not exit while a pass is undoing a partial start.
+			for range active {
+				r.finish(<-done)
+			}
 			return
+		case project := <-done:
+			r.finish(project)
 		case <-r.wake:
 		case <-t.C:
 			r.queueDue()
 		}
-		for {
-			r.mu.Lock()
-			var project string
-			for pr := range r.queue {
-				project = pr
-				break
-			}
-			if project != "" {
-				delete(r.queue, project)
-			}
-			r.mu.Unlock()
-			if project == "" {
-				break
-			}
-			r.converge(ctx, project)
-		}
 	}
+}
+
+func (r *reconciler) finish(project string) {
+	r.mu.Lock()
+	delete(r.running, project)
+	r.mu.Unlock()
+}
+
+type appWaitKey struct{}
+type appWait struct {
+	project string
+	writer  chan struct{}
+}
+
+// WaitForAppHealth runs a synchronous, read-only wait inside an app
+// reconcile. The runtime may hold only the current project's environment
+// lock here. No other pass can enter that project, and the scheduler never
+// waits for the writer while holding its queue lock. Deploys outside the
+// reconciler simply wait as usual.
+func WaitForAppHealth(ctx context.Context, project string, wait func()) {
+	if w, ok := ctx.Value(appWaitKey{}).(appWait); ok && w.project == project {
+		<-w.writer
+		// Even a canceled wait has to rejoin the writer before cleanup can
+		// remove containers, update serial numbers or change shared routes.
+		defer func() { w.writer <- struct{}{} }()
+	}
+	wait()
 }
 
 // queueDue queues the projects whose retry is due.
@@ -143,7 +187,7 @@ func (r *reconciler) queueDue() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for pr, rt := range r.retry {
-		if !now.Before(rt.at) {
+		if !r.running[pr] && !now.Before(rt.at) {
 			r.queue[pr] = true
 		}
 	}
@@ -169,6 +213,15 @@ func (r *reconciler) settled(project string, failed bool) {
 // converge reconciles every resource of project in dependency order, then
 // handles resources the machine still has that the project no longer wants.
 func (r *reconciler) converge(ctx context.Context, project string) {
+	select {
+	case <-ctx.Done():
+		return
+	case r.writer <- struct{}{}:
+		defer func() { <-r.writer }()
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	p := r.p
 	_, res, err := p.DB.Load(ctx, project)
 	if err != nil {
@@ -216,6 +269,9 @@ func (r *reconciler) converge(ctx context.Context, project string) {
 	sort.SliceStable(ops, func(i, j int) bool { return liftsHold(ops[i]) && !liftsHold(ops[j]) })
 	failed := false
 	for _, o := range ops {
+		if ctx.Err() != nil {
+			return
+		}
 		rc := reconcilerFor(o.Address)
 		if rc == nil && change.Unmanaged(o.Address) {
 			// Secrets have nothing to converge (apps read them when they
@@ -240,7 +296,14 @@ func (r *reconciler) converge(ctx context.Context, project string) {
 			spec = o.After
 			_ = p.DB.SetResourceStatus(ctx, project, o.Address, StatePending, "")
 		}
-		err := safeReconcile(ctx, rc, p, project, o.Address, spec)
+		resourceCtx := ctx
+		if spec != nil && change.Kind(o.Address) == change.KindApp {
+			resourceCtx = context.WithValue(ctx, appWaitKey{}, appWait{project, r.writer})
+		}
+		err := safeReconcile(resourceCtx, rc, p, project, o.Address, spec)
+		if ctx.Err() != nil {
+			return
+		}
 		switch {
 		case err != nil:
 			p.Log.Error("reconcile", "project", project, "address", o.Address, "err", err)
@@ -255,12 +318,18 @@ func (r *reconciler) converge(ctx context.Context, project string) {
 	if len(res) == 0 {
 		// The project is gone: let modules drop what they keep about it.
 		for _, m := range Modules() {
+			if ctx.Err() != nil {
+				return
+			}
 			if c, ok := m.(ProjectCleaner); ok {
 				if err := c.ProjectDeleted(ctx, p, project); err != nil {
 					p.Log.Error("project cleanup", "module", m.Name(), "project", project, "err", err)
 				}
 			}
 		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	if err := p.RefreshRoutes(ctx); err != nil {
 		p.Log.Error("refresh routes", "err", err)

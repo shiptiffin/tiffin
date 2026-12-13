@@ -23,11 +23,10 @@ import (
 	"github.com/shiptiffin/tiffin/internal/change"
 	"github.com/shiptiffin/tiffin/internal/ids"
 	"github.com/shiptiffin/tiffin/internal/manifest"
-	"github.com/shiptiffin/tiffin/internal/mod/auth"
 	"github.com/shiptiffin/tiffin/internal/mod/budget"
-	"github.com/shiptiffin/tiffin/internal/mod/email"
 	"github.com/shiptiffin/tiffin/internal/mod/runtime/srcpack"
 	"github.com/shiptiffin/tiffin/internal/peer"
+	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
 // newDeploy records a queued deploy. Its source must already be on disk.
@@ -218,10 +217,15 @@ func (r *rt) pipeline(ctx context.Context, d *Deploy, src, kind string, log io.W
 	_ = r.st.putDeploy(ctx, d)
 	began := time.Now()
 	req := BuildRequest{Deploy: d, Spec: *spec, WorkDir: r.workDir(d), Log: log}
-	if req.Env, err = r.plainEnv(ctx, d.Project, d.App); err != nil {
+	if d.Preview != "" {
+		req.Env = map[string]string{"TIFFIN_PROJECT": d.Project, "TIFFIN_APP": d.App}
+	} else if req.Env, err = r.plainEnv(ctx, d.Project, d.App); err != nil {
 		return err
 	}
-	all, err := r.p.ProjectEnv(ctx, d.Project, d.App)
+	all, err := r.environment(ctx, d.Project, d.App, d.Preview)
+	if d.Preview != "" && err != nil {
+		return err
+	}
 	if err == nil {
 		// Env built into browser code is public: the build gets it from
 		// every source, secrets included, and the deploy remembers it.
@@ -252,10 +256,10 @@ func (r *rt) pipeline(ctx context.Context, d *Deploy, src, kind string, log io.W
 		if err != nil {
 			return err
 		}
-		if req.Env[nextKeyEnv], err = r.nextActionsKey(ctx, d.Project, d.App, all); err != nil {
+		if req.Env[nextKeyEnv], err = r.nextActionsKey(ctx, d.Project, keyOwner(d.App, d.Preview), all); err != nil {
 			return err
 		}
-		req.NextCache = r.hasService(ctx, d.Project, "valkey")
+		req.NextCache = d.Preview == "" && r.hasService(ctx, d.Project, "valkey")
 		req.Postgres = r.hasService(ctx, d.Project, "postgres")
 	}
 	// The build's deadline covers unpacking its source too.
@@ -282,7 +286,7 @@ func (r *rt) pipeline(ctx context.Context, d *Deploy, src, kind string, log io.W
 		}
 		if l := req.Launch; l != nil && l.Secret != "" && l.Files == nil {
 			// Made once and kept, for every build, instance and preview.
-			key, err := r.appKey(ctx, d.Project, d.App, l.Secret, all)
+			key, err := r.appKey(ctx, d.Project, keyOwner(d.App, d.Preview), l.Secret, all)
 			if err != nil {
 				return err
 			}
@@ -761,7 +765,7 @@ func (r *rt) startInstances(ctx context.Context, st *AppState, d *Deploy, spec *
 			}
 		}()
 	}
-	wg.Wait()
+	platform.WaitForAppHealth(ctx, d.Project, wg.Wait)
 	if err := errors.Join(errs...); err != nil {
 		r.removeInstances(ctx, out)
 		return nil, err
@@ -1158,7 +1162,7 @@ func healthWant(path string) string {
 // instanceEnv is the env every instance of an app environment gets, and its
 // hash: when the hash changes the app restarts.
 func (r *rt) instanceEnv(ctx context.Context, project, app, preview string, spec *manifest.App) (map[string]string, string, error) {
-	env, err := r.p.ProjectEnv(ctx, project, app)
+	env, err := r.environment(ctx, project, app, preview)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1178,40 +1182,21 @@ func (r *rt) instanceEnv(ctx context.Context, project, app, preview string, spec
 	switch {
 	case version:
 		// An old version at its own address: production's data, read-only,
-		// and its mail to the dev inbox.
+		// without production mail credentials.
 		env["TIFFIN_READ_ONLY"] = "1"
-		if u := env["SMTP_URL"]; u != "" {
-			env["SMTP_URL"] = email.PreviewSMTPURL(u, preview)
-		}
-		if err := r.readOnlyServices(ctx, project, "", env); err != nil {
-			return nil, "", err
-		}
 	case preview != "":
 		env["TIFFIN_PREVIEW"] = preview
-		// Previews never send real mail: their SMTP user routes to the dev inbox.
-		if u := env["SMTP_URL"]; u != "" {
-			env["SMTP_URL"] = email.PreviewSMTPURL(u, preview)
-		}
-		// Nor do they touch production's database, unless the project says so.
-		if b := r.previewBranch(ctx, project, preview); b != "" {
-			if err := r.useBranch(ctx, project, b, env); err != nil {
-				return nil, "", err
-			}
-		}
 	}
 	if spec.Role != manifest.RoleWorker {
 		d := &Deploy{Project: project, App: app, Preview: preview}
 		env["TIFFIN_URL"] = r.deployURL(d, spec)
-		if preview != "" && !version {
-			auth.PreviewEnv(env, env["TIFFIN_URL"])
-		}
 		if spec.Framework == manifest.FrameworkNext {
 			nextOrigin(env, r.deployURL(&Deploy{Project: project, App: app}, spec), env["TIFFIN_URL"], preview != "" && !version)
 		}
 	}
 	addPublicAliases(env, spec)
 	if spec.Framework == manifest.FrameworkNext {
-		if env[nextKeyEnv], err = r.nextActionsKey(ctx, project, app, env); err != nil {
+		if env[nextKeyEnv], err = r.nextActionsKey(ctx, project, keyOwner(app, preview), env); err != nil {
 			return nil, "", err
 		}
 	}
@@ -1221,7 +1206,7 @@ func (r *rt) instanceEnv(ctx context.Context, project, app, preview string, spec
 			if env[name] != "" {
 				continue
 			}
-			if v, ok, err := r.storedKey(ctx, project, app, name); err != nil {
+			if v, ok, err := r.storedKey(ctx, project, keyOwner(app, preview), name); err != nil {
 				return nil, "", err
 			} else if ok {
 				env[name] = v

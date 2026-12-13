@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/libdns/libdns"
 )
 
 // A managed box is one ShipTiffin's control plane installed in the
@@ -188,4 +190,41 @@ func GiveOffsiteGrant(ctx context.Context, g *OffsiteGrant) error {
 		return errors.New("off-site grant: the backup module is not running")
 	}
 	return fn(ctx, g)
+}
+
+// ---- the wildcard certificate of a managed box ----
+
+// ChallengeDNS publishes and removes ACME DNS-01 answers (what certmagic
+// asks of a DNS provider).
+type ChallengeDNS interface {
+	libdns.RecordAppender
+	libdns.RecordDeleter
+}
+
+var (
+	challengeMu sync.Mutex
+	challengeFn func(domain string) ChallengeDNS
+)
+
+// HandleManagedChallenge registers the managed module's source of DNS-01
+// providers (see ManagedChallenge).
+func HandleManagedChallenge(fn func(domain string) ChallengeDNS) {
+	challengeMu.Lock()
+	defer challengeMu.Unlock()
+	challengeFn = fn
+}
+
+// ManagedChallenge is the DNS-01 provider for a wildcard certificate of
+// domain: non-nil only on a managed box, for the shiptiffin.app name in its
+// licence, while its subscription is active. The control plane publishes the
+// answers; the box holds no DNS credential. Everywhere else it is nil and
+// each name gets its own certificate, as on a box without a DNS provider.
+func ManagedChallenge(domain string) ChallengeDNS {
+	challengeMu.Lock()
+	fn := challengeFn
+	challengeMu.Unlock()
+	if fn == nil || domain == "" {
+		return nil
+	}
+	return fn(domain)
 }

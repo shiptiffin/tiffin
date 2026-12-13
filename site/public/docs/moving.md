@@ -18,6 +18,7 @@ tiffin projects duplicate shop shop-copy             # a copy on this box
 tiffin projects export shop -o shop.tiffin           # one file
 tiffin projects import shop.tiffin --name shop-2     # a new project from it
 tiffin projects move shop --to prod                  # to another box (a name from `tiffin up`)
+tiffin projects move shop --from local --to prod     # from a box that is not the current one
 ```
 
 The dashboard has the same under a project's **Settings › Copy & move** (Duplicate,
@@ -87,7 +88,9 @@ the destroyed project's data (that is how its undo works).
 `tiffin projects move <project> --to <box>` moves a project to another box this CLI knows
 (see `~/.tiffin/boxes.json`). The export streams from this box straight into an import
 on the other (secrets travel inside it, never stored on your computer), with its History.
-Then it:
+"This box" is the one the CLI is on now, which is the last one `tiffin up`, `tiffin try`
+or `tiffin go-live` made. `--from <box>` names another, for example
+`tiffin projects move shop --from local --to prod` after making `prod`. Then it:
 
 - prints each app's old and new address;
 - re-points custom domains: with `--update-dns` the new box sets their DNS records where
@@ -95,8 +98,7 @@ Then it:
 - **stops** the project here: its apps go down, its data stays (`tiffin projects start
   <project>` brings it back). Destroy it here once you are happy with the move.
 
-If the import fails, an app of it not starting included, nothing here changes. Agents get the same as the `project_move` tool
-of `tiffin mcp`, when the CLI knows more than one box.
+If the import fails, an app of it not starting included, nothing here changes. Run a cross-box move in the owner’s terminal with both boxes configured and without a TIFFIN_TOKEN override.
 
 ### Stop and start
 

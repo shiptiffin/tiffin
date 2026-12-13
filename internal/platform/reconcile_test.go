@@ -247,3 +247,114 @@ func TestConvergeAddsAlwaysOnParts(t *testing.T) {
 		t.Fatalf("a plan without the database: %v", err)
 	}
 }
+
+type appHealthSpy struct{}
+type onAppReconcile struct{}
+
+func (appHealthSpy) Name() string    { return "spy-app-health" }
+func (appHealthSpy) Kinds() []string { return []string{change.KindApp} }
+func (appHealthSpy) Reconcile(ctx context.Context, _ *Platform, project, _ string, _ json.RawMessage) error {
+	if f, ok := ctx.Value(onAppReconcile{}).(func(context.Context, string)); ok {
+		f(ctx, project)
+	}
+	return nil
+}
+
+func init() { Register(appHealthSpy{}) }
+
+func TestReconcileHealthWaitLetsAnotherProjectProgress(t *testing.T) {
+	db, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := &Platform{DB: db, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	p.rec = newReconciler(p)
+	for _, project := range []string{"slow", "fast", "third"} {
+		c := &change.Change{ID: "chg_" + project, Project: project, Version: 1, At: time.Now(),
+			Plan: change.Plan{Project: project, Ops: []change.Op{{Action: change.Create, Address: "app/web", After: json.RawMessage(`{}`)}}}}
+		if err := db.Commit(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entered := make(chan string, 10)
+	ready := make(chan struct{})
+	first := true
+	ctx, cancel := context.WithCancel(context.Background())
+	ctx = context.WithValue(ctx, onAppReconcile{}, func(ctx context.Context, project string) {
+		entered <- project
+		if project == "slow" && first {
+			first = false
+			WaitForAppHealth(ctx, project, func() {
+				select {
+				case <-ready:
+				case <-ctx.Done():
+				}
+			})
+			entered <- "promote"
+		}
+	})
+	done := make(chan struct{})
+	go func() { p.rec.run(ctx); close(done) }()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("workers did not stop")
+		}
+	}()
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case got := <-entered:
+			if got != want {
+				t.Fatalf("expected %s, got %s", want, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("did not see " + want)
+		}
+	}
+	p.ReconcileProject("slow")
+	expect("slow")
+	for range 10 {
+		p.ReconcileProject("slow")
+	}
+	p.ReconcileProject("fast")
+	expect("fast")
+	p.ReconcileProject("third")
+	expect("third")
+	close(ready)
+	expect("promote")
+	expect("slow")
+}
+
+// The scheduler can cancel a queued writer even if another project is
+// still running. A callback for a different project cannot release it.
+func TestReconcileWriterCancellation(t *testing.T) {
+	r := newReconciler(nil)
+	r.writer <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		r.converge(ctx, "waiting")
+		close(done)
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled project blocked on the writer")
+	}
+	ctx = context.WithValue(context.Background(), appWaitKey{}, appWait{"one", r.writer})
+	for _, project := range []string{"two", "one"} {
+		WaitForAppHealth(ctx, project, func() {
+			if unlocked := len(r.writer) == 0; unlocked != (project == "one") {
+				t.Fatalf("wrong project was allowed to yield writer: %s", project)
+			}
+		})
+	}
+	if len(r.writer) != 1 {
+		t.Fatal("resumed without writer")
+	}
+}

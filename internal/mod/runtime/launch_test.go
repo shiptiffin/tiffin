@@ -511,7 +511,7 @@ func TestAstroAppsGetAKeyAndTheirURLs(t *testing.T) {
 	if d2.Status != StatusLive || pv.Status != StatusLive {
 		t.Fatal(d2.Error, pv.Error)
 	}
-	if build(d2)[astroKeyEnv] != k1 || build(pv)[astroKeyEnv] != k1 {
+	if build(d2)[astroKeyEnv] != k1 || build(pv)[astroKeyEnv] == k1 || build(pv)[astroKeyEnv] == "" {
 		t.Fatal("the build key changed across deploys or previews")
 	}
 	spec, _ := h.r.appSpec(ctx, "shop", "api")
@@ -528,7 +528,7 @@ func TestAstroAppsGetAKeyAndTheirURLs(t *testing.T) {
 			continue // the first deploy's instances may still be draining
 		}
 		n++
-		if c.spec.Env[astroKeyEnv] != k1 {
+		if c.spec.Env[astroKeyEnv] != map[string]string{d2.ID: k1, pv.ID: build(pv)[astroKeyEnv]}[c.spec.Labels["tiffin.deploy"]] {
 			t.Errorf("%s: instance key %q", c.spec.Name, c.spec.Env[astroKeyEnv])
 		}
 		if c.spec.Env["PUBLIC_TIFFIN_URL"] == "" || c.spec.Env["PUBLIC_TIFFIN_URL"] != c.spec.Env["TIFFIN_URL"] {

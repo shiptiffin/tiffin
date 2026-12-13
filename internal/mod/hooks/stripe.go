@@ -156,8 +156,9 @@ func (r *resolver) paymentIntent(ctx context.Context, id string) (string, string
 	return r.invoiceOfPI(ctx, o)
 }
 
-// invoiceOfPI finds a PaymentIntent's invoice (it paid one: a subscription's)
-// through the invoice payments that name it, and resolves that.
+// invoiceOfPI finds a PaymentIntent's invoice (it pays one: a subscription's)
+// by its order reference, then through the invoice payments that name it,
+// and resolves that.
 func (r *resolver) invoiceOfPI(ctx context.Context, pi obj) (string, string, error) {
 	if in := idOf(pi["invoice"]); in != "" { // older API versions name it
 		return r.follow(ctx, "invoice", in, r.invoice)
@@ -165,6 +166,15 @@ func (r *resolver) invoiceOfPI(ctx context.Context, pi obj) (string, string, err
 	id := idOf(pi["id"])
 	if id == "" || r.c == nil {
 		return "", "", nil
+	}
+	// Until the invoice is paid no invoice payment names the PaymentIntent
+	// (a card that needs 3D Secure): Stripe puts the invoice's id in the
+	// PaymentIntent's order reference from the start.
+	pd, _ := pi["payment_details"].(obj)
+	if ref, _ := pd["order_reference"].(string); strings.HasPrefix(ref, "in_") {
+		if k, v, err := r.follow(ctx, "invoice", ref, r.invoice); k != "" || err != nil {
+			return k, v, err
+		}
 	}
 	list, err := r.fetch(ctx, "/v1/invoice_payments", url.Values{"payment[type]": {"payment_intent"}, "payment[payment_intent]": {id}, "limit": {"1"}})
 	if list == nil || err != nil {

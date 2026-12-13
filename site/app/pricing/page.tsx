@@ -6,8 +6,8 @@
 import Link from "next/link";
 import { money } from "@/lib/cloud/money";
 import { pageMeta } from "@/lib/meta";
-import { HETZNER_READ, regionalServers, regionalTotals, SERVER_SIZES, VOLUME_CENTS } from "@/lib/regional-pricing";
-import { Answer, CtaBand, Faq, FactTable, No, PageHead, Partly, Points, Section, Yes } from "../kit";
+import { HETZNER_READ, regionalEstimate, regionalServers, regionalTotals, SERVER_SIZES, VOLUME_CENTS } from "@/lib/regional-pricing";
+import { CtaBand, Faq, FactTable, No, PageHead, Partly, Points, Section, Yes } from "../kit";
 import { Compare } from "../compare";
 import { Pricing } from "../pricing";
 import "./pricing-page.css";
@@ -17,7 +17,7 @@ export const dynamic = "force-static";
 export const metadata = pageMeta({
   title: "Pricing for a managed box in the EU or US",
   description:
-    `A managed ShipTiffin box and its Hetzner server cost ${regionalTotals} before tax. Compare regional server sizes and the founding offer.`,
+    `A managed ShipTiffin box is $19 a month on any server you own. With a new Hetzner server it totals ${regionalTotals} before tax.`,
   path: "/pricing",
 });
 
@@ -33,8 +33,8 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     a: (
       <p>
         Two bills. ShipTiffin is $19 a month per box ($12 for our first 100 customers, locked for 24 months). Your
-        Hetzner server is billed separately. The 4 GB examples cost {regionalServers} before VAT, including an
-        IPv4 address and a 40 GB data volume. Our fee stays flat as you add traffic, seats or projects.
+        server is billed separately by its provider. At Hetzner, the 4 GB examples cost {regionalServers} before VAT,
+        including an IPv4 address and a 40 GB data volume. Our fee stays flat as you add traffic, seats or projects.
       </p>
     ),
   },
@@ -70,11 +70,11 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "What happens if I cancel?",
     a: (
       <p>
-        Your server and your apps keep running in your Hetzner account. Updates and the managed extras stop: monitoring,
+        Your server and your apps keep running in your own account. Updates and the managed extras stop: monitoring,
         backup copies off the server, resizing from your account, and support. Your shiptiffin.app address keeps working
         for 30 days, with an email when that starts, a week before it goes and when it goes, so you can point your own
         domain at the box. If you cancel and keep the server, the subscription runs to the end of the month you paid
-        for. To stop paying Hetzner too, delete the server.
+        for. To stop paying your provider too, delete the server.
       </p>
     ),
   },
@@ -126,8 +126,9 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "Is there a free plan or a trial?",
     a: (
       <p>
-        Not for the managed service. Instead there&rsquo;s a 14-day money-back guarantee on what you pay us. Your server
-        is yours either way: if you change your mind, delete it in Hetzner and Hetzner stops billing.
+        Yes, on your own Mac. <code>tiffin try</code> runs a full box in a Linux VM with a starter site on it, with no
+        account, card or server (<Link href="/docs/local">how it works</Link>). The managed service has a 14-day
+        money-back guarantee on what you pay us, and the server is yours either way.
       </p>
     ),
   },
@@ -149,27 +150,22 @@ export default function PricingPage() {
     <>
       <PageHead
         kicker="Pricing"
-        title="$19 a box, plus your Hetzner server."
+        title="$19 a box, plus your server."
         crumbs={[["Pricing", "/pricing"]]}
         updated={UPDATED}
       >
         <p>
-          One plan: we set up a box on a server in your own Hetzner account and look after it. Hetzner bills you for the
-          server, at their prices. Or run the same open-source software yourself, free.
+          The managed fee covers all your projects on one server. The first 100 customers pay $12 a month for 24 months.
         </p>
       </PageHead>
 
       <div className="wrap pricing-answer">
-        <Answer>
-          <p>
-            ShipTiffin costs <strong>$19 a month per box</strong> ($12 a month for the first 100 customers, locked for 24
-            months). Including a 4 GB Hetzner server, an IPv4 address and a 40 GB data volume, the standard total is
-            {" "}{regionalTotals} before tax, based on Hetzner&rsquo;s {HETZNER_READ} prices.
-          </p>
-          <p>
-            Our fee never changes with traffic, projects or people. Self-hosting the same software is free.
-          </p>
-        </Answer>
+        <nav className="price-paths" aria-label="Choose a setup">
+          <Link href="/start?provider=own"><strong>Use my Ubuntu server</strong><span>$19/month + my existing server bill</span></Link>
+          <Link href="/start?provider=hetzner"><strong>Create a Hetzner server</strong><span>EU {money(regionalEstimate("EU").totalCents)} · US {money(regionalEstimate("US").totalCents)} / month total</span></Link>
+          <Link href="/open-source"><strong>Manage it myself</strong><span>$0 software fee + my server bill</span></Link>
+        </nav>
+        <p className="price-caption">Standard monthly estimates before tax for 4 GB, IPv4 and a 40 GB volume at {HETZNER_READ} prices. <Link href="#servers">Compare sizes</Link>.</p>
       </div>
 
       <Pricing />
@@ -177,8 +173,8 @@ export default function PricingPage() {
       <Section
         id="servers"
         kicker="Your server"
-        title="Hetzner server sizes a box can use"
-        sub={`Example sizes at Hetzner's prices on ${HETZNER_READ}, in US dollars before VAT. At setup you'll see your account's prices and the sizes in stock.`}
+        title="Server sizes, with Hetzner's prices as the example"
+        sub={`A box runs on any Ubuntu server with 4 GB of memory or more. These are the sizes we make at Hetzner, at its prices on ${HETZNER_READ}, in US dollars before VAT. At setup you'll see your account's prices and the sizes in stock.`}
         tone="sunk"
       >
         <FactTable
@@ -251,7 +247,7 @@ export default function PricingPage() {
         id="self-host"
         kicker="Managed or self-hosted"
         title="What $19 adds to the free software"
-        sub="Every box runs the same open-source Tiffin, with every part. The managed service sets it up in your Hetzner account and looks after it."
+        sub="Every box runs the same open-source Tiffin, with every part. The managed service sets it up on your server and looks after it."
       >
         <FactTable
           caption="ShipTiffin managed compared with self-hosting Tiffin for free"
@@ -259,15 +255,15 @@ export default function PricingPage() {
           head={["", "ShipTiffin, $19 a month", "Self-host, free"]}
           rows={[
             ["Every part on the box", <Yes key="a">Apps, Postgres, KV, files, sign-in, email, jobs, analytics, error tracking</Yes>, <Yes key="b">The same</Yes>],
-            ["Where the server runs", "Your Hetzner account, billed by Hetzner", "Your Hetzner account, or any Ubuntu 24.04 or 26.04 server you can SSH into"],
-            ["Setup", "In the browser, about 5 minutes; nothing to install", <>From your computer with <code>tiffin up</code>, a few minutes</>],
+            ["Where the server runs", "Any Ubuntu 24.04 or 26.04 server you own, or a new one in your Hetzner account", "Your Hetzner account, or any Ubuntu 24.04 or 26.04 server you can SSH into"],
+            ["Setup", <>About 5 minutes: in the browser at Hetzner, or one <code>tiffin go-live</code> command on a server you have</>, <>From your computer with <code>tiffin up</code>, a few minutes</>],
             ["Tiffin updates", <Yes key="a">Installed by the box, checked about hourly</Yes>, <Yes key="b">The same signed releases, installed by the box</Yes>],
             ["Backups on the server", <Yes key="a">Postgres to any second of the last 7 days</Yes>, <Yes key="b">The same</Yes>],
             ["Backups off the server", <Yes key="a">Every 6 hours, encrypted with a key only you hold, kept 30 days</Yes>, <Partly key="b">To an S3-compatible bucket you set up</Partly>],
             ["Monitoring from outside the box", <Yes key="a">An email when the box stops answering</Yes>, <No key="b" />],
             ["Address with HTTPS", "A free name.shiptiffin.app", "A free name under sslip.io, until you set your own domain"],
-            ["Bigger server", "From your account", <><code>tiffin up --name shop --type cax21</code></>],
-            ["Your Hetzner key", "Used to build the box, then forgotten", "Read from your shell when you run tiffin up"],
+            ["Bigger server", "From your account at Hetzner; at your provider elsewhere", <><code>tiffin up --name shop --type cax21</code></>],
+            ["Your Hetzner key", "Used to build the box, then forgotten. Not needed on a server you bring", "Read from your shell when you run tiffin up"],
             ["Support", <Yes key="a">By email, from the people who build it</Yes>, <No key="b">The docs and the code</No>],
           ]}
           note={
@@ -312,7 +308,7 @@ export default function PricingPage() {
       </Section>
 
       <CtaBand title="One box, every app on it">
-        $19 a month, plus your server at Hetzner&rsquo;s price. Set up in about five minutes.
+        $19 a month, plus your server at your provider&rsquo;s price. Set up in about five minutes.
       </CtaBand>
     </>
   );

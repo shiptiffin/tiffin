@@ -11,10 +11,10 @@ import { ProblemNote, sentence } from "@/components/problem";
 import { SegMeter } from "@/components/seg-meter";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/choice";
+import { Checkbox, Select } from "@/components/ui/choice";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
-import { countWords, duration, int, NNBSP, plainWords, words } from "@/lib/format";
+import { bytes, countWords, duration, int, NNBSP, plainWords, words } from "@/lib/format";
 import { useMe } from "@/lib/me";
 import { relative } from "@/lib/time";
 
@@ -24,6 +24,7 @@ function goSeconds(s: string) {
   return m ? Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) : NaN;
 }
 const per = (l: Limit) => `${int(l.requests)} per ${duration(l.windowSeconds)}`;
+const hostList = (value: string) => [...new Set(value.toLowerCase().split(/[,\s]+/).filter(Boolean))];
 const windowsFor = [30, 60, 120, 240, 720];
 const forWords = (m: number) => (m < 60 ? `${m} minutes` : m === 60 ? "an hour" : `${m / 60} hours`);
 
@@ -60,8 +61,10 @@ export function ProtectPage() {
   const s = st.data;
   const bans = s.crowdsec.decisions;
   const challenged = s.effective.challengeHosts ?? [];
-  const line = s.underAttack.on
-    ? `Under-attack mode is on: every visitor solves a challenge first, for ${duration(s.underAttack.minutesLeft * 60)} more.`
+  const line = s.edge.error
+    ? "Protection is degraded. The edge could not apply the requested rules."
+    : s.underAttack.on
+    ? `Under-attack mode is on for ${s.underAttack.hosts?.join(", ") || "all apps"} for ${duration(s.underAttack.minutesLeft * 60)} more.`
     : `Normal. ${bans ? `${countWords(bans, "address is", "addresses are", true)} banned` : "Nobody is banned"}; ${
         challenged.length ? "the challenge is on for some apps." : "the challenge is off until you need it."
       }`;
@@ -69,9 +72,15 @@ export function ProtectPage() {
   return (
     <Page wide>
       <PageHeader eyebrow={healthCrumbs} title="Protection" />
-      <StateLine danger={s.underAttack.on}>{line}</StateLine>
-      {!s.edge.applied && s.edge.error && <ProblemNote className="mt-5" error={new Error(s.edge.error)} title="The edge is serving without the latest protection settings" />}
+      <StateLine danger={s.underAttack.on || Boolean(s.edge.error)}>{line}</StateLine>
+      {!s.edge.applied && s.edge.error && <ProblemNote className="mt-5" error={new Error(s.edge.error)} title="Previous rules or initial limits remain. The settings below show what was requested." />}
 
+      {s.edge.requestedRevision && (
+        <p className="mt-2 text-xs text-ink-3">
+          Active policy <code>{s.edge.activeRevision ?? "unconfirmed"}</code>
+          {!s.edge.applied && <> · Requested <code>{s.edge.requestedRevision}</code></>}
+        </p>
+      )}
       <AttackLever s={s} admin={admin} onDone={refresh} />
 
       <Group label="Layers" id="layers" aside="From the outside in">
@@ -113,6 +122,8 @@ export function ProtectPage() {
         </Rows>
       </Group>
 
+      {admin && <RecentTraffic />}
+      <Endpoints s={s} admin={admin} onDone={refresh} />
       <Bans admin={admin} onDone={refresh} />
       <Noticed />
     </Page>
@@ -160,9 +171,12 @@ function Layer({
 function AttackLever({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; onDone: () => void }) {
   const [minutes, setMinutes] = useState(60);
   const [armed, setArmed] = useState(false);
+  const [target, setTarget] = useState("");
+  const selected = hostList(target);
   const ua = s.settings.underAttack;
   const on = useMutation({
-    mutationFn: () => mod2.underAttack(true, minutes),
+    mutationFn: () => mod2.underAttack(true, minutes, selected),
+    onError: onDone,
     onSuccess: () => {
       setArmed(false);
       onDone();
@@ -171,6 +185,7 @@ function AttackLever({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; o
   });
   const off = useMutation({
     mutationFn: () => mod2.underAttack(false),
+    onError: onDone,
     onSuccess: () => {
       onDone();
       toast({ title: "Under-attack mode is off. Normal limits are back." });
@@ -183,9 +198,9 @@ function AttackLever({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; o
       <section aria-live="polite" className="mt-8 rounded-[10px] border border-danger-rule bg-paper-raised px-5 py-4">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
           <div className="min-w-0 flex-1">
-            <p className="text-[0.9375rem] font-[550] text-danger">Under-attack mode is on</p>
+            <p className="text-[0.9375rem] font-[550] text-danger">{s.edge.error ? "Emergency rules requested" : "Under-attack mode is on"}</p>
             <p className="mt-1 text-[0.84375rem] text-ink-2">
-              Every visitor solves a small proof-of-work puzzle before reaching an app, and limits are down to {per(ua.limits.app)} per visitor
+              For {a.hosts?.join(", ") || "all apps"}, the emergency setting adds a browser challenge and a limit of {per(ua.limits.app)} per address
               {a.by ? `. Turned on by ${a.by}` : ""}
               {a.since ? ` ${relative(a.since)}` : ""}.
             </p>
@@ -216,9 +231,15 @@ function AttackLever({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; o
         <div className="min-w-0 flex-1">
           <p className="text-[0.9375rem] font-[550] text-ink">Under-attack mode</p>
           <p className="mt-1 max-w-[40rem] text-[0.84375rem] text-ink-2">
-            For a flood. Puts a proof-of-work challenge in front of every app and tightens limits to {per(ua.limits.app)} per visitor
-            {ua.limits.auth ? ` (sign-in ${per(ua.limits.auth)})` : ""}. People wait about a second; scripts and bots stall. It switches itself off.
+            Temporarily challenge browsers and tighten limits to {per(ua.limits.app)} per address
+            {ua.limits.auth ? ` (sign-in ${per(ua.limits.auth)})` : ""}. The dashboard stays reachable.
           </p>
+          {admin && (
+            <label className="mt-3 block max-w-md text-xs text-ink-2">
+              App hosts, separated by commas. Leave blank to cover all apps.
+              <Input className="mt-1 text-sm" placeholder="All apps" value={target} disabled={armed} onChange={(e) => setTarget(e.target.value)} />
+            </label>
+          )}
         </div>
         {admin ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -250,7 +271,8 @@ function AttackLever({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; o
       </div>
       {armed && (
         <p id="ua-guard" className="mt-3 border-t border-rule pt-3 text-[0.84375rem] text-ink-2">
-          Every visitor, including you and any API clients, will see the challenge until it ends or you turn it off. Scripts that can’t run JavaScript are stopped.
+          This affects <strong className="break-all">{selected.join(", ") || "all apps"}</strong>. Search crawlers, webhooks and API clients that can’t run JavaScript may stop working.
+          Review callback exceptions below before continuing.
         </p>
       )}
       {on.isError && <ProblemNote className="mt-3" error={on.error} />}
@@ -259,7 +281,7 @@ function AttackLever({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; o
 }
 
 function useSet(onDone: () => void) {
-  return useMutation({ mutationFn: (p: ProtectPatch) => mod2.setProtect(p), onSuccess: onDone });
+  return useMutation({ mutationFn: (p: ProtectPatch) => mod2.setProtect(p), onSettled: onDone });
 }
 
 function Limits({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; onDone: () => void }) {
@@ -276,14 +298,14 @@ function Limits({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; onDone
   return (
     <Layer
       name="Rate limits"
-      sub="Per visitor address"
+      sub="Per address and project"
       status={
         <>
-          Apps {per(L.app)}; sign-in {per(L.auth)}; the dashboard {per(L.dashboard)}.
+          {s.edge.error && "Requested settings. "}Apps {per(L.app)}; sign-in {per(L.auth)}; the dashboard {per(L.dashboard)}.
           {s.underAttack.on && <span className="text-warn-ink"> Tightened while under attack.</span>}
         </>
       }
-      note="A visitor over a limit is told to slow down (429) until the window passes."
+      note="Apps in a project share a limit. A box-wide cap of four times the app limit covers requests across projects. Fingerprinted assets have their own allowance."
       action={
         admin &&
         !editing && (
@@ -356,33 +378,123 @@ function Challenge({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; onD
   const set = useSet(onDone);
   const hosts = s.settings.challenge.hosts ?? [];
   const all = hosts.includes("*");
-  const flip = () => {
-    const before = hosts;
-    const next = all ? [] : ["*"];
-    set.mutate(
-      { challenge: { hosts: next } },
-      {
-        onSuccess: () =>
-          toast({
-            title: next.length ? "Every app now asks visitors to solve the challenge." : "The challenge is off for every app.",
-            action: { label: "Undo", run: () => mod2.setProtect({ challenge: { hosts: before } }).then(onDone) },
-          }),
-      },
-    );
-  };
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const selected = hostList(value);
   return (
     <Layer
       name="Bot challenge"
       sub="Proof of work in the browser"
-      lever={<Breaker label="Bot challenge on every app" state={hosts.length ? "on" : "off"} disabled={!admin || set.isPending} onFlip={flip} />}
       status={
-        <>
-          {all ? "On for every app." : hosts.length ? <>On for {hosts.map((h, i) => <span key={h}>{i > 0 && ", "}<span className="ident">{h}</span></span>)}.</> : "Off. Under-attack mode turns it on for every app."}
-          {set.isError && <ProblemNote className="mt-2" error={set.error} />}
-        </>
+        <span className="break-all">
+          {s.edge.error && "Requested settings. "}
+          {all ? "Every app." : hosts.length ? `Selected hosts only. ${hosts.join(", ")}.` : "Off outside under-attack mode."}
+        </span>
       }
-      note={`The browser spends about a second on a puzzle (difficulty ${s.settings.challenge.difficulty}) before the page loads. People barely notice; scrapers pay for every request. Clients that can’t run JavaScript are stopped too, so keep it off for apps that serve an API.`}
-    />
+      note="After one successful check, a clearance cookie lasts up to 24 hours. Automated browsers can pass. Rate limits continue to apply."
+      action={admin && !editing && <Button size="sm" variant="ghost" onClick={() => { setValue(hosts.join(", ")); setEditing(true); }}>Edit hosts</Button>}
+    >
+      {editing && (
+        <form className="mt-3 grid gap-2 rounded-lg bg-paper-sunk p-4 text-sm" onSubmit={(event) => {
+          event.preventDefault();
+          set.mutate({ challenge: { hosts: selected } }, { onSuccess: () => {
+            setEditing(false);
+            toast({ title: "Saved challenge hosts.", action: { label: "Undo", run: () => mod2.setProtect({ challenge: { hosts } }).then(onDone) } });
+          } });
+        }}>
+          <label>App hosts, separated by commas. Enter * for all apps or clear to switch off.
+            <Input className="mt-1" value={value} onChange={(e) => setValue(e.target.value)} placeholder="shop.example.com, blog.example.com" />
+          </label>
+          <p className="text-xs text-ink-2">Crawlers and API clients can’t complete a browser challenge. Review the endpoint exceptions below first.</p>
+          {!!s.settings.challenge.exemptPaths?.length && <p className="break-all text-xs">Existing exceptions across all hosts include {s.settings.challenge.exemptPaths.join(", ")}.</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={set.isPending || (selected.includes("*") && selected.length > 1)}>Save hosts</Button>
+          </div>
+          {set.isError && <ProblemNote error={set.error} />}
+        </form>
+      )}
+    </Layer>
+  );
+}
+
+function RecentTraffic() {
+  const sample = useQuery({ queryKey: ["protect-traffic"], queryFn: mod2.protectTraffic, refetchInterval: 60_000, retry: false });
+  return (
+    <Group label="Recent app traffic" id="traffic" aside="Top groups by bytes sent">
+      <p className="mb-3 text-sm text-ink-2">The last 512 KiB of logs, up to 15 minutes. Time adds up request durations. Hits count only cache hits reported by the app. Both the app and the edge can return 403 and 429.</p>
+      {sample.isError ? <ProblemNote error={sample.error} /> : !sample.data ? <Skeleton className="h-10" /> :
+       !sample.data.length ? <p className="text-sm text-ink-3">No recent app traffic in this sample.</p> :
+        <div className="overflow-x-auto">
+          <table className="w-full text-right text-sm tnum">
+            <thead className="text-xs text-ink-3"><tr>
+              <th className="py-2 text-left">Host and routes</th><th className="pl-4">Crawler</th>
+              <th className="pl-4">Requests</th><th className="pl-4">Sent</th><th className="pl-4">Time</th><th className="pl-4">Hits</th><th className="pl-4">403</th><th className="pl-4">429</th>
+            </tr></thead>
+            <tbody>{sample.data.map((row) => (
+              <tr key={[row.host, row.family, row.purpose].join("/")} className="border-t border-rule">
+                <th scope="row" className="min-w-36 max-w-72 py-2 text-left font-normal"><span className="ident break-all">{row.host}</span><span className="block text-xs text-ink-3">{row.family}</span></th>
+                <td className="pl-4">{row.purpose === "user" ? "User request" : row.purpose}</td>
+                <td className="pl-4">{int(row.requests)}</td><td className="whitespace-nowrap pl-4">{bytes(row.bytes)}</td>
+                <td className="whitespace-nowrap pl-4">{int(row.durationMs)} ms</td><td className="pl-4">{int(row.cacheHits)}</td>
+                <td className="pl-4">{int(row.forbidden)}</td><td className="pl-4">{int(row.limited)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          <p className="mt-3 text-xs text-ink-3">Search, training and user requests match published crawler networks. Unverified claims do not match. Unclassified traffic includes people and other automation.</p>
+        </div>}
+    </Group>
+  );
+}
+
+function Endpoints({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; onDone: () => void }) {
+  const rows = s.settings.budgets ?? [];
+  const [editing, setEditing] = useState(false);
+  const [host, setHost] = useState("");
+  const [path, setPath] = useState("");
+  const [limit, setLimit] = useState({ requests: 30, windowSeconds: 60 });
+  const [exemptPost, setExemptPost] = useState(false);
+  const save = useSet(onDone);
+  const update = (budgets: typeof rows) => save.mutate({ budgets }, { onSuccess: () => {
+    setEditing(false);
+    toast({ title: "Saved endpoint rules.", action: { label: "Undo", run: () => mod2.setProtect({ budgets: rows }).then(onDone) } });
+  } });
+  return (
+    <Group label="Endpoint rules" id="endpoints" aside={admin && !editing && (
+      <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => {
+        setHost(""); setPath(""); setExemptPost(false); setEditing(true);
+      }}>Add rule</Button>
+    )}>
+      <p className="mb-3 text-sm text-ink-2">Add a tighter per-address limit for a costly route. A signed callback can skip the browser challenge on one exact POST path.</p>
+      {rows.map((row, index) => (
+        <div key={row.host + row.path} className="flex flex-wrap items-center gap-3 border-t border-rule py-3 text-sm">
+          <span className="ident min-w-0 flex-1 break-all">{row.host}{row.path}</span>
+          <span>{per(row.limit)}{row.exemptPost && " · POST skips challenge"}</span>
+          {admin && <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => update(rows.filter((_, i) => i !== index))}>Remove</Button>}
+        </div>
+      ))}
+      {editing && (
+        <form className="grid gap-3 rounded-lg bg-paper-sunk p-4 text-sm" onSubmit={(event) => {
+          event.preventDefault();
+          update([...rows, { host: host.trim(), path: path.trim(), limit, exemptPost }]);
+        }}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label>Host<Input required className="mt-1" value={host} onChange={(e) => setHost(e.target.value)} placeholder="shop.example.com" /></label>
+            <label>Exact path<Input required className="mt-1" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/api/events" /></label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <NumberBox value={limit.requests} label="Endpoint requests" onChange={(requests) => setLimit({ ...limit, requests })} /> requests per
+            <NumberBox value={limit.windowSeconds} label="Endpoint window in seconds" onChange={(windowSeconds) => setLimit({ ...limit, windowSeconds })} /> seconds
+          </div>
+          <label className="flex items-center gap-2"><Checkbox checked={exemptPost} onCheckedChange={(v) => setExemptPost(v === true)} />Skip the browser challenge on POST. My app verifies the sender.</label>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={save.isPending}>Save rule</Button>
+          </div>
+        </form>
+      )}
+      {save.isError && <ProblemNote error={save.error} />}
+    </Group>
   );
 }
 
@@ -414,7 +526,7 @@ function Waf({ s, admin, onDone }: { s: ProtectStatus; admin: boolean; onDone: (
       }
       status={
         <>
-          {on ? "On for every app." : "Off."} Coraza with the OWASP core rules.
+          {s.edge.error ? "Requested setting unknown at the edge." : on ? "On for every app." : "Off."} Coraza with the OWASP core rules.
           {set.isError && <ProblemNote className="mt-2" error={set.error} />}
         </>
       }

@@ -107,7 +107,7 @@ func TestOldVersionAtItsAddress(t *testing.T) {
 	if !strings.Contains(ie["DATABASE_URL"], "p_shop__read:") || ie["PGUSER"] != "p_shop__read" || ie["TIFFIN_READ_ONLY"] != "1" {
 		t.Fatalf("old version's database: %s %s %q", ie["DATABASE_URL"], ie["PGUSER"], ie["TIFFIN_READ_ONLY"])
 	}
-	if ie["TIFFIN_URL"] != v1.URL || ie["TIFFIN_PREVIEW"] != "" || ie["GREETING"] != "hello" {
+	if ie["TIFFIN_URL"] != v1.URL || ie["TIFFIN_PREVIEW"] != "" || ie["GREETING"] != "" {
 		t.Fatalf("old version's env: TIFFIN_URL %q, preview %q, GREETING %q", ie["TIFFIN_URL"], ie["TIFFIN_PREVIEW"], ie["GREETING"])
 	}
 	if pe := h.instanceEnv("api", ""); strings.Contains(pe["DATABASE_URL"], "__read") || pe["TIFFIN_READ_ONLY"] != "" {

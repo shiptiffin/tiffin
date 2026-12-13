@@ -73,7 +73,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "What if ShipTiffin goes away?",
     a: (
       <p>
-        Your server is in your Hetzner account and keeps running. The software on it is open source, your data is in
+        Your server is in your own account and keeps running. The software on it is open source, your data is in
         standard formats (Postgres, S3-compatible files, a Redis-compatible store), and any project exports to a single
         file. See <Link href="/open-source">running Tiffin yourself</Link>.
       </p>
@@ -101,7 +101,7 @@ export default function Security() {
         }
       >
         <p>
-          Your box runs in your own Hetzner account. Here is what ShipTiffin, the company, can reach, what it can&rsquo;t,
+          Your box runs on a server you own. Here is what ShipTiffin, the company, can reach, what it can&rsquo;t,
           and what the box does to protect your apps.
         </p>
       </PageHead>
@@ -109,8 +109,9 @@ export default function Security() {
       <div className="wrap sec-answer">
         <Answer>
           <p>
-            ShipTiffin uses your Hetzner API key to build your server, then forgets it, and lists every call it made in
-            your account. After setup it has no SSH access, never holds your box&rsquo;s owner token, and can&rsquo;t read
+            On a server you bring, ShipTiffin never connects to it at all: your own command installs the box. When it
+            makes a server at Hetzner, it uses your Hetzner API key to build it, then forgets the key, and lists every
+            call it made in your account. After setup it has no SSH access, never holds your box&rsquo;s owner token, and can&rsquo;t read
             your backups: your box encrypts them with a passphrase only you hold.
           </p>
           <p>
@@ -267,8 +268,7 @@ export default function Security() {
             [
               "The installer checks too",
               <p key="i">
-                <code>install.sh</code> picks your build from the signed release list and checks its sha256 (and the
-                list&rsquo;s signature when <code>minisign</code> is installed).
+                <code>install.sh</code> requires <code>minisign</code>. It verifies the release list before downloading the binary, then checks the binary’s SHA-256. <a href="/install.sh">Read the installer</a> and compare the public key with the release keys in the repository.
               </p>,
             ],
           ]}
@@ -293,7 +293,7 @@ export default function Security() {
             [
               "Confirm it's you",
               <p key="c">
-                Creating an API key that lasts over a day or has full access, adding a passkey, or changing an email address
+                Creating an API key that lasts over a day or allows changes, adding a passkey, or changing an email address
                 needs a strong sign-in in the last 10 minutes. Each new key or passkey is emailed to you.
               </p>,
             ],
@@ -464,7 +464,7 @@ export default function Security() {
       </Section>
 
       <CtaBand title="A server that stays yours.">
-        $19 a month per box, plus the server, billed by Hetzner to you at their prices. Or{" "}
+        $19 a month per box, plus the server, billed to you by your provider. Or{" "}
         <Link href="/open-source">run it yourself</Link>, free.
       </CtaBand>
     </div>

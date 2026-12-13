@@ -49,6 +49,8 @@ Your API key decides what you can reach: some projects or all of them, with full
 // coreNote explains the default tool set and how to reach the rest.
 const coreNote = `
 
+Use analytics_next after a page or event for the next different observation per visit. Preserve unclear and open visits. Use analytics_funnel for a project's main conversion path or pass steps for a one-off query. Check observedSessions before treating a missing step as abandonment. For available pages, events or tagging examples, use run with analytics_overview, analytics_events or analytics_setup.
+
 Tools: this server lists the core tools (projects, plan/apply, deploys and logs, templates and git deploys, secrets, database, storage basics, domains, usage, changes and undo). Every other Tiffin operation (queues, workflows, email, auth users, analytics, observability, backups, branches, snapshots, people, keys...) is still reachable through "run": tiffin.tools("queue") lists the names (with summaries) matching a word, tiffin.schema(name) returns a tool's input schema, and tiffin.call(name, args) calls it. Example: return tiffin.tools("email"). To list every tool directly, start the server with "tiffin mcp --tools all" (or connect to /mcp?tools=all).`
 
 // Tool groups: which tools a server lists. "run" reaches every tool in
@@ -63,6 +65,7 @@ const (
 var CoreTools = []string{
 	// projects and usage
 	"projects_list", "project_get", "project_manifest", "project_usage", "project_destroy", "whoami", "status",
+	"analytics_funnel", "analytics_next",
 	// plan, apply, history
 	"plan", "apply", "changes_list", "change_get", "change_undo",
 	// deploys and logs

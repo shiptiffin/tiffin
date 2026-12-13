@@ -315,7 +315,7 @@ const nsNextKeys = "runtime/next-keys"
 
 // nextActionsKey is the Server Actions key of an app: the app's own
 // (env or secret) when it sets one, otherwise one the box made for it once
-// and keeps, sealed. Previews share their app's key.
+// and keeps, sealed. Each preview has a separate key.
 func (r *rt) nextActionsKey(ctx context.Context, project, app string, env map[string]string) (string, error) {
 	return r.appKey(ctx, project, app, nextKeyEnv, env)
 }
@@ -342,7 +342,7 @@ func (r *rt) storedKey(ctx context.Context, project, app, name string) (string, 
 
 // appKey is an app's key named name (env): the app's own (env or secret)
 // when it sets one, otherwise one the box made for it once and keeps,
-// sealed. Previews share their app's key.
+// sealed. Each preview has a separate key.
 func (r *rt) appKey(ctx context.Context, project, app, name string, env map[string]string) (string, error) {
 	if v := env[name]; v != "" {
 		return v, nil

@@ -67,8 +67,11 @@ type BackupRestored struct {
 }
 
 func normalizeTargets(t, def []string) ([]string, error) {
-	if len(t) == 0 {
+	if t == nil {
 		t = def
+	}
+	if len(t) == 0 {
+		return nil, errors.New("select at least one restore target")
 	}
 	out := []string{}
 	for _, x := range t {
@@ -117,8 +120,11 @@ func (pv *BackupRestorePreview) Key() any {
 func Preview(ctx context.Context, p *platform.Platform, b *Backup, from string, targets []string, at *time.Time) (*BackupRestorePreview, error) {
 	pv := &BackupRestorePreview{Backup: b.ID, From: from, TakenAt: b.StartedAt, Time: at, Targets: targets,
 		Safety:   "a backup of the current state is taken first; its ID is returned so you can restore back",
-		Downtime: "Postgres and Valkey are stopped while their data is replaced (usually seconds); apps lose their connections and reconnect"}
-	projects, _ := p.DB.ListProjects(ctx)
+		Downtime: "Apps lose connections to the selected services while their data is replaced. The time depends on data size and storage speed"}
+	projects, err := p.DB.ListProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing projects before restore: %w", err)
+	}
 	if from == SourceOffsite && len(projects) == 0 {
 		pv.Safety = "none: this box has no projects to lose"
 	}
@@ -132,17 +138,28 @@ func Preview(ctx context.Context, p *platform.Platform, b *Backup, from string, 
 			}
 			rows, err := admin.Query(ctx, `SELECT datname FROM pg_database WHERE datname NOT IN ('template0','template1') ORDER BY datname`)
 			var dbs []string
-			if err == nil {
-				for rows.Next() {
-					var n string
-					if rows.Scan(&n) == nil {
-						dbs = append(dbs, n)
-					}
+			if err != nil {
+				admin.Close(ctx)
+				return nil, err
+			}
+			for rows.Next() {
+				var n string
+				if err := rows.Scan(&n); err != nil {
+					rows.Close()
+					admin.Close(ctx)
+					return nil, err
 				}
-				rows.Close()
+				dbs = append(dbs, n)
 			}
 			admin.Close(ctx)
-			what := fmt.Sprintf("the whole Postgres cluster: every database (%d now) goes back to its state at %s; changes since then are lost and databases created since are removed", len(dbs), b.StartedAt.Format(time.RFC3339))
+			if err := rows.Err(); err != nil {
+				return nil, err
+			}
+			point := "the Postgres backup in this set"
+			if from == SourceOffsite && b.Offsite != nil && !b.Offsite.PostgresAt.IsZero() {
+				point += " completed at " + b.Offsite.PostgresAt.Format(time.RFC3339)
+			}
+			what := fmt.Sprintf("all %d databases go back to %s. Later changes and databases created since then are lost", len(dbs), point)
 			if at != nil {
 				what = fmt.Sprintf("the whole Postgres cluster: every database (%d now) goes back to its state at %s (backup %s, then the log replayed up to that moment); changes since then are lost and databases created since are removed",
 					len(dbs), at.UTC().Format(time.RFC3339), b.ID)
@@ -156,8 +173,11 @@ func Preview(ctx context.Context, p *platform.Platform, b *Backup, from string, 
 			if err != nil {
 				return nil, err
 			}
-			n, _ := c.Int(ctx, "DBSIZE")
+			n, err := c.Int(ctx, "DBSIZE")
 			c.Close()
+			if err != nil {
+				return nil, err
+			}
 			what := fmt.Sprintf("all Valkey keys of every project (%d now) are replaced by the %s snapshot", n, b.StartedAt.Format(time.RFC3339))
 			if at != nil {
 				what += fmt.Sprintf(", the newest at or before %s: Valkey keeps no log to replay, so it goes back to that backup, not to the second", at.UTC().Format(time.RFC3339))
@@ -190,11 +210,13 @@ func Preview(ctx context.Context, p *platform.Platform, b *Backup, from string, 
 
 // restoreFrom is where a restore reads a set from.
 type restoreFrom struct {
-	b     *Backup
-	from  string
-	dir   string // the set's files: its local directory, or a download of the off-box copy
-	repo  int    // pgBackRest repository: 1 local, 2 off-box
-	label string // its Postgres backup in that repository
+	b              *Backup
+	from           string
+	dir            string // the set's files: its local directory, or a download of the off-box copy
+	repo           int    // pgBackRest repository: 1 local, 2 off-box
+	label          string // its Postgres backup in that repository
+	systemID       string // verified off-site cluster, bound to the selected label
+	replaceCluster bool   // another box's cluster is taking over this empty box
 	// at is a point-in-time restore's moment: Postgres replays WAL from
 	// label up to it; the other targets come back from b.
 	at *time.Time
@@ -203,7 +225,11 @@ type restoreFrom struct {
 // checkTargets refuses what the box cannot do.
 func checkTargets(ctx context.Context, p *platform.Platform, targets []string) error {
 	if slices.Contains(targets, TargetPlatform) {
-		if projects, err := p.DB.ListProjects(ctx); err != nil || len(projects) > 0 {
+		projects, err := p.DB.ListProjects(ctx)
+		if err != nil {
+			return fmt.Errorf("cannot verify whether the box is empty: %w", err)
+		}
+		if len(projects) > 0 {
 			return fmt.Errorf("the platform target replaces every project's settings, so it is only for a box with no projects (recovering a lost box onto a new one); this box has %d", len(projects))
 		}
 	}
@@ -232,6 +258,16 @@ func restore(ctx context.Context, p *platform.Platform, src restoreFrom, targets
 	start := time.Now()
 	if err := checkTargets(ctx, p, targets); err != nil {
 		return nil, err
+	}
+	if src.from == SourceOffsite && slices.Contains(targets, TargetPostgres) {
+		live, err := clusterID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		src.replaceCluster = src.systemID != live
+		if src.replaceCluster && (safety || !slices.Contains(targets, TargetPlatform)) {
+			return nil, errors.New("another cluster's backup requires an empty box and its platform state")
+		}
 	}
 	out := &BackupRestored{Backup: src.b.ID, From: src.from, Time: src.at, Targets: targets}
 	// Sets taken before now no longer match the database: they are not
@@ -276,7 +312,7 @@ func restore(ctx context.Context, p *platform.Platform, src restoreFrom, targets
 		case TargetFiles:
 			err = stageFiles(ctx, src.dir, src.b, &plan)
 		case TargetPlatform:
-			err = stagePlatform(ctx, p, src.dir, &plan)
+			err = stagePlatform(ctx, p, src.dir, &plan, src.replaceCluster)
 		}
 		if err != nil {
 			return out, failed(t, err)
@@ -336,6 +372,22 @@ func restorePostgres(ctx context.Context, p *platform.Platform, src restoreFrom)
 	if src.label == "" {
 		return "", errors.New("this backup has no Postgres part")
 	}
+	// A safety copy or a lengthy download may have changed retention.
+	// Verify the exact label again immediately before any service downtime.
+	info, err := repoInfoOf(ctx, src.repo)
+	if err != nil {
+		return "", fmt.Errorf("cannot verify the Postgres repository before restore: %s", clean(err))
+	}
+	if !slices.ContainsFunc(info, func(b repoBackup) bool {
+		return b.Label == src.label && (src.repo == 1 || (src.systemID != "" && src.systemID == b.SystemID))
+	}) {
+		return "", errors.New("the selected Postgres backup is no longer available in the expected repository")
+	}
+	if src.replaceCluster {
+		if err := checkTargets(ctx, p, []string{TargetPlatform}); err != nil {
+			return "", err
+		}
+	}
 	if err := systemctl(ctx, "stop", postgres.UnitName); err != nil {
 		return "", err
 	}
@@ -348,7 +400,7 @@ func restorePostgres(ctx context.Context, p *platform.Platform, src restoreFrom)
 	_, rerr := run(ctx, append(args, "restore")...)
 	note := ""
 	if rerr == nil && src.repo == 2 {
-		note, rerr = adoptCluster(ctx, p)
+		note, rerr = adoptCluster(ctx, p, src)
 	}
 	// Start again whatever happened. A restore that failed partway may have
 	// rewritten some files already; the safety backup taken before it is how
@@ -363,36 +415,72 @@ func restorePostgres(ctx context.Context, p *platform.Platform, src restoreFrom)
 	return note, rerr
 }
 
-// adoptCluster runs after a restore from the bucket, Postgres stopped: when
-// the local repository belongs to another cluster (this box's own, before
-// it took on a lost box's), it is started again for the restored one, and
-// the off-box copies resume (the bucket's backups are the restored
-// cluster's own).
-func adoptCluster(ctx context.Context, p *platform.Platform) (string, error) {
-	note := ""
+// clusterID reads the physical identifier without relying on PostgreSQL
+// accepting connections (it is also used just after recovery).
+func clusterID(ctx context.Context) (string, error) {
 	out, err := datakit.Run(ctx, postgres.BinDir+"/pg_controldata", "-D", postgres.DataDir)
 	if err != nil {
 		return "", err
 	}
-	var sysID string
-	for _, l := range strings.Split(out, "\n") {
-		if k, v, ok := strings.Cut(l, ":"); ok && strings.TrimSpace(k) == "Database system identifier" {
-			sysID = strings.TrimSpace(v)
+	for _, line := range strings.Split(out, "\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "Database system identifier" {
+			id := strings.TrimSpace(v)
+			if n, err := strconv.ParseUint(id, 10, 64); err == nil && n != 0 {
+				return id, nil
+			}
 		}
 	}
-	ids, err := stanzaSystemIDs(ctx, 1)
+	return "", errors.New("cannot identify the Postgres cluster")
+}
+
+// prepare a new repository before parking the old one. No stanza is
+// deleted, even when the replacement fails or the machine restarts.
+func rotateRepository(path, next string) (string, error) {
+	aside, err := os.MkdirTemp(filepath.Dir(path), "previous-cluster-")
 	if err != nil {
 		return "", err
 	}
-	if len(ids) > 0 && !slices.Contains(ids, sysID) {
-		for _, step := range [][]string{{"stop"}, {"--repo=1", "--force", "stanza-delete"}, {"start"}, {"--no-online", "stanza-create"}} {
-			if _, err := pgbackrest(ctx, append([]string{"--log-level-console=warn"}, step...)...); err != nil {
-				_, _ = pgbackrest(ctx, "start")
-				return "", fmt.Errorf("starting the local backup repository again for the restored cluster: %s", clean(err))
-			}
+	old := filepath.Join(aside, "pgbackrest")
+	if err := os.Rename(path, old); err != nil {
+		return "", err
+	}
+	if err := os.Rename(next, path); err != nil {
+		return old, errors.Join(err, os.Rename(old, path))
+	}
+	return old, nil
+}
+
+func adoptCluster(ctx context.Context, p *platform.Platform, src restoreFrom) (string, error) {
+	note := ""
+	id, err := clusterID(ctx)
+	if err != nil {
+		return "", err
+	}
+	if id != src.systemID {
+		return "", errors.New("restored cluster identity differs from the verified backup")
+	}
+	if src.replaceCluster {
+		uid, gid, err := pgIDs()
+		if err != nil {
+			return "", err
 		}
-		note = "the local backup repository held this box's earlier cluster; it was emptied and started again for the restored one (its old sets are gone)"
-		p.Log.Info("backup: local repository started again for the restored cluster")
+		next, err := os.MkdirTemp(Root, "new-cluster-")
+		if err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(next)
+		if err := os.Chown(next, uid, gid); err != nil {
+			return "", err
+		}
+		if _, err := pgbackrest(ctx, "--log-level-console=warn", "--repo1-path="+next, "--no-online", "stanza-create"); err != nil {
+			return "", fmt.Errorf("preparing a local repository for the restored cluster: %s", clean(err))
+		}
+		old, err := rotateRepository(RepoPath, next)
+		if err != nil {
+			return "", fmt.Errorf("switching local repositories (previous repository %s): %w", old, err)
+		}
+		note = "the previous local Postgres repository is preserved at " + old + ". Keep it until the new box has passed a restore drill."
+		p.Log.Info("backup: previous local Postgres repository preserved", "path", old)
 	}
 	if c, s := current(); c != nil && c.State != OffsiteActive {
 		n := *c
@@ -577,7 +665,7 @@ func writePlan(dataRoot string, plan platform.PendingImport) error {
 
 // stagePlatform prepares the set's platform state and box key for the swap
 // (adoptState keeps what belongs to this box) and adds them to the plan.
-func stagePlatform(ctx context.Context, p *platform.Platform, setDir string, plan *platform.PendingImport) error {
+func stagePlatform(ctx context.Context, p *platform.Platform, setDir string, plan *platform.PendingImport, replaceCluster bool) error {
 	src := filepath.Join(setDir, "platform")
 	for _, f := range []string{"state.db", "secrets.key"} {
 		if _, err := os.Stat(filepath.Join(src, f)); err != nil {
@@ -593,7 +681,7 @@ func stagePlatform(ctx context.Context, p *platform.Platform, setDir string, pla
 			return err
 		}
 	}
-	if err := adoptState(ctx, p, filepath.Join(dir, "state.db"), filepath.Join(dir, "secrets.key")); err != nil {
+	if err := adoptState(ctx, p, filepath.Join(dir, "state.db"), filepath.Join(dir, "secrets.key"), replaceCluster); err != nil {
 		return fmt.Errorf("preparing the state: %w", err)
 	}
 	plan.Swaps = append(plan.Swaps,

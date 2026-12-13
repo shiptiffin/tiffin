@@ -71,7 +71,7 @@ func newFakeNet(t *testing.T, latest string) *fakeNet {
 	f.npm = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.npmHits.Add(1)
 		if f.down.Load() {
-			http.Error(w, "down", 503)
+			http.Error(w, "down", http.StatusServiceUnavailable)
 			return
 		}
 		fmt.Fprintf(w, `{"version":%q}`, latest)
@@ -79,7 +79,7 @@ func newFakeNet(t *testing.T, latest string) *fakeNet {
 	f.gh = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.ghHits.Add(1)
 		if f.down.Load() {
-			http.Error(w, "down", 503)
+			http.Error(w, "down", http.StatusServiceUnavailable)
 			return
 		}
 		if r.Header.Get("User-Agent") == "" || strings.Contains(r.Header.Get("User-Agent"), "@") {

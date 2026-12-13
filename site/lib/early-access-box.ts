@@ -34,23 +34,3 @@ export function boxDeps(request: Request): Deps | null {
     },
   };
 }
-
-/**
- * At most `max` sign-ups from one address per window, per instance. A box
- * runs one instance of this site, so that is the whole limit; the
- * per-address email cooldown (RESEND_AFTER_MS) holds across instances.
- */
-export function rateLimiter(max: number, windowMs: number) {
-  const hits = new Map<string, number[]>();
-  return (key: string, now = Date.now()): boolean => {
-    const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
-    if (recent.length >= max) {
-      hits.set(key, recent);
-      return false;
-    }
-    recent.push(now);
-    hits.set(key, recent);
-    if (hits.size > 10_000) for (const [k, v] of hits) if (v.every((t) => now - t >= windowMs)) hits.delete(k);
-    return true;
-  };
-}

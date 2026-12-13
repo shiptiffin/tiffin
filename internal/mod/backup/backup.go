@@ -42,8 +42,8 @@ const (
 	LogPath  = "/var/lib/tiffin/logs/pgbackrest"
 	ConfPath = "/etc/pgbackrest/pgbackrest.conf"
 	Stanza   = "tiffin"
-	// MaxAge is how old the newest good backup may be before the box is unhealthy.
-	MaxAge = 26 * time.Hour
+	// Give the scheduler time for retries after the first missed interval.
+	backupGrace = time.Hour
 )
 
 const (
@@ -152,21 +152,37 @@ var DefaultSchedule = BackupSchedule{Enabled: true, FullEveryHours: 24, Incremen
 var oldDefaultSchedule = BackupSchedule{Enabled: true, FullEveryHours: 24, IncrementalEveryHours: 1, RetainFull: 7, DrillEnabled: true, DrillEveryDays: 7}
 
 func getSchedule(ctx context.Context, p *platform.Platform) BackupSchedule {
+	if p == nil || p.DB == nil {
+		return DefaultSchedule
+	}
 	raw, ok, _ := p.DB.KVGet(ctx, nsMeta, "schedule")
 	return scheduleFrom(raw, ok)
 }
 
-// scheduleFrom reads a saved schedule: the default when none is saved, or
-// when the saved one is the old default.
-func scheduleFrom(raw []byte, ok bool) BackupSchedule {
-	s := DefaultSchedule
-	if ok {
-		_ = json.Unmarshal(raw, &s)
+// MaxBackupAge follows the configured schedule. Disabling automatic backups
+// does not disable the warning that the newest recovery point is old.
+func MaxBackupAge(ctx context.Context, p *platform.Platform) time.Duration {
+	s := getSchedule(ctx, p)
+	hours := s.FullEveryHours
+	if s.IncrementalEveryHours > 0 {
+		hours = min(hours, s.IncrementalEveryHours)
 	}
-	if s == oldDefaultSchedule {
+	return time.Duration(max(1, hours))*time.Hour + backupGrace
+}
+
+// Mark new writes so deliberately choosing hourly backups survives the
+// migration of boxes that saved an unchanged pre-PITR default.
+type savedSchedule struct {
+	BackupSchedule
+	Version int `json:"version"`
+}
+
+func scheduleFrom(raw []byte, ok bool) BackupSchedule {
+	s := savedSchedule{BackupSchedule: DefaultSchedule}
+	if !ok || json.Unmarshal(raw, &s) != nil || (s.Version == 0 && s.BackupSchedule == oldDefaultSchedule) {
 		return DefaultSchedule
 	}
-	return s
+	return s.BackupSchedule
 }
 
 // Part is one component of a backup set.
@@ -509,9 +525,13 @@ func asUser(ctx context.Context, username, name string, args ...string) (string,
 
 // repoBackup is one entry of `pgbackrest info --output=json`.
 type repoBackup struct {
-	Label string `json:"label"`
-	Type  string `json:"type"`
-	Info  struct {
+	Label    string `json:"label"`
+	Type     string `json:"type"`
+	Database struct {
+		ID int `json:"id"`
+	} `json:"database"`
+	SystemID string `json:"-"` // resolved from the matching database in pgBackRest info
+	Info     struct {
 		Size       int64 `json:"size"`
 		Repository struct {
 			Delta int64 `json:"delta"`
@@ -582,8 +602,8 @@ func due(s BackupSchedule, list []Backup, now time.Time) string {
 	return ""
 }
 
-// since is when the box first ran the backup module.
-func since(ctx context.Context, p *platform.Platform) time.Time {
+// FirstRun is when the box first ran the backup module.
+func FirstRun(ctx context.Context, p *platform.Platform) time.Time {
 	if raw, ok, _ := p.DB.KVGet(ctx, nsMeta, "since"); ok {
 		if t, err := time.Parse(time.RFC3339, string(raw)); err == nil {
 			return t
@@ -598,6 +618,19 @@ func since(ctx context.Context, p *platform.Platform) time.Time {
 func (*Module) Start(ctx context.Context, p *platform.Platform) error {
 	if _, ok, _ := p.DB.KVGet(ctx, nsMeta, "since"); !ok {
 		_ = p.DB.KVPut(ctx, nsMeta, "since", []byte(time.Now().UTC().Format(time.RFC3339)))
+	}
+	// No backup can still be running across daemon restarts. A stale
+	// "running" record otherwise disables manual backups in the dashboard.
+	if list, err := List(ctx, p); err == nil {
+		for _, b := range list {
+			if b.Status == "running" {
+				b.Status, b.Error, b.FinishedAt = "failed", "backup interrupted by a service restart", time.Now().UTC()
+				b.DurationMs = b.FinishedAt.Sub(b.StartedAt).Milliseconds()
+				if err := save(ctx, p, &b); err != nil {
+					p.Log.Warn("recording interrupted backup", "err", err)
+				}
+			}
+		}
 	}
 	drillState.mu.Lock()
 	drillState.ctx = ctx
@@ -649,7 +682,7 @@ func scheduledDrill(ctx context.Context, p *platform.Platform, sched BackupSched
 	if len(drills) > 0 {
 		last = &drills[0]
 	}
-	if !drillDue(sched, last, since(ctx, p), time.Now()) {
+	if !drillDue(sched, last, FirstRun(ctx, p), time.Now()) {
 		return
 	}
 	c, _ := current()
@@ -723,7 +756,7 @@ func (*Module) Checks(ctx context.Context, p *platform.Platform) []platform.Chec
 	if err != nil {
 		return append(out, platform.Check{Name: "restore-drill", OK: false, Detail: err.Error()})
 	}
-	return append(out, drillCheck(drills, getSchedule(ctx, p), since(ctx, p), time.Now()))
+	return append(out, drillCheck(drills, getSchedule(ctx, p), FirstRun(ctx, p), time.Now()))
 }
 
 func backupChecks(ctx context.Context, p *platform.Platform) []platform.Check {
@@ -731,13 +764,13 @@ func backupChecks(ctx context.Context, p *platform.Platform) []platform.Check {
 	if err != nil {
 		return []platform.Check{{Name: "backups", OK: false, Detail: err.Error()}}
 	}
+	limit := MaxBackupAge(ctx, p)
 	last := lastOK(list, "")
 	if last == nil {
-		since := time.Now()
-		if raw, ok, _ := p.DB.KVGet(ctx, nsMeta, "since"); ok {
-			since, _ = time.Parse(time.RFC3339, string(raw))
+		if len(list) > 0 && list[0].Status == "failed" {
+			return []platform.Check{{Name: "backups", OK: false, Detail: "no successful backup yet, the latest attempt failed. Check `tiffin backups list` for errors."}}
 		}
-		if time.Since(since) < MaxAge {
+		if time.Since(FirstRun(ctx, p)) < limit && getSchedule(ctx, p).Enabled {
 			return []platform.Check{{Name: "backups", OK: true, Detail: "no backup yet; the first one runs shortly after the box starts"}}
 		}
 		return []platform.Check{{Name: "backups", OK: false, Detail: "no successful backup yet; run `tiffin backup` and check `tiffin backups list` for errors"}}
@@ -745,11 +778,14 @@ func backupChecks(ctx context.Context, p *platform.Platform) []platform.Check {
 	age := time.Since(last.StartedAt)
 	where := "on this server only (no off-box copies)"
 	if c, _ := current(); c != nil {
-		where = "on this server and copied off the box"
+		where = "on this server, off-box copy not confirmed for this set"
+		if last.Offsite.copiedTo(c) {
+			where = "on this server and copied off the box"
+		}
 	}
 	detail := fmt.Sprintf("last backup %s ago (%s, %s); %s", age.Round(time.Minute), last.Kind, last.ID, where)
-	if age > MaxAge {
-		return []platform.Check{{Name: "backups", OK: false, Detail: detail + "; older than 26h: run `tiffin backup` and check `tiffin backups list` for errors"}}
+	if age > limit {
+		return []platform.Check{{Name: "backups", OK: false, Detail: detail + fmt.Sprintf(". Older than %.0f hours. Run `tiffin backup` and check `tiffin backups list` for errors.", limit.Hours())}}
 	}
 	return []platform.Check{{Name: "backups", OK: true, Detail: detail}}
 }

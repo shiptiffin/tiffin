@@ -7,8 +7,9 @@ import { defineConfig } from "@shiptiffin/sdk";
 // records. Built from its Dockerfile with the repository's top as context;
 // no previews, so a pull request never runs it.
 //
-// Secrets (this project only): CONTROL_DATABASE_URL (the website project's
-// DATABASE_URL: the job table lives there), CLOUD_SEAL_KEY, CLOUD_LICENCE_KEY,
+// Use CONTROL_DATABASE_MODE=restricted and the dedicated CONTROL_DATABASE_URL
+// login after the owner migration in README.md. Keep owner credentials separate.
+// Other secrets (this project only): CLOUD_SEAL_KEY, CLOUD_LICENCE_KEY,
 // CLOUDFLARE_API_TOKEN (shiptiffin.app zone only). Optional: CLOUD_SSH_FROM,
 // CLOUD_RELEASE_SOURCE, CLOUD_CONTROL_URL, CLOUD_ZONE. Off-site backups for
 // managed boxes (off until set): CLOUD_R2_ACCOUNT_ID, CLOUD_R2_API_TOKEN

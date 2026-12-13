@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Recovery } from "@/api/access";
-import { afterLinkSignIn, noWayBack } from "@/lib/recovery";
+import { afterLinkSignIn, firstSteps, noWayBack } from "@/lib/recovery";
 import {
   addedWords,
   fingerprint,
@@ -122,6 +122,20 @@ test("the GitHub key ticked first is the one used last, else the newest", () => 
 });
 
 const none: Recovery = { passkeys: 0, sshKeys: 0, email: false, providers: 0, firstPasskeyOpen: true };
+
+test("first-run actions wait for return access and a live app", () => {
+  const ready = { ...none, sshKeys: 1 };
+  expect(firstSteps(undefined, false).steps.some((s) => s.done)).toBe(false);
+  expect(firstSteps(none, true).next).toBeUndefined();
+  expect(firstSteps(ready, false).next).toBeUndefined();
+  expect(firstSteps(ready, true).next).toBe("Check backups");
+  const storage = { state: "active", enabled: true, managed: true, lastOkAt: "2026-12-11T00:00:00Z" } as const;
+  // The API omits passphraseUnsaved once the owner acknowledges it.
+  expect(firstSteps(ready, true, storage).steps.every((s) => s.done)).toBe(true);
+  expect(firstSteps(ready, true, { ...storage, passphraseUnsaved: true }).next).toBe("Save passphrase");
+  expect(firstSteps(ready, true, { ...storage, state: "foreign" }).steps[2].done).toBe(false);
+  expect(firstSteps(ready, true, { ...storage, managed: false }).steps[3].done).toBe(false);
+});
 
 test("no way back in only when nothing at all could sign this person in again", () => {
   expect(noWayBack(undefined)).toBe(false);

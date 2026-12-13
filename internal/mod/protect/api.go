@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/edge"
+	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/tokens"
 )
@@ -44,7 +47,7 @@ func (m *Module) crowdsec() crowdsec {
 type Status struct {
 	Summary     string        `json:"summary" doc:"One line in plain words."`
 	UnderAttack AttackState   `json:"underAttack"`
-	Effective   Effective     `json:"effective" doc:"What the edge enforces right now (settings plus the under-attack switch)."`
+	Effective   Effective     `json:"effective" doc:"Requested settings after the emergency switch. Check edge.applied for activation."`
 	Settings    Settings      `json:"settings"`
 	Edge        EdgeState     `json:"edge"`
 	CrowdSec    CrowdSecState `json:"crowdsec"`
@@ -59,8 +62,10 @@ type AttackState struct {
 
 // EdgeState says whether the edge runs the protection layer.
 type EdgeState struct {
-	Applied bool   `json:"applied"`
-	Error   string `json:"error,omitempty" doc:"Why the edge is serving without protection, if it is."`
+	RequestedRevision string `json:"requestedRevision,omitempty"`
+	ActiveRevision    string `json:"activeRevision,omitempty"`
+	Applied           bool   `json:"applied"`
+	Error             string `json:"error,omitempty" doc:"Why the edge retained a previous policy or first-boot limits."`
 }
 
 // CrowdSecState is the CrowdSec engine's state.
@@ -105,6 +110,22 @@ func forgetCount() {
 	countMu.Unlock()
 }
 
+func (m *Module) edgeState(p *platform.Platform) EdgeState {
+	active, err := edge.ActiveProtectionRevision()
+	st := EdgeState{RequestedRevision: m.protection(p).Revision(), ActiveRevision: active}
+	switch {
+	case err != nil:
+		st.Error = err.Error()
+	case p.RoutesStale():
+		st.Error = "Edge reload failed. The current protection rules could not be confirmed."
+	case active == "" || active != st.RequestedRevision:
+		st.Error = "The edge has not confirmed the requested policy."
+	default:
+		st.Applied = true
+	}
+	return st
+}
+
 func (m *Module) status(ctx context.Context, p *platform.Platform) Status {
 	s, ua := m.snapshot()
 	now := m.clock()
@@ -115,11 +136,7 @@ func (m *Module) status(ctx context.Context, p *platform.Platform) Status {
 		st.UnderAttack = AttackState{}
 	}
 	if p != nil && p.Edge != nil {
-		active, err := edge.ProtectionStatus()
-		st.Edge.Applied = active != nil && err == nil
-		if err != nil {
-			st.Edge.Error = err.Error()
-		}
+		st.Edge = m.edgeState(p)
 	}
 	cs := m.crowdsec()
 	st.CrowdSec.Installed = cs.Installed()
@@ -137,6 +154,8 @@ func (m *Module) status(ctx context.Context, p *platform.Platform) Status {
 			st.CrowdSec.Detail = "running, but its decisions could not be read: " + err.Error()
 		case perr != nil:
 			st.CrowdSec.Detail = "running, but it cannot read the edge's log: " + perr.Error()
+		case !st.Edge.Applied && st.Effective.CrowdSec:
+			st.CrowdSec.Detail = "CrowdSec is running. The edge could not confirm the requested policy."
 		case !st.CrowdSec.Enforced:
 			st.CrowdSec.Detail = fmt.Sprintf("running with %d active ban(s), but the edge is not enforcing them (no bouncer key; run `tiffin provision`)", n)
 		default:
@@ -151,8 +170,13 @@ func (m *Module) status(ctx context.Context, p *platform.Platform) Status {
 }
 
 func summary(st Status) string {
+	if st.Edge.Error != "" {
+		return "DEGRADED: requested protection was not applied. Previous rules or initial limits remain. " + st.Edge.Error
+	}
 	var parts []string
-	if st.UnderAttack.On {
+	if st.UnderAttack.On && len(st.UnderAttack.Hosts) > 0 {
+		parts = append(parts, fmt.Sprintf("UNDER ATTACK mode for %d more min on %s", st.UnderAttack.MinutesLeft, strings.Join(st.UnderAttack.Hosts, ", ")))
+	} else if st.UnderAttack.On {
 		parts = append(parts, fmt.Sprintf("UNDER ATTACK mode for %d more min: every app host is challenged and limits are tighter", st.UnderAttack.MinutesLeft))
 	} else {
 		parts = append(parts, "normal mode")
@@ -171,9 +195,6 @@ func summary(st Status) string {
 	}
 	if st.CrowdSec.Installed {
 		parts = append(parts, fmt.Sprintf("CrowdSec %d ban(s)", st.CrowdSec.Decisions))
-	}
-	if st.Edge.Error != "" {
-		parts = append(parts, "WARNING: edge serving without protection: "+st.Edge.Error)
 	}
 	return strings.Join(parts, "; ")
 }
@@ -214,11 +235,15 @@ func (m *Module) apply(ctx context.Context, p *platform.Platform) (*Status, erro
 		return nil, api.NewProblem(http.StatusInternalServerError, "internal", "the setting was saved but the edge did not reload: "+err.Error())
 	}
 	st := m.status(ctx, p)
+	if p.Edge != nil && !st.Edge.Applied {
+		return nil, api.NewProblem(http.StatusServiceUnavailable, "unavailable", "Settings saved, but protection was not applied. Previous rules or initial limits remain. Check Protection for details.")
+	}
 	return &st, nil
 }
 
 type settingsPatch struct {
-	Limits *struct {
+	Budgets *[]EndpointBudget `json:"budgets,omitempty" maxItems:"64" doc:"Replace per-IP limits on individual routes (host, path, limit, exemptPost). Empty clears them."`
+	Limits  *struct {
 		App       *Limit `json:"app,omitempty"`
 		Auth      *Limit `json:"auth,omitempty"`
 		Dashboard *Limit `json:"dashboard,omitempty"`
@@ -237,10 +262,46 @@ type settingsPatch struct {
 	Reset bool  `json:"reset,omitempty" doc:"Start from the defaults before applying the other fields."`
 }
 
+var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func appHost(p *platform.Platform, h string) (string, error) {
+	if strings.TrimSpace(h) != "" {
+		h = fullHost(p, h)
+		valid := true
+		for _, label := range strings.Split(h, ".") {
+			valid = valid && hostLabel.MatchString(label)
+		}
+		_, ipErr := netip.ParseAddr(h)
+		if valid && ipErr != nil && len(h) <= 253 && (p == nil || h != p.DashboardHost()) {
+			return h, nil
+		}
+	}
+	return "", api.NewProblem(422, "validation", "Enter an app host name without a scheme, port or wildcard. The dashboard is excluded.")
+}
+
 func (m *Module) patch(p *platform.Platform, cur Settings, in settingsPatch) (Settings, error) {
 	s := cur
 	if in.Reset {
 		s = DefaultSettings()
+	}
+	if in.Budgets != nil {
+		seen := map[string]bool{}
+		s.Budgets = nil
+		for _, b := range *in.Budgets {
+			h, err := appHost(p, b.Host)
+			if err != nil {
+				return s, err
+			}
+			b.Host = h
+			if !strings.HasPrefix(b.Path, "/") || path.Clean(b.Path) != b.Path || strings.ContainsAny(b.Path, " ?#*%\\{}\t\r\n") || b.ExemptPost && b.Path == "/" {
+				return s, api.NewProblem(422, "validation", "Use an exact path like /api/events. Only specific POST endpoints may skip the challenge.")
+			}
+			if seen[h+b.Path] || b.Limit.Requests < 1 || b.Limit.Requests > 10000 || b.Limit.WindowSeconds < 1 || b.Limit.WindowSeconds > 3600 {
+				return s, api.NewProblem(422, "validation", "Each endpoint needs one limit of 1–10,000 requests per 1–3,600 seconds.")
+			}
+			seen[h+b.Path] = true
+			s.Budgets = append(s.Budgets, b)
+		}
 	}
 	if l := in.Limits; l != nil {
 		for _, x := range []struct {
@@ -256,17 +317,12 @@ func (m *Module) patch(p *platform.Platform, cur Settings, in settingsPatch) (Se
 		if c.Hosts != nil {
 			hosts := []string{}
 			for _, h := range *c.Hosts {
-				h = fullHost(p, h)
-				if h == "" {
-					continue
-				}
 				if h != "*" {
-					if _, err := netip.ParseAddr(h); err == nil || strings.ContainsAny(h, " /:*") {
-						return s, api.NewProblem(422, "validation", fmt.Sprintf("challenge host %q is not a host name", h))
+					name, err := appHost(p, h)
+					if err != nil {
+						return s, err
 					}
-				}
-				if p != nil && h == p.DashboardHost() {
-					return s, api.NewProblem(422, "validation", "the dashboard is never challenged; it has its own sign-in")
+					h = name
 				}
 				if !slices.Contains(hosts, h) {
 					hosts = append(hosts, h)
@@ -362,6 +418,25 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 		return m.load(ctx, p)
 	}
 
+	huma.Register(a, api.Op("protect-traffic", http.MethodGet, "/v1/protect/traffic", "protect traffic", api.RiskRead,
+		"Sample recent app traffic", "Up to ten host, route family and crawler groups by bytes in the last 512 KiB of the access log (at most 15 minutes). Includes bots, app responses and edge refusals. Requires read access to all projects.", "protect"),
+		api.Wrap(func(ctx context.Context, _ *struct{}) (*struct{ Body []Traffic }, error) {
+			if err := requireBox(ctx, false); err != nil {
+				return nil, err
+			}
+			if !api.PrincipalFrom(ctx).CanProject("*") {
+				return nil, api.NewProblem(403, "forbidden", "traffic across the box needs read access to every project")
+			}
+			if err := ready(ctx); err != nil {
+				return nil, err
+			}
+			rows, err := trafficSample(edgelog.Path, p.LoadedRoutes(), m.clock())
+			if err != nil {
+				return nil, api.NewProblem(503, "unavailable", "Could not read the edge access log.")
+			}
+			return &struct{ Body []Traffic }{rows}, nil
+		}))
+
 	huma.Register(a, api.Op("protect-get", http.MethodGet, "/v1/protect", "protect status", api.RiskRead,
 		"Show protection status",
 		"Rate limits, the proof-of-work challenge, the under-attack switch, the WAF, CrowdSec (bans) and the firewall: settings, what the edge enforces right now and their health. underAttack.on is what the dashboard shows as the alarm state.",
@@ -405,12 +480,13 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 
 	huma.Register(a, api.Op("protect-under-attack", http.MethodPost, "/v1/protect/under-attack", "protect under-attack", api.RiskWrite,
 		"Turn under-attack mode on or off",
-		"On: every app host gets the proof-of-work challenge and the app and sign-in limits tighten, for `minutes` (default 60, at most 1440) or until turned off. The dashboard is never challenged. Requests are challenged whatever headers they carry: API clients that cannot run the check need their paths in challenge.exemptPaths (still rate limited).",
+		"On: selected hosts (default every app host) get the proof-of-work challenge and the app and sign-in limits tighten, for `minutes` (default 60, at most 1440) or until turned off. The dashboard is never challenged. Requests are challenged whatever headers they carry: API clients that cannot run the check need their paths in challenge.exemptPaths (still rate limited).",
 		"protect"),
 		api.Wrap(func(ctx context.Context, in *struct {
 			Body struct {
-				On      bool `json:"on" doc:"true to turn it on, false to turn it off."`
-				Minutes int  `json:"minutes,omitempty" minimum:"0" maximum:"1440" doc:"How long before it turns itself off. Default 60."`
+				Hosts   []string `json:"hosts,omitempty" maxItems:"64" doc:"Limit the emergency to these app host names. Empty means all apps."`
+				On      bool     `json:"on" doc:"true to turn it on, false to turn it off."`
+				Minutes int      `json:"minutes,omitempty" minimum:"0" maximum:"1440" doc:"How long before it turns itself off. Default 60."`
 			}
 		}) (*struct{ Body Status }, error) {
 			if err := requireBox(ctx, true); err != nil {
@@ -427,6 +503,15 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				}
 				now := m.clock()
 				ua = UnderAttack{On: true, Since: now, Until: now.Add(time.Duration(mins) * time.Minute), By: actor(ctx)}
+				for _, h := range in.Body.Hosts {
+					name, err := appHost(p, h)
+					if err != nil {
+						return nil, err
+					}
+					if !slices.Contains(ua.Hosts, name) {
+						ua.Hosts = append(ua.Hosts, name)
+					}
+				}
 				if _, cur := m.snapshot(); cur.active(now) {
 					ua.Since = cur.Since
 				}

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -53,13 +52,19 @@ func offsiteSets(ctx context.Context) ([]BackupOffsiteSet, map[string]*offsiteSe
 	if err != nil {
 		return nil, nil, err
 	}
-	labels := map[string]bool{}
-	info, ierr := repoInfoOf(ctx, 2)
-	for _, x := range info {
-		labels[x.Label] = true
-	}
 	out := []BackupOffsiteSet{}
 	recs := map[string]*offsiteSet{}
+	if len(ids) == 0 {
+		return out, recs, nil
+	}
+	labels := map[string]repoBackup{}
+	info, err := repoInfoOf(ctx, 2)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot verify Postgres backups in the bucket. Check the destination and retry: %s", clean(err))
+	}
+	for _, x := range info {
+		labels[x.Label] = x
+	}
 	for i := len(ids) - 1; i >= 0; i-- {
 		rec, err := v.getSet(ctx, ids[i])
 		if err != nil {
@@ -74,12 +79,17 @@ func offsiteSets(ctx context.Context) ([]BackupOffsiteSet, map[string]*offsiteSe
 		if b.Offsite != nil {
 			label = b.Offsite.PostgresLabel
 		}
+		pg, found := labels[label]
+		rec.destination, rec.systemID = c.dest(), pg.SystemID
+		if found && pg.Timestamp.Stop > 0 && b.Offsite != nil {
+			b.Offsite.PostgresAt = time.Unix(pg.Timestamp.Stop, 0).UTC()
+		}
 		size := b.Postgres.SizeBytes + b.Valkey.SizeBytes + b.Platform.SizeBytes
 		for _, f := range b.Files {
 			size += f.SizeBytes
 		}
 		out = append(out, BackupOffsiteSet{ID: b.ID, Kind: b.Kind, TakenAt: b.StartedAt, CopiedAt: rec.CopiedAt, Box: rec.Box,
-			PostgresLabel: label, Restorable: label != "" && (ierr != nil || labels[label]), SizeBytes: size, Files: rec.Upload.Files})
+			PostgresLabel: label, Restorable: label != "" && found && pg.SystemID != "", SizeBytes: size, Files: rec.Upload.Files})
 	}
 	return out, recs, nil
 }
@@ -94,7 +104,7 @@ func pickOffsite(ctx context.Context, id string) (*offsiteSet, error) {
 	for _, s := range list {
 		if (id == "latest" && s.Restorable) || s.ID == id {
 			if !s.Restorable {
-				return nil, fmt.Errorf("the off-box copy of %s has no Postgres backup in the bucket any more (expired)", id)
+				return nil, fmt.Errorf("the Postgres backup or cluster identity for %s could not be verified in the bucket", id)
 			}
 			return recs[s.ID], nil
 		}
@@ -103,6 +113,38 @@ func pickOffsite(ctx context.Context, id string) (*offsiteSet, error) {
 		return nil, errors.New("the bucket holds no restorable backup set yet")
 	}
 	return nil, os.ErrNotExist
+}
+
+// The selected backup belongs to a specific cluster. Compare its own
+// identifier (not just the bucket's most recent cluster) to the live one.
+func checkOffsiteSource(ctx context.Context, p *platform.Platform, rec *offsiteSet, targets []string) (bool, error) {
+	c, _ := current()
+	if c == nil || c.dest() != rec.destination || rec.systemID == "" || rec.Backup.Offsite == nil {
+		return false, errors.New("the off-box destination or cluster could not be verified. Select the backup again")
+	}
+	projects, err := p.DB.ListProjects(ctx)
+	if err != nil {
+		return false, fmt.Errorf("checking whether the box is empty: %w", err)
+	}
+	live, err := clusterID(ctx)
+	if err != nil {
+		return false, err
+	}
+	return len(projects) > 0, validateCluster(c.State, live, rec.systemID, len(projects), targets)
+}
+
+func validateCluster(state, live, source string, projects int, targets []string) error {
+	if source == "" || live == "" {
+		return errors.New("cannot verify both Postgres cluster identities")
+	}
+	foreign := state == OffsiteForeign || live != source
+	if foreign && projects > 0 {
+		return errors.New("another cluster's backup can only be restored to an empty box. This box has projects")
+	}
+	if foreign && (!slices.Contains(targets, TargetPostgres) || !slices.Contains(targets, TargetPlatform)) {
+		return errors.New("restoring another cluster requires its platform state and Postgres on an empty box. Use the default targets")
+	}
+	return nil
 }
 
 // RestoreOffsite restores a set from the bucket. Its files are downloaded
@@ -137,6 +179,9 @@ func RestoreOffsite(ctx context.Context, p *platform.Platform, rec *offsiteSet, 
 	if err := checkTargets(ctx, p, targets); err != nil {
 		return nil, err
 	}
+	if _, err := checkOffsiteSource(ctx, p, rec, targets); err != nil {
+		return nil, err
+	}
 	// Download what the targets need.
 	var only []string
 	for _, t := range targets {
@@ -163,47 +208,19 @@ func RestoreOffsite(ctx context.Context, p *platform.Platform, rec *offsiteSet, 
 	} else if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	label := ""
-	if b.Offsite != nil {
-		label = b.Offsite.PostgresLabel
-	}
-	projects, _ := p.DB.ListProjects(ctx)
-	return restore(ctx, p, restoreFrom{b: &b, from: SourceOffsite, dir: dir, repo: 2, label: label}, targets, len(projects) > 0)
-}
-
-// stanzaSystemIDs lists the Postgres system identifiers a repository's
-// stanza has backed up (none when the stanza does not exist there).
-func stanzaSystemIDs(ctx context.Context, repo int) ([]string, error) {
-	out, err := pgbackrest(ctx, "--repo="+strconv.Itoa(repo), "--output=json", "info")
+	// Downloads may have taken minutes. Recheck under both locks, before
+	// the safety copy, any downtime or changes to live data.
+	safety, err := checkOffsiteSource(ctx, p, rec, targets)
 	if err != nil {
 		return nil, err
 	}
-	var stanzas []struct {
-		Name string `json:"name"`
-		DB   []struct {
-			SystemID json.Number `json:"system-id"`
-		} `json:"db"`
-	}
-	d := json.NewDecoder(strings.NewReader(out))
-	d.UseNumber()
-	if err := d.Decode(&stanzas); err != nil {
-		return nil, fmt.Errorf("parse pgbackrest info: %w", err)
-	}
-	var ids []string
-	for _, s := range stanzas {
-		if s.Name == Stanza {
-			for _, db := range s.DB {
-				ids = append(ids, db.SystemID.String())
-			}
-		}
-	}
-	return ids, nil
+	return restore(ctx, p, restoreFrom{b: &b, from: SourceOffsite, dir: dir, repo: 2, label: b.Offsite.PostgresLabel, systemID: rec.systemID}, targets, safety)
 }
 
 // keptNamespaces are the state's kv namespaces that stay this box's when a
 // backup's platform state is swapped in: its backups, drills and off-box
 // destination, and its domain.
-var keptNamespaces = []string{"backup", nsSets, nsDrills, nsOffsite, "box"}
+var keptNamespaces = []string{"backup", nsSets, nsDrills, nsOffsite, "box", "managed"}
 
 // adoptState adapts a backup's state database (path, with its box key at
 // keyPath) to this box before it is swapped in: this box's owner tokens keep
@@ -211,7 +228,7 @@ var keptNamespaces = []string{"backup", nsSets, nsDrills, nsOffsite, "box"}
 // destination's secrets sealed again to the incoming key), no sign-in it
 // has closed or spent opens again, and nothing of
 // the old box's running apps or resources' status is taken as fact.
-func adoptState(ctx context.Context, p *platform.Platform, path, keyPath string) error {
+func adoptState(ctx context.Context, p *platform.Platform, path, keyPath string, replaceCluster bool) error {
 	raw, err := os.ReadFile(keyPath)
 	if err != nil {
 		return err
@@ -270,6 +287,11 @@ func adoptState(ctx context.Context, p *platform.Platform, path, keyPath string)
 		if _, err := tx.ExecContext(ctx, `DELETE FROM kv WHERE ns = ?`, ns); err != nil {
 			return err
 		}
+		// A parked, unrelated local PG repository is no longer a source
+		// for this cluster. Start fresh backup and drill histories.
+		if replaceCluster && (ns == nsSets || ns == nsDrills) {
+			continue
+		}
 		kv, err := live.KVList(ctx, ns)
 		if err != nil {
 			return err
@@ -277,6 +299,10 @@ func adoptState(ctx context.Context, p *platform.Platform, path, keyPath string)
 		for k, val := range kv {
 			if ns == nsOffsite && k == "config" {
 				if val, err = resealConfig(p, val, id.Recipient()); err != nil {
+					return err
+				}
+			} else if (ns == nsOffsite && (k == "grant" || k == pendingKey)) || (ns == "managed" && k == "offsite-key") {
+				if val, err = resealValue(p, val, id.Recipient()); err != nil {
 					return err
 				}
 			}
@@ -377,7 +403,16 @@ func resealConfig(p *platform.Platform, raw []byte, to age.Recipient) ([]byte, e
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, err
 	}
-	plain, err := p.Secrets.Unseal(c.Sealed)
+	var err error
+	c.Sealed, err = resealValue(p, c.Sealed, to)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(c)
+}
+
+func resealValue(p *platform.Platform, sealed []byte, to age.Recipient) ([]byte, error) {
+	plain, err := p.Secrets.Unseal(sealed)
 	if err != nil {
 		return nil, err
 	}
@@ -392,8 +427,7 @@ func resealConfig(p *platform.Platform, raw []byte, to age.Recipient) ([]byte, e
 	if err := w.Close(); err != nil {
 		return nil, err
 	}
-	c.Sealed = buf.Bytes()
-	return json.Marshal(c)
+	return buf.Bytes(), nil
 }
 
 // checkOffsiteFiles downloads the off-box copy of b's other parts into

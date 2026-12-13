@@ -47,6 +47,11 @@ type sourceState struct {
 	KeyAt    *time.Time `json:"keyAt,omitempty"`
 	KeyBy    string     `json:"keyBy,omitempty"`
 
+	// Elsewhere lists routing keys and Stripe product or price ids that are
+	// handled outside this box (another box, another endpoint): their events
+	// stay unrouted without an alert.
+	Elsewhere []string `json:"elsewhere,omitempty"`
+
 	Recon reconState `json:"recon"`
 	// AlertedAt is when unrouted events last raised an alert.
 	AlertedAt *time.Time `json:"alertedAt,omitempty"`

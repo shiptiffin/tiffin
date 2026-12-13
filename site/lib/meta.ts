@@ -8,7 +8,7 @@ export const SITE_NAME = "ShipTiffin";
 
 /** The one sentence that describes ShipTiffin everywhere (site, llms.txt, GitHub). */
 export const ENTITY =
-  "ShipTiffin sets up Tiffin, open-source (AGPL-3.0) software, on a server in your own Hetzner account: apps (Next.js first), Postgres, KV, files, sign-in, email, jobs, analytics, error tracking and backups on one box, run by a CLI, a dashboard and an MCP server for coding agents.";
+  "ShipTiffin sets up Tiffin, open-source (AGPL-3.0) software, on a server you own, at any provider: apps (Next.js first), Postgres, KV, files, sign-in, email, jobs, analytics, error tracking and backups on one box, run by a CLI, a dashboard and an MCP server for coding agents.";
 
 export function pageMeta(p: {
   title: string;
