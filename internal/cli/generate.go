@@ -257,7 +257,11 @@ func (a *app) opCommand(oapi *huma.OpenAPI, o *huma.Operation, leaf string, isGl
 		nargs = cobra.RangeArgs(len(pathParams), len(pathParams)+1)
 		example = append(example, exampleArgs([]string{trailing})...)
 	}
-	long := o.Summary + ".\n\n" + o.Description
+	long := o.Summary
+	if !strings.HasSuffix(long, "?") && !strings.HasSuffix(long, ".") {
+		long += "."
+	}
+	long += "\n\n" + o.Description
 	if api.Confirmable(o) {
 		long += "\n\nWithout --confirm nothing changes: the plan is printed and the exit code is 4."
 	}
