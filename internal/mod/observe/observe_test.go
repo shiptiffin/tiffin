@@ -491,6 +491,50 @@ func TestLaterDefaultRules(t *testing.T) {
 	}
 }
 
+func TestBackupAlertsFollowScheduleAndPreserveEdits(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	st, err := OpenStore(filepath.Join(root, "observe.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := state.Open(filepath.Join(root, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := &platform.Platform{DB: db}
+	if err := st.PutRule(ctx, legacyBackupAge); err != nil {
+		t.Fatal(err)
+	}
+	custom := legacyOffsiteAge
+	custom.Threshold = 48
+	if err := st.PutRule(ctx, custom); err != nil {
+		t.Fatal(err)
+	}
+	for _, interval := range []int{6, 0, 2} {
+		if err := db.KVPut(ctx, "backup", "schedule", []byte(fmt.Sprintf(`{"incrementalEveryHours":%d}`, interval))); err != nil {
+			t.Fatal(err)
+		}
+		rs, err := st.effectiveRules(ctx, p)
+		want := interval + 1
+		if interval == 0 {
+			want = 25
+		}
+		if err != nil || len(rs) != 2 || rs[0].Threshold != float64(want) || rs[1] != custom {
+			t.Fatalf("rules: %+v, %v", rs, err)
+		}
+	}
+	if err := db.KVPut(ctx, "backup", "since", []byte(time.Now().Add(-8*time.Hour).Format(time.RFC3339))); err != nil {
+		t.Fatal(err)
+	}
+	a := &Alerter{Platform: p, BackupDir: root}
+	out, err := a.backups(ctx, defaultBackupAge)
+	if err != nil || len(out) != 1 || !out[0].Bad {
+		t.Fatalf("arbitrary recent files hid missing backup: %+v %v", out, err)
+	}
+}
+
 // Issues page by (last seen, ID), filters holding with the cursor; alert
 // history by ID.
 func TestIssuesAndHistoryPage(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/change"
+	"github.com/shiptiffin/tiffin/internal/edge"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/state"
 	"github.com/shiptiffin/tiffin/internal/tokens"
@@ -364,5 +366,60 @@ func TestAPI(t *testing.T) {
 		if !strings.Contains(strings.Join(actions, " "), want) {
 			t.Errorf("audit lacks %s: %v", want, actions)
 		}
+	}
+}
+
+func TestTargetedProtection(t *testing.T) {
+	e := newEnv(t)
+	endpoint := map[string]any{"host": "shop", "path": "/api/events", "exemptPost": true, "limit": map[string]int{"requests": 8, "windowSeconds": 60}}
+	code, st, _ := e.call(e.owner, "PUT", "/v1/protect", map[string]any{"budgets": []any{endpoint}, "challenge": map[string]any{"hosts": []string{"news"}}})
+	if code != 200 {
+		t.Fatalf("set budget: %d %v", code, st)
+	}
+	code, st, _ = e.call(e.owner, "POST", "/v1/protect/under-attack", map[string]any{"on": true, "hosts": []string{"shop"}})
+	cfg := e.m.protection(e.p)
+	if code != 200 || len(cfg.AttackHosts) != 1 || cfg.AttackHosts[0] != "shop.tiffin.localhost" || cfg.AttackApp.Events != 60 || cfg.App.Events != 300 || cfg.Challenge == nil || cfg.Challenge.Difficulty != 16 || cfg.AttackDifficulty != 18 || len(cfg.Challenge.Hosts) != 2 || cfg.Challenge.Hosts[0] != "news.tiffin.localhost" {
+		t.Fatalf("targeted emergency: %d %v", code, st)
+	}
+	if len(cfg.Budgets) != 1 || cfg.Budgets[0].Host != cfg.AttackHosts[0] || !cfg.Budgets[0].ExemptPost || cfg.Budgets[0].Limit.Events != 8 {
+		t.Fatal("endpoint budget missing")
+	}
+	for _, h := range []string{"", "*", "dashboard", "bad label", "https://shop", "shop..example"} {
+		if code, _, _ := e.call(e.owner, "POST", "/v1/protect/under-attack", map[string]any{"on": true, "hosts": []string{h}}); code != 422 {
+			t.Errorf("accepted attack host %q", h)
+		}
+	}
+	for _, path := range []string{"/", "/../", "/api/*", "/api/a?x=1", "/api/foo/../x", "/api/%20"} {
+		endpoint["path"] = path
+		if code, _, _ := e.call(e.owner, "PUT", "/v1/protect", map[string]any{"budgets": []any{endpoint}}); code != 422 {
+			t.Errorf("accepted exempt path %q", path)
+		}
+	}
+	if code, _, _ := e.call(e.token([]string{"shop"}, "full"), "GET", "/v1/protect/traffic", nil); code != 403 {
+		t.Fatal("scoped token read cross-project sample")
+	}
+	e.clock = e.clock.Add(61 * time.Minute)
+	e.m.expire(t.Context(), e.p)
+	cfg = e.m.protection(e.p)
+	if len(cfg.AttackHosts) != 0 || len(cfg.Challenge.Hosts) != 1 || cfg.Challenge.Hosts[0] != "news.tiffin.localhost" {
+		t.Fatal("permanent settings lost on expiry")
+	}
+}
+
+func TestTrafficSample(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "access.log")
+	log := `{"ts":999,"request":{"host":"shop.example","method":"GET","uri":"/private"},"resp_headers":{"X-Nextjs-Cache":["HIT"]},"duration":0.123,"status":200,"size":123}
+{"ts":999,"request":{"host":"shop.example","method":"GET","uri":"/docs/private?secret=1"},"status":200,"size":65}
+{"ts":999,"request":{"host":"shop.example","method":"GET"},"status":429,"size":11}
+{"ts":999,"request":{"host":"shop.example","method":"GET"},"status":403,"size":22}
+{"ts":1,"request":{"host":"shop.example","method":"GET"},"status":403,"size":999}
+{"ts":999,"request":{"host":"unexpected.example","method":"GET"},"status":200,"size":999}
+`
+	if err := os.WriteFile(file, []byte(log), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := trafficSample(file, []edge.Route{{Host: "shop.example", Project: "shop"}}, time.Unix(1000, 0))
+	if err != nil || len(rows) != 2 || rows[1].Family != "Docs" || rows[0] != (Traffic{Host: "shop.example", Family: "Other", Purpose: "unclassified", CacheHits: 1, DurationMS: 123, Requests: 3, Bytes: 156, Limited: 1, Forbidden: 1}) {
+		t.Fatalf("sample %+v %v", rows, err)
 	}
 }

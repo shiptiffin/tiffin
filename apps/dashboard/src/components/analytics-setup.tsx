@@ -79,7 +79,7 @@ export function SetupGuide({ setup, className }: { setup: AnalyticsSetup; classN
           </Step>
         )}
         <Step n={3} title="Track your own events" last>
-          <p>Sign-ups, checkouts, anything you want to count. They show under Events with their properties.</p>
+          <p>Page views work in funnels automatically. With the optional script, tag a link or button with <code className="font-mono wrap-anywhere">data-tiffin-event="signup_clicked"</code> to count clicks, or call <code className="font-mono">tiffin.track</code> in JavaScript.</p>
           <CodeBox className="mt-3" name="in the browser" code={setup.browser} />
           <CodeBox className="mt-2" name="on the server" code={serverTrack(setup)} />
         </Step>

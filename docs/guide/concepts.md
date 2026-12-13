@@ -215,8 +215,7 @@ for seven days.
   in with a one-time link or a passkey.
 - **Agents, scripts and CI** use **API keys**. A key reaches some projects (`all`,
   which includes projects created later, or a list) with **full** access (read, plan
-  and apply any change, deleting data included) or **read** access (read and plan
-  only). It can expire after 30 or 90 days, or never.
+  and apply any change, deleting data included), **deploy** for releases to existing apps in named projects, or **read** for inspection and planning. Choose an expiry in Settings.
 - A key with full access to all projects is the box admin: it also manages keys,
   people and exports. No other key can manage keys.
 - Outside its reach a key gets `403 forbidden` with a plain reason ("this key is read

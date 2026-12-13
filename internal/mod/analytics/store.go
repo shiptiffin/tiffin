@@ -32,6 +32,8 @@ type Store interface {
 	Sessions(ctx context.Context, q Query) (SessionStats, error)
 	Counts(ctx context.Context, q Query) (visitors, pageviews, events int64, err error)
 	CustomEvents(ctx context.Context, q Query, limit int) ([]EventSummary, error)
+	Next(ctx context.Context, q Query, view *NextView, now time.Time) error
+	Funnel(ctx context.Context, q Query, names []string) ([]FunnelStep, error)
 	Recent(ctx context.Context, since time.Time) ([]Event, error)
 	Apps(ctx context.Context, project string) ([]string, error)
 	Purge(ctx context.Context, project string, before time.Time) (int64, error)

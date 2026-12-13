@@ -1007,3 +1007,23 @@ func orStr(s, d string) string {
 	}
 	return s
 }
+
+// PullHead gets live state independently of delivery order, including
+// closed/reopened events at the same commit.
+func (a *App) PullHead(ctx context.Context, installation int64, repo string, n int) (sha, state string, err error) {
+	p, err := repoPath(repo)
+	if err != nil {
+		return "", "", err
+	}
+	var result struct {
+		State string
+		Head  struct{ SHA string }
+	}
+	if err := a.asInstallation(ctx, installation, http.MethodGet, fmt.Sprintf("%s/pulls/%d", p, n), nil, &result); err != nil {
+		return "", "", err
+	}
+	if !ValidSHA(result.Head.SHA) || (result.State != "open" && result.State != "closed") {
+		return "", "", fmt.Errorf("invalid pull request head")
+	}
+	return result.Head.SHA, result.State, nil
+}

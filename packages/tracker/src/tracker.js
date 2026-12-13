@@ -1,82 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tiffin analytics tracker: cookieless, no storage, ~1 KB minified.
-//
-// The box counts the first page load of every visit from its own edge logs,
-// so this script only reports what the edge cannot see:
-//   - client-side navigations in single-page apps (pushState, replaceState, popstate)
-//   - custom events: tiffin.track("Signup", { plan: "pro" })
-//   - outbound link clicks and file downloads
-// Add data-initial to the script tag when the page itself is NOT served by
-// the Tiffin box (then the script also reports the first load).
-;(function (w, d) {
-  var s = d.currentScript
+// Tiffin analytics tracker: cookieless, no storage. The edge counts the first
+// page load. Add data-initial when the page isn't served by the box.
+;((w, d, loc, browser, history) => {
+  const s = d.currentScript
   if (!s) return
-  var endpoint = s.getAttribute('data-api') || new URL(s.src).origin + '/e'
-  var last = location.pathname
-  // Browsers driven by test and scraping tools (WebDriver, Selenium,
-  // Phantom, Nightmare, Cypress) are not visitors.
-  var bot = navigator.webdriver || w._phantom || w.callPhantom || w.__nightmare || w.Cypress ||
+  const endpoint = s.dataset.api || new URL(s.src).origin + '/e'
+  let last = loc.pathname
+  // Browsers driven by test and scraping tools are not visitors.
+  const bot = browser.webdriver || w._phantom || w.callPhantom || w.__nightmare || w.Cypress ||
     d.__selenium_unwrapped || d.__webdriver_evaluate || d.__driver_evaluate
-
-  var ref = d.referrer || null
-  function send(name, props) {
-    if (bot || navigator.globalPrivacyControl) return // a test browser, or the visitor asked not to be counted
-    var body = JSON.stringify({ n: name, u: location.href, r: ref, p: props || undefined })
-    if (navigator.sendBeacon && navigator.sendBeacon(endpoint, body)) return
+  let ref = d.referrer || null
+  const emit = event => {
+    if (bot || browser.globalPrivacyControl) return
+    const body = JSON.stringify(event)
+    if (browser.sendBeacon?.(endpoint, body)) return
     try {
-      fetch(endpoint, { method: 'POST', body: body, keepalive: true, credentials: 'omit' })
-    } catch (e) {}
+      fetch(endpoint, { method: 'POST', body, keepalive: true, credentials: 'omit' })
+    } catch {}
   }
-
-  function pageview() { send('pageview') }
-
-  // A navigation is a new path: a change to the query string alone
-  // (filters, search, pagination state) is not a page view.
-  function nav() {
-    var cur = location.pathname
-    if (cur === last) return
-    last = cur
-    ref = null // the external referrer belongs to the first page only
-    pageview()
-  }
-
-  // Routers navigate with pushState and also with replaceState (redirects);
-  // nav() ignores calls that keep the same path.
-  function wrap(name) {
-    var orig = history[name]
-    history[name] = function () {
-      var r = orig.apply(this, arguments)
-      nav()
-      return r
+  const send = (name, props) => emit({ n: String(name), u: loc.href, r: ref, p: props || undefined })
+  const view = 'pageview'
+  const pageview = () => send(view)
+  // Query string changes alone are not a navigation. The external referrer
+  // only belongs to the initial page.
+  const nav = () => {
+    if (last !== loc.pathname) {
+      last = loc.pathname
+      ref = null
+      pageview()
     }
   }
-  wrap('pushState')
-  wrap('replaceState')
+  for (const key of ['pushState', 'replaceState']) {
+    const orig = history[key]
+    history[key] = (...args) => {
+      orig.call(history, ...args)
+      nav()
+    }
+  }
   w.addEventListener('popstate', nav)
 
-  d.addEventListener('click', function (e) {
-    var a = e.target && e.target.closest && e.target.closest('a[href]')
-    if (!a) return
-    var u
-    try { u = new URL(a.href, location.href) } catch (err) { return }
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return
-    var to = u.origin + u.pathname // never the query or fragment: they can hold tokens
-    if (/\.(pdf|zip|dmg|exe|msi|pkg|csv|xlsx?|docx?|pptx?|txt|rtf|mp3|mp4|mov|gz|tgz|7z|rar|apk|iso)$/i.test(u.pathname)) {
+  d.addEventListener('click', ({ target }) => {
+    if (!target?.closest) return
+    // Only the nearest explicit tag counts. A label activates its control
+    // with a second click, so count the control only.
+    const tag = target.closest('[data-tiffin-event]')
+    if (tag) {
+      if (target.closest(':disabled,[disabled],[aria-disabled=true i]') ||
+          target.closest('label')?.control?.contains(target) === false) return
+      const name = tag.dataset.tiffinEvent.trim()
+      // The collector needs the current page origin and path to resolve the app.
+      // Never send a destination, query, fragment, referrer or props here.
+      if (name !== view && /^[a-z][\w-]{0,119}$/i.test(name)) emit({ n: name, u: loc.origin + loc.pathname })
+      return
+    }
+    const a = target.closest('a[href]')
+    if (!a || !/^https?:$/.test(a.protocol)) return
+    // Native link URL fields exclude the query and fragment, which can hold tokens.
+    const to = a.origin + a.pathname
+    if (/\.(pdf|zip|dmg|exe|msi|pkg|csv|xlsx?|docx?|pptx?|txt|rtf|mp3|mp4|mov|gz|tgz|7z|rar|apk|iso)$/i.test(a.pathname)) {
       send('File Download', { url: to })
-    } else if (u.host !== location.host) {
+    } else if (a.host !== loc.host) {
       send('Outbound Link: Click', { url: to })
     }
   }, true)
-
-  var q = (w.tiffin && w.tiffin.q) || []
-  w.tiffin = {
-    track: function (name, props) { send(String(name), props) },
-    pageview: pageview
-  }
-  for (var i = 0; i < q.length; i++) w.tiffin.track.apply(null, q[i])
+  // Preserve manual calls queued before script load.
+  const q = w.tiffin?.q || []
+  w.tiffin = { track: send, pageview }
+  for (const args of q) send(...args)
   // A prerendered page counts when the visitor opens it, if ever.
   if (s.hasAttribute('data-initial')) {
     if (d.prerendering) d.addEventListener('prerenderingchange', pageview)
     else pageview()
   }
-})(window, document)
+})(window, document, location, navigator, history)

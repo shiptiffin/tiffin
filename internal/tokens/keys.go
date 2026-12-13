@@ -16,8 +16,8 @@ import (
 
 // API keys are what people and agents see: a key reaches some projects
 // ("all", which includes projects created later, or a list) at an access
-// level ("full" or "read"). A key's grants are stored as a list of
-// {projects, level} pairs so new levels (say "deploy") can come later
+// level ("full", "deploy" or "read"). A key's grants are stored as a list of
+// {projects, level} pairs so new levels can come later
 // without a migration; underneath, each level maps onto scopes:
 //
 //	read → read, plan
@@ -32,8 +32,9 @@ import (
 
 // Access levels.
 const (
-	LevelRead = "read"
-	LevelFull = "full"
+	LevelDeploy = "deploy"
+	LevelRead   = "read"
+	LevelFull   = "full"
 )
 
 // AllProjects is the projects value meaning every project, now and later.
@@ -100,7 +101,7 @@ type Key struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	Projects   Projects   `json:"projects"`
-	Access     string     `json:"access" enum:"full,read" doc:"full: read, plan and apply any change, irreversible ones included. read: read and plan only."`
+	Access     string     `json:"access" enum:"full,deploy,read" doc:"deploy: release code to existing apps. full: read, plan and apply any change, irreversible ones included. read: read and plan only."`
 	Admin      bool       `json:"admin" doc:"Full access to all projects: this key also manages keys, people, box settings and exports/imports"`
 	ExpiresAt  *time.Time `json:"expiresAt" doc:"When it stops working; null means never"`
 	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
@@ -121,6 +122,8 @@ type KeyRequest struct {
 // levelScopes maps a level on some projects onto scopes.
 func levelScopes(level string, all bool) []Scope {
 	switch level {
+	case LevelDeploy:
+		return []Scope{ScopeRead, ScopePlan, ScopeDeploy}
 	case LevelFull:
 		if all {
 			return []Scope{ScopeAll}
@@ -189,6 +192,9 @@ func (p *Principal) access() string {
 	if p.Has(ScopeApplyReversible) {
 		return LevelFull
 	}
+	if p.Has(ScopeDeploy) {
+		return LevelDeploy
+	}
 	return LevelRead
 }
 
@@ -227,8 +233,11 @@ func (m *Manager) CreateKey(ctx context.Context, by *Principal, req KeyRequest) 
 	if req.Name == "" || len(req.Name) > 64 {
 		return "", nil, fmt.Errorf("%w: name must be 1-64 characters", ErrInvalid)
 	}
-	if req.Access != LevelFull && req.Access != LevelRead {
-		return "", nil, fmt.Errorf(`%w: access must be "full" or "read"`, ErrInvalid)
+	if req.Access != LevelFull && req.Access != LevelDeploy && req.Access != LevelRead {
+		return "", nil, fmt.Errorf(`%w: access must be "full", "deploy" or "read"`, ErrInvalid)
+	}
+	if req.Access == LevelDeploy && (req.Projects.All() || req.TTL == 0) {
+		return "", nil, fmt.Errorf("%w: deploy keys need named projects and an expiration", ErrInvalid)
 	}
 	projects := dedupe([]string(req.Projects))
 	if len(projects) == 0 {
@@ -282,6 +291,10 @@ func (p *Principal) refusal(s Scope) error {
 	switch {
 	case s == ScopeTokens || s == ScopeAll:
 		return ErrNotAdmin
+	case p.Has(ScopeDeploy) && !p.Has(ScopeApplyReversible):
+		return fmt.Errorf("%w: this key (%q) may only read, plan and deploy to existing apps", ErrForbidden, p.Name)
+	case s == ScopeDeploy:
+		return fmt.Errorf("%w: this key (%q) needs deploy access", ErrForbidden, p.Name)
 	case !p.Has(ScopeApplyReversible) && slices.Index(ladder, s) >= slices.Index(ladder, ScopeApplyReversible):
 		return fmt.Errorf("%w: this key (%q) is read only", ErrForbidden, p.Name)
 	case !p.Has(ScopePlan) && s == ScopePlan:

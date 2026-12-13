@@ -330,12 +330,11 @@ export function Deleted({ b, dataDeleted, billing }: { b: BoxCtx; dataDeleted: b
 
 export function DuplicateRefunded({ b }: { b: BoxCtx }) {
   return (
-    <Notice b={b} title="We refunded a second payment" preview="A box needs one subscription, so we refunded the second in full.">
+    <Notice b={b} title="We refunded an extra subscription payment" preview="We cancelled an extra subscription and refunded its payment.">
       <Eyebrow>Billing</Eyebrow>
-      <H1>We refunded a second payment</H1>
+      <H1>We refunded an extra subscription payment</H1>
       <P>
-        Two payments came in for <Named b={b} />, probably from two checkout pages. A box needs one subscription, so we cancelled the second one and
-        refunded it in full.
+        We cancelled an extra subscription for <Named b={b} /> and refunded its payment in full.
       </P>
       <P quiet>Stripe shows the refund within a few days.</P>
     </Notice>
@@ -535,7 +534,7 @@ export const boxEmails = {
   setup_failed: (b: BoxCtx, error: string): Built => ({ subject: `Setting up ${b.name ?? "your box"} didn't work`, element: <SetupFailed b={b} error={error} /> }),
   attention: (b: BoxCtx, why: string): Built => ({ subject: `${label(b)} needs a look`, element: <Attention b={b} why={why} /> }),
   server_off: (b: BoxCtx): Built => ({ subject: `${label(b)}: your server may be off`, element: <ServerOff b={b} /> }),
-  duplicate_refunded: (b: BoxCtx): Built => ({ subject: "We refunded a second payment for the same box", element: <DuplicateRefunded b={b} /> }),
+  duplicate_refunded: (b: BoxCtx): Built => ({ subject: "We refunded an extra subscription payment", element: <DuplicateRefunded b={b} /> }),
   refunded: (b: BoxCtx): Built => ({ subject: `Refunded: ${b.name ?? "your box"}`, element: <Refunded b={b} /> }),
   extras_paused: (b: BoxCtx, until: Date): Built => ({
     subject: `Your ShipTiffin subscription for ${b.name ?? "your box"} has ended`,

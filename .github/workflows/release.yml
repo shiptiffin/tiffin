@@ -6,7 +6,7 @@
 # to edge only.
 #
 # Per-release settings go in the annotated tag's message, one per line:
-#   Rollout: 10          percentage of boxes that apply it automatically (default 100)
+#   Rollout: 10          percentage of boxes that apply it automatically (default 10)
 #   Min-Version: 1.3.0   the oldest version that may update to it directly
 #   Edge-Restart: true   the edge's code changed: boxes restart tiffin-edge
 # To widen a rollout later, run this workflow by hand with the tag and the
@@ -31,41 +31,84 @@ on:
         default: "100"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  release:
+  resolve:
     runs-on: ubuntu-24.04
-    env:
-      TAG: ${{ inputs.tag || github.ref_name }}
-      GH_TOKEN: ${{ github.token }}
+    outputs:
+      revision: ${{ steps.tag.outputs.revision }}
+      object: ${{ steps.tag.outputs.object }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
+      - name: Pin the tag and its commit
+        id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          revision="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$revision" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "object=$(git rev-parse "refs/tags/$TAG")" >> "$GITHUB_OUTPUT"
 
+  quality:
+    needs: resolve
+    uses: ./.github/workflows/ci.yml
+    with:
+      revision: ${{ needs.resolve.outputs.revision }}
+
+  release:
+    needs: [resolve, quality]
+    runs-on: ${{ github.event_name == 'push' && vars.TIFFIN_APPLE_SIGNING == 'true' && 'macos-latest' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      REVISION: ${{ needs.resolve.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.resolve.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
 
-      - name: Read the settings from the tag
+      - name: Verify the tested tag and validate rollout settings
         id: opts
+        env:
+          ROLLOUT_INPUT: ${{ inputs.rollout }}
+          TAG_OBJECT: ${{ needs.resolve.outputs.object }}
         run: |
-          # checkout may turn an annotated tag into a light one: fetch it as it is.
-          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          test "$(git rev-parse "refs/tags/$TAG")" = "$TAG_OBJECT"
           msg="$(git tag -l --format='%(contents)' "$TAG")"
           field() { printf '%s\n' "$msg" | sed -n "s/^$1: *//p" | head -1 | tr -d '\r'; }
-          rollout="${{ inputs.rollout }}"
-          [ -n "$rollout" ] || rollout="$(field Rollout)"
+          rollout="${ROLLOUT_INPUT:-$(field Rollout)}"
+          rollout="${rollout:-10}"
           edge="$(field Edge-Restart)"
+          min="$(field Min-Version)"
+          [[ "$rollout" =~ ^([0-9]|[1-9][0-9]|100)$ ]] || exit 1
+          [[ "${edge:-false}" =~ ^(true|false)$ ]] || exit 1
+          [[ -z "$min" || "$min" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
           {
-            echo "rollout=${rollout:-100}"
-            echo "min=$(field Min-Version)"
+            echo "rollout=$rollout"
+            echo "min=$min"
             echo "edge=${edge:-false}"
           } >> "$GITHUB_OUTPUT"
 
@@ -73,33 +116,96 @@ jobs:
         if: github.event_name == 'push'
         run: make release VERSION="$TAG"
 
-      - name: Fetch the published builds
+      # Opt in via TIFFIN_APPLE_SIGNING=true. Use a Developer ID Application
+      # identity (.p12) and an App Store Connect team API key (.p8).
+      # https://developer.apple.com/documentation/security/customizing-the-notarization-workflow
+      - name: Sign and notarize both macOS binaries
+        if: github.event_name == 'push' && vars.TIFFIN_APPLE_SIGNING == 'true'
+        env:
+          CERT_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          IDENTITY: ${{ vars.APPLE_DEVELOPER_ID_IDENTITY }}
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_P8_BASE64 }}
+          KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          : "${CERT_BASE64:?}" "${CERT_PASSWORD:?}" "${IDENTITY:?}" "${NOTARY_KEY:?}" "${KEY_ID:?}" "${ISSUER:?}"
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/apple.XXXXXXXX")"
+          keychain="$work/build.keychain-db"
+          cleanup() {
+            security delete-keychain "$keychain" || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          printf '%s' "$CERT_BASE64" | base64 -D > "$work/developer.p12"
+          printf '%s' "$NOTARY_KEY" | base64 -D > "$work/key.p8"
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$work/developer.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          for file in dist/tiffin-darwin-{amd64,arm64}; do
+            codesign --force --timestamp --options runtime --keychain "$keychain" --sign "$IDENTITY" "$file"
+            codesign --verify --strict --verbose "$file"
+          done
+          zip -j "$work/macos.zip" dist/tiffin-darwin-{amd64,arm64}
+          xcrun notarytool submit "$work/macos.zip" --wait --timeout 25m --output-format json \
+            --key "$work/key.p8" --key-id "$KEY_ID" --issuer "$ISSUER" > "$work/result.json"
+          jq -e '.status == "Accepted"' "$work/result.json"
+          (cd dist && shasum -a 256 tiffin-* > checksums.txt)
+
+      - name: Fetch all four published builds for the new rollout
         if: github.event_name == 'workflow_dispatch'
-        run: mkdir -p dist && gh release download "$TAG" --dir dist --pattern 'tiffin-linux-*'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" --dir dist --pattern checksums.txt \
+            --pattern tiffin-linux-amd64 --pattern tiffin-linux-arm64 \
+            --pattern tiffin-darwin-amd64 --pattern tiffin-darwin-arm64
+
+      - name: Verify all artifacts before signing
+        run: |
+          cd dist
+          for file in tiffin-{darwin,linux}-{amd64,arm64}; do
+            test -s "$file"
+            expected="$(awk -v name="$file" '$2 == name { print $1 }' checksums.txt)"
+            test "$expected" = "$(shasum -a 256 "$file" | awk '{print $1}')"
+          done
 
       - name: Sign the manifests
         env:
           TIFFIN_RELEASE_KEY: ${{ secrets.TIFFIN_RELEASE_KEY }}
+          ROLLOUT: ${{ steps.opts.outputs.rollout }}
+          MIN_VERSION: ${{ steps.opts.outputs.min }}
+          EDGE_RESTART: ${{ steps.opts.outputs.edge }}
         run: |
-          make release-sign VERSION="$TAG" ROLLOUT="${{ steps.opts.outputs.rollout }}" \
-            MIN_VERSION="${{ steps.opts.outputs.min }}" EDGE_RESTART="${{ steps.opts.outputs.edge }}" \
-            NOTES="https://github.com/${{ github.repository }}/releases/tag/$TAG" \
-            BASE_URL="https://github.com/${{ github.repository }}/releases/download/$TAG"
-          # The key must match one this build trusts, or no box will take it.
-          for m in dist/*/manifest.json; do go run ./cmd/tiffin-release verify "$m"; done
+          make release-sign VERSION="$TAG" ROLLOUT="$ROLLOUT" MIN_VERSION="$MIN_VERSION" EDGE_RESTART="$EDGE_RESTART" \
+            NOTES="https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            BASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          for m in dist/*/manifest.json; do
+            go run ./cmd/tiffin-release verify "$m"
+            jq -e '.artifacts | has("linux/amd64") and has("linux/arm64") and has("darwin/amd64") and has("darwin/arm64")' "$m"
+          done
 
       - name: Publish the release
         if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
           gh release create "$TAG" dist/tiffin-* dist/checksums.txt dist/LICENSE dist/NOTICE dist/THIRD_PARTY_NOTICES --title "$TAG" --notes-from-tag --verify-tag $pre
 
       - name: Point the channels at it
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           for ch in stable edge; do
             [ -f "dist/$ch/manifest.json" ] || continue
-            gh release view "channel-$ch" >/dev/null 2>&1 || gh release create "channel-$ch" --prerelease --target "$GITHUB_SHA" \
+            gh release view "channel-$ch" >/dev/null 2>&1 || gh release create "channel-$ch" --prerelease --target "$REVISION" \
               --title "Channel: $ch" --notes "The newest $ch release's signed manifest, read by boxes' automatic updates."
             gh release upload "channel-$ch" "dist/$ch/manifest.json" "dist/$ch/manifest.json.minisig" --clobber
           done

@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,11 @@ import (
 // CrowdSec (banned IPs get 403), rate limits (429 with Retry-After), the
 // challenge (on the hosts it covers), then the WAF.
 type Protection struct {
+	Budgets []EndpointBudget
+	// A targeted emergency adds tighter limits to just these hosts.
+	AttackHosts           []string
+	AttackDifficulty      int
+	AttackApp, AttackAuth Limit
 	// App limits each client IP on every host except the dashboard.
 	App Limit
 	// Auth limits each client IP's POST/PUT/PATCH requests to AuthPaths on
@@ -110,7 +116,52 @@ var (
 	protectSource func() *Protection
 	protectErr    error
 	protectActive *Protection
+	protectLast   *Protection // last successfully applied policy for this source
 )
+
+func baselineProtection() *Protection {
+	return &Protection{
+		App:       Limit{Events: 300, Window: 10 * time.Second},
+		Auth:      Limit{Events: 10, Window: time.Minute},
+		Dashboard: Limit{Events: 1200, Window: 10 * time.Second},
+	}
+}
+
+// Revision fingerprints the policy without disclosing or fingerprinting
+// the box's challenge secret or CrowdSec key.
+func (p *Protection) Revision() string {
+	if p == nil {
+		return ""
+	}
+	clone := *p
+	if p.Challenge != nil {
+		ch := *p.Challenge
+		ch.Secret = nil
+		clone.Challenge = &ch
+	}
+	if p.CrowdSec != nil {
+		cs := *p.CrowdSec
+		cs.APIKey = ""
+		clone.CrowdSec = &cs
+	}
+	data, _ := json.Marshal(clone)
+	id := sha256.Sum256(data)
+	return hex.EncodeToString(id[:6])
+}
+
+// ActiveProtectionRevision includes the policy serving a rejected update.
+func ActiveProtectionRevision() (string, error) {
+	protectMu.Lock()
+	defer protectMu.Unlock()
+	active := protectActive
+	if protectErr != nil {
+		active = protectLast
+		if active == nil {
+			active = baselineProtection()
+		}
+	}
+	return active.Revision(), protectErr
+}
 
 // SetProtectionSource registers the function the edge asks for the current
 // Protection on every Start and Reload of a Config without one. The protect
@@ -120,11 +171,11 @@ func SetProtectionSource(fn func() *Protection) {
 	protectMu.Lock()
 	defer protectMu.Unlock()
 	protectSource = fn
+	protectLast, protectActive, protectErr = nil, nil, nil
 }
 
-// ProtectionStatus reports the protection the edge is enforcing now (nil:
-// none) and, when Caddy refused the protected config and the edge fell
-// back to serving without it, why.
+// ProtectionStatus reports the requested protection if active, or an error
+// when the edge retained its previous rules or first-boot limits.
 func ProtectionStatus() (*Protection, error) {
 	protectMu.Lock()
 	defer protectMu.Unlock()
@@ -135,6 +186,9 @@ func setProtectState(p *Protection, err error) {
 	protectMu.Lock()
 	defer protectMu.Unlock()
 	protectActive, protectErr = p, err
+	if err == nil && p != nil {
+		protectLast = p
+	}
 }
 
 func (p *Protection) validate() error {
@@ -216,6 +270,18 @@ func (p *Protection) protectRoutes(c Config) []obj {
 		routes = append(routes, obj{"handle": []obj{{"handler": "crowdsec"}}})
 	}
 	zones := obj{}
+	hosts := scopeHosts(c)
+	scopedZone := func(match []obj, l Limit) obj {
+		z := zone(match, l)
+		if len(hosts) > 0 {
+			z["key"] = "{http.vars.tiffin_budget}"
+			delete(z, "ipv6_prefix")
+		}
+		return z
+	}
+	if len(hosts) > 0 {
+		routes = append(routes, obj{"handle": []obj{{"handler": "tiffin_scope", "hosts": hosts}}})
+	}
 	if p.Dashboard.Events > 0 {
 		zones[zoneName(zoneDashboard, p.Dashboard)] = zone([]obj{{"host": dash}}, p.Dashboard)
 	}
@@ -224,9 +290,15 @@ func (p *Protection) protectRoutes(c Config) []obj {
 		// serves them from disk) count in their own, larger bucket, so they
 		// never use up a visitor's budget for pages and API calls.
 		hashed := obj{"tiffin_hashed_asset": obj{}}
-		zones[zoneName(zoneApp, p.App)] = zone([]obj{{"not": []obj{{"host": dash}, hashed}}}, p.App)
+		appMatch := []obj{{"not": []obj{{"host": dash}, hashed}}}
+		zones[zoneName(zoneApp, p.App)] = scopedZone(appMatch, p.App)
+		// Keep a separate box-wide ceiling across all projects.
+		if len(hosts) > 0 {
+			outer := Limit{Events: p.App.Events * 4, Window: p.App.Window}
+			zones[zoneName("tiffin_total", outer)] = zone(appMatch, outer)
+		}
 		assets := Limit{Events: p.App.Events * assetsFactor, Window: p.App.Window}
-		zones[zoneName(zoneAssets, assets)] = zone([]obj{{"tiffin_hashed_asset": obj{}, "not": notDash["not"]}}, assets)
+		zones[zoneName(zoneAssets, assets)] = scopedZone([]obj{{"tiffin_hashed_asset": obj{}, "not": notDash["not"]}}, assets)
 	}
 	if p.Auth.Events > 0 {
 		// Every write to a sign-in path counts, whatever its headers: a
@@ -249,7 +321,24 @@ func (p *Protection) protectRoutes(c Config) []obj {
 		if len(pages) > 0 {
 			match = append(match, obj{"method": write, "path": pages, "not": notDash["not"]})
 		}
-		zones[zoneName(zoneAuth, p.Auth)] = zone(match, p.Auth)
+		zones[zoneName(zoneAuth, p.Auth)] = scopedZone(match, p.Auth)
+	}
+	if len(p.AttackHosts) > 0 {
+		if l := p.AttackApp; l.Events > 0 {
+			zones[zoneName("tiffin_attack", l)] = zone([]obj{{"host": p.AttackHosts, "not": []obj{{"tiffin_hashed_asset": obj{}}, {"host": dash}}}}, l)
+			assets := Limit{Events: l.Events * assetsFactor, Window: l.Window}
+			zones[zoneName("tiffin_attack_assets", assets)] = zone([]obj{{"host": p.AttackHosts, "tiffin_hashed_asset": obj{}, "not": notDash["not"]}}, assets)
+		}
+		if l := p.AttackAuth; l.Events > 0 {
+			zones[zoneName("tiffin_attack_auth", l)] = zone([]obj{{"host": p.AttackHosts, "path": p.authPaths(), "method": []string{"POST", "PUT", "PATCH"}, "not": notDash["not"]}}, l)
+		}
+	}
+	for _, b := range p.Budgets {
+		if b.Limit.Events <= 0 || slices.Contains(dash, b.Host) {
+			continue
+		}
+		id := sha256.Sum256([]byte(b.Host + "\n" + b.Path))
+		zones[zoneName("tiffin_route_"+hex.EncodeToString(id[:10]), b.Limit)] = zone([]obj{{"host": []string{b.Host}, "path": []string{b.Path}, "not": notDash["not"]}}, b.Limit)
 	}
 	if len(zones) > 0 {
 		routes = append(routes, obj{"handle": []obj{{"handler": "rate_limit", "rate_limits": zones}}})
@@ -278,6 +367,16 @@ func (p *Protection) protectRoutes(c Config) []obj {
 				"secret":     hex.EncodeToString(ch.Secret),
 				"difficulty": ch.Difficulty,
 				"ttl":        ttl.String(),
+			}
+			if len(p.AttackHosts) > 0 && p.AttackDifficulty > ch.Difficulty {
+				byHost := map[string]int{}
+				for _, host := range p.AttackHosts {
+					byHost[host] = p.AttackDifficulty
+				}
+				h["host_difficulty"] = byHost
+			}
+			if posts := postExceptions(c, p.Budgets); len(posts) > 0 {
+				h["exempt_posts"] = posts
 			}
 			if len(ch.Exempt) > 0 {
 				h["exempt"] = ch.Exempt

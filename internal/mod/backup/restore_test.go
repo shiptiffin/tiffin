@@ -164,3 +164,77 @@ func TestSQLiteFilesBackupAndRestore(t *testing.T) {
 		}
 	}
 }
+
+func TestForeignRestoreGuard(t *testing.T) {
+	all := []string{TargetPostgres, TargetPlatform, TargetFiles, TargetValkey}
+	def := []string{TargetPostgres, TargetValkey}
+	if _, err := normalizeTargets([]string{}, def); err == nil {
+		t.Fatal("empty target selection silently restored default targets")
+	}
+	for _, tc := range []struct {
+		state, source string
+		projects      int
+		targets       []string
+		allowed       bool
+	}{
+		{OffsiteForeign, "2", 1, def, false},
+		{OffsiteForeign, "2", 1, all, false},
+		{OffsiteActive, "2", 1, def, false},
+		{OffsiteActive, "", 0, all, false},
+		{OffsiteForeign, "2", 0, def, false},
+		{OffsiteForeign, "2", 0, all, true},
+		{OffsiteActive, "1", 1, def, true},
+	} {
+		if err := validateCluster(tc.state, "1", tc.source, tc.projects, tc.targets); (err == nil) != tc.allowed {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestRepositoryIdentityAndErrors(t *testing.T) {
+	for _, raw := range []string{
+		`[]`,
+		`[{"name":"tiffin","backup":[{"label":"L"}]}]`,
+		`[{"name":"tiffin","status":{"code":99},"backup":[{"label":"L"}]}]`,
+		`[{"name":"tiffin","status":{"code":0},"backup":[]}]`,
+		`[{"name":"tiffin","status":{"code":0},"backup":[{"label":"L","database":{"id":1}}]}]`,
+		`[{"name":"tiffin","status":{"code":0},"db":[{"id":1,"system-id":0}],"backup":[{"label":"L","database":{"id":1}}]}]`,
+		`[{"name":"tiffin","status":{"code":0},"db":[{"id":1,"system-id":2}],"backup":[{"label":"L","database":{"id":1}},{"label":"L","database":{"id":1}}]}]`,
+	} {
+		if _, err := parseRepoInfo(raw); err == nil {
+			t.Errorf("unverified catalog accepted: %s", raw)
+		}
+	}
+	info, err := parseRepoInfo(`[{"name":"tiffin","status":{"code":0},"db":[{"id":1,"system-id":7536512377412345659},{"id":2,"system-id":7536512377412345660}],"backup":[{"label":"L","database":{"id":1}}]}]`)
+	if err != nil || len(info) != 1 || info[0].SystemID != "7536512377412345659" {
+		t.Fatalf("wrong cluster: %+v %v", info, err)
+	}
+}
+
+func TestRotateRepositoryPreservesPreviousCluster(t *testing.T) {
+	for _, fail := range []bool{true, false} {
+		root := t.TempDir()
+		path, next := filepath.Join(root, "local"), filepath.Join(root, "next")
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "old"), []byte("rollback"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if !fail {
+			if err := os.Mkdir(next, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		old, err := rotateRepository(path, next)
+		if fail != (err != nil) {
+			t.Fatalf("rotation failed=%v: %v", fail, err)
+		}
+		if fail {
+			old = path
+		}
+		if raw, err := os.ReadFile(filepath.Join(old, "old")); err != nil || string(raw) != "rollback" {
+			t.Fatalf("old repository lost: %v", err)
+		}
+	}
+}

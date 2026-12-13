@@ -32,7 +32,7 @@ func (m *Module) registerRedeploy(a huma.API, appPath string) {
 			return nil, unavailable(err)
 		}
 		pr := api.PrincipalFrom(ctx)
-		if err := pr.Require(tokens.ScopeApplyReversible, in.Project); err != nil {
+		if err := pr.Require(tokens.ScopeDeploy, in.Project); err != nil {
 			return nil, err
 		}
 		d, perr := r.redeployLive(ctx, in.Project, in.App, pr.TokenID)

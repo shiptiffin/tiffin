@@ -64,3 +64,17 @@ func TestOffsiteSettings(t *testing.T) {
 		t.Fatalf("settings: %+v", o)
 	}
 }
+
+func TestDatabaseModes(t *testing.T) {
+	t.Setenv("CONTROL_MIGRATION_DATABASE_URL", "")
+	t.Setenv("CONTROL_DATABASE_URL", "unused")
+	if err := migrate(t.Context(), []string{"worker"}); err == nil || !strings.Contains(err.Error(), "CONTROL_MIGRATION_DATABASE_URL") {
+		t.Fatal("owner migration must never fall back to the worker URL")
+	}
+	t.Setenv("CONTROL_DATABASE_MODE", "typo")
+	t.Setenv("CLOUD_SEAL_KEY", "")
+	_, missing := configure(t.Context(), slog.New(slog.DiscardHandler))
+	if !strings.Contains(strings.Join(missing, ","), "CONTROL_DATABASE_MODE") {
+		t.Fatal("unknown database mode fell back to automatic DDL")
+	}
+}

@@ -17,7 +17,6 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shiptiffin/tiffin/internal/edge"
 	"github.com/shiptiffin/tiffin/internal/install"
-	"github.com/shiptiffin/tiffin/internal/tokens"
 )
 
 // run executes the CLI like an agent would: no TTY, env from the map.
@@ -492,44 +491,13 @@ func TestIntentShorthandEverywhere(t *testing.T) {
 	}
 }
 
-// The local agent key has full access to all projects (Claude Code asks
-// the person before destructive tools; Tiffin records and can undo), but
-// it is not the owner token and it expires.
-func TestLocalAgentKey(t *testing.T) {
-	home := filepath.Join(t.TempDir(), "box")
-	b, _, err := openBox(t.Context(), home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
-	s1, err := b.agentToken(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := b.tokens.Authenticate(t.Context(), s1)
-	if err != nil || p.Kind != "agent" || !p.BoxAdmin() || p.Access != "full" || p.ExpiresAt == nil {
-		t.Fatalf("local agent key: %+v %v", p, err)
-	}
-	if s1 == readOwnerToken(home) {
-		t.Fatal("agent token is the owner token")
-	}
-	if s2, _ := b.agentToken(t.Context()); s2 != s1 {
-		t.Fatal("agent token should be reused while valid")
-	}
-	if fi, _ := os.Stat(filepath.Join(home, agentTokenFile)); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("agent-token mode %o", fi.Mode().Perm())
-	}
-	// A narrower token left by an older version is replaced.
-	owner, _ := b.tokens.Authenticate(t.Context(), readOwnerToken(home))
-	old, _, err := b.tokens.Create(t.Context(), owner, tokens.CreateRequest{Name: "local-agent", Kind: tokens.KindAgent})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, agentTokenFile), []byte(old+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if s3, _ := b.agentToken(t.Context()); s3 == old {
-		t.Fatal("a narrower agent token was kept")
+func TestAgentRequiresExplicitKey(t *testing.T) {
+	env := newEnv(t)
+	env["TIFFIN_AGENT"] = "1"
+	for _, cmd := range [][]string{{"whoami"}, {"mcp"}, {"owner", "rotate"}, {"bootstrap-link"}} {
+		if code, _, _ := run(t, env, cmd...); code != ExitAuth {
+			t.Errorf("%v returned %d", cmd, code)
+		}
 	}
 }
 
@@ -628,8 +596,7 @@ func TestProxySendsTargetHost(t *testing.T) {
 	}
 }
 
-// Inside an agent's shell the CLI acts as the box's agent key (as tiffin mcp
-// does), so History shows the agent; an explicit TIFFIN_TOKEN still wins.
+// Neither the saved owner credential nor an old agent key is implicit.
 func TestAgentShellUsesAgentKey(t *testing.T) {
 	cfg := t.TempDir()
 	tokenFor := func(env map[string]string) string {
@@ -640,6 +607,9 @@ func TestAgentShellUsesAgentKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		c, err := a.client(context.Background())
+		if err != nil && strings.Contains(err.Error(), "TIFFIN_TOKEN") {
+			return ""
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -648,10 +618,10 @@ func TestAgentShellUsesAgentKey(t *testing.T) {
 	if got := tokenFor(map[string]string{}); got != "tfn_owner" {
 		t.Fatalf("a person's shell: %q", got)
 	}
-	if got := tokenFor(map[string]string{"CLAUDECODE": "1"}); got != "tfn_agent" {
+	if got := tokenFor(map[string]string{"CLAUDECODE": "1"}); got != "" {
 		t.Fatalf("Claude Code: %q", got)
 	}
-	if got := tokenFor(map[string]string{"CODEX_THREAD_ID": "0199c9a2-7f3e-7a51-9d2b-4c6e8f1a2b3c"}); got != "tfn_agent" {
+	if got := tokenFor(map[string]string{"CODEX_THREAD_ID": "0199c9a2-7f3e-7a51-9d2b-4c6e8f1a2b3c"}); got != "" {
 		t.Fatalf("Codex: %q", got)
 	}
 	if got := tokenFor(map[string]string{"TIFFIN_AGENT": "1", "TIFFIN_TOKEN": "tfn_mine"}); got != "tfn_mine" {

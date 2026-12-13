@@ -39,14 +39,14 @@ const sections: Section[] = [
     body: (
       <>
         <p>
-          ShipTiffin sets up a server (&ldquo;your box&rdquo;) in your own Hetzner Cloud account, installs Tiffin on
+          ShipTiffin sets up a server (&ldquo;your box&rdquo;) in your own hosting account, installs Tiffin on
           it, and then keeps it updated, watches it from outside and helps when you ask. You use it to run your own
           projects: apps, databases, files, email, jobs and the rest. The service includes a free address under
           shiptiffin.app.
         </p>
         <p>
-          The server is yours. Hetzner bills you for it under your own agreement with them, at their prices, and
-          their terms apply to it as well as these. We are not responsible for Hetzner&rsquo;s service, prices or
+          Bring an Ubuntu server or choose a new one at Hetzner. Your provider bills you for it under your own agreement with them, at their prices, and
+          their terms apply to it as well as these. We are not responsible for your provider&rsquo;s service, prices or
           availability.
         </p>
         <p>
@@ -56,7 +56,7 @@ const sections: Section[] = [
         </p>
         <h3 id="key">Your Hetzner API key</h3>
         <p>
-          To create your box you give us an API key for a Hetzner Cloud project. We use it only to create and
+          For a new Hetzner server you give us an API key for a Hetzner Cloud project. We use it only to create and
           change the server, its disk and its firewall that ShipTiffin needs, and only when you ask; we only ever
           change or delete what we created for your box (it carries your box&rsquo;s label). We do not keep it
           after setup; resizing later asks you for a key again. You can revoke the key in Hetzner at any time.
@@ -84,7 +84,7 @@ const sections: Section[] = [
           and for treating your own users&rsquo; data lawfully, including telling them how you use it.
         </p>
         <p>
-          Your box keeps restore points on it, and copies elsewhere if you set a destination. No backup is a
+          Managed service includes encrypted copies off the server unless you opt out or choose your own bucket. Check the latest copy in Backups and save the recovery passphrase separately. Copies are retained for 30 days. We schedule cleanup 30 days after service ends or seven days after box deletion. No backup is a
           guarantee, so for anything that matters, keep your own copies too: export your projects regularly.
         </p>
       </>
@@ -139,7 +139,7 @@ const sections: Section[] = [
         what we provide. Where we can, we warn you first and give you a chance to fix the problem. When it
         can&rsquo;t wait (abusive mail, malware, non-consensual intimate imagery, an active attack), we act first
         and tell you straight after. We may also report abuse to Hetzner. Your server and its data stay in your
-        Hetzner account.
+        hosting account.
       </p>
     ),
   },
@@ -154,23 +154,22 @@ const sections: Section[] = [
           <Link href="/pricing">pricing section</Link>, and the price is shown before you subscribe. There are no
           charges per request, per project or per person.
         </p>
-        <p>Your server is billed separately, by Hetzner, to you.</p>
+        <p>Your server is billed separately, by your provider, to you.</p>
         <h3 id="refunds">Money-back guarantee</h3>
         <p>
           If ShipTiffin isn&rsquo;t for you, ask within 14 days of your first payment to us and we refund it in full
-          and end the subscription. Write to {mail} from your account&rsquo;s address. Hetzner&rsquo;s charges for
-          your server are between you and Hetzner.
+          and end the subscription. Write to {mail} from your account&rsquo;s address. Server charges are between you and your hosting provider.
         </p>
         <h3 id="cancel">Cancelling</h3>
         <p>
           You can cancel at any time in your account, or by writing to {mail}. The service runs to the end of the
           month you have paid for, and is not charged again. Your server and your apps keep running in your
-          Hetzner account; updates, monitoring and support stop, and the shiptiffin.app address keeps working for
+          hosting account. Updates, monitoring and support stop, and the shiptiffin.app address keeps working for
           30 days after that, with an email when that starts, a week before it goes and when it goes. To stop
-          paying Hetzner too, delete the server there.
+          provider charges, remove the server and any unused volumes with your provider. Kept volumes can still cost money.
         </p>
         <p>
-          Deleting the server in your account ends the subscription at once: you are not charged again, and the
+          Once we confirm the server was deleted through your account, your subscription ends. you are not charged again, and the
           month already paid is not refunded. The money-back guarantee above still applies.
         </p>
       </>
@@ -187,7 +186,7 @@ const sections: Section[] = [
           Tiffin box, and whose contents are ordinary files you can use without Tiffin.
         </p>
         <p>
-          When you close your account, or we end the service for you, your server stays in your Hetzner account
+          When you close your account, or we end the service for you, your server stays in your hosting account
           with everything on it. We give you at least 30 days&rsquo; notice before its shiptiffin.app address
           stops, except when we suspended you for abuse, and delete what we hold about your account as the{" "}
           <Link href="/privacy">privacy policy</Link> says.
@@ -207,7 +206,7 @@ const sections: Section[] = [
         We work hard to keep your box updated, secure and backed up. But the service is provided{" "}
         <strong>&ldquo;as is&rdquo; and &ldquo;as available&rdquo;</strong>, without warranties of any kind, express
         or implied, including that it will be uninterrupted, error-free or fit for a particular purpose. Each box is
-        one server in your Hetzner account: if it goes down, your apps go down with it. Don&rsquo;t rely on ShipTiffin alone for anything
+        one server in your hosting account: if it goes down, your apps go down with it. Don&rsquo;t rely on ShipTiffin alone for anything
         where downtime or data loss would cause serious harm.
       </p>
     ),
@@ -281,7 +280,7 @@ export default function Terms() {
       title="Terms of service"
       intro="The rules for using ShipTiffin: what you can run, what stays yours, and what we can and can't promise."
       sections={sections}
-      updated="9 October 2026"
+      updated="11 December 2026"
       updatedIso="2026-10-09"
     />
   );

@@ -1,12 +1,7 @@
--- ShipTiffin control plane tables, in the website project's Postgres. The
--- provisioner (its own project, which reaches this database with the
--- website's DATABASE_URL as CONTROL_DATABASE_URL) applies this at start; it
--- is safe to run again. The website reads and writes the same tables. The
--- owner can read them in the website project's Database browser.
---
--- Before launch there are no migrations: when a column is missing (tables
--- from an earlier build) the worker refuses to start and says to drop the
--- old cloud_* tables.
+-- ShipTiffin control plane tables in the website project's Postgres.
+-- By default the provisioner applies this schema and worker_views.sql at
+-- startup. In restricted mode the database owner runs tiffin-provisioner
+-- migrate separately before deploying the worker. See cmd/tiffin-provisioner/README.md.
 
 create table if not exists cloud_boxes (
   id text primary key,
@@ -296,3 +291,19 @@ comment on table cloud_billing_log is 'Billing actions we took on our own: a dup
 update cloud_boxes b set status = 'deleted', deleted_at = j.finished_at, data_deleted = coalesce((j.args->>'deleteData')::boolean, false)
 from (select distinct on (box_id) box_id, status, finished_at, args from cloud_jobs where kind = 'delete_server' order by box_id, id desc) j
 where j.box_id = b.id and j.status = 'done' and b.status = 'released';
+
+-- Control plane capability checks and customer-reported backup state.
+create table if not exists cloud_readiness (
+  service text primary key,
+  healthy boolean not null,
+  checked_at timestamptz not null default now()
+);
+alter table cloud_boxes add column if not exists backup_report jsonb;
+
+-- One lease per task across worker revisions and signed fallback timers.
+create table if not exists cloud_schedule (
+  task text primary key check (task in ('monitor', 'outbox')),
+  run_id uuid not null,
+  started_at timestamptz not null,
+  due_at timestamptz not null
+);

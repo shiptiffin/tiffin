@@ -507,10 +507,11 @@ type CreatedKey struct {
 }
 
 type keyCreateBody struct {
-	Name          string          `json:"name" minLength:"1" maxLength:"64" doc:"A name you will recognise in History, e.g. claude-code or ci."`
-	Projects      tokens.Projects `json:"projects" required:"true"`
-	Access        string          `json:"access" enum:"full,read" doc:"full: read, plan and apply any change in those projects, irreversible ones included (deleting data). read: read and plan only."`
-	ExpiresInDays *int            `json:"expiresInDays,omitempty" nullable:"true" enum:"0,1,30,90,365" doc:"How long it works: 1, 30, 90 (the default) or 365 days, or 0 for a key that never expires. Created in a dashboard session, anything but a read-only key for 1 day needs a sign-in with a passkey, Google, GitHub or an emailed link in the last 10 minutes."`
+	Name           string          `json:"name" minLength:"1" maxLength:"64" doc:"A name you will recognise in History, e.g. claude-code or ci."`
+	Projects       tokens.Projects `json:"projects" required:"true"`
+	Access         string          `json:"access" enum:"full,deploy,read" doc:"deploy: release code to existing apps in named projects. full: read, plan and apply any change in those projects, irreversible ones included (deleting data). read: read and plan only."`
+	ExpiresInHours *int            `json:"expiresInHours,omitempty" enum:"1" doc:"Set to 1 for a one-hour grant. Omit expiresInDays."`
+	ExpiresInDays  *int            `json:"expiresInDays,omitempty" nullable:"true" enum:"0,1,30,90,365" doc:"How long it works: 1, 30, 90 (the default) or 365 days, or 0 for a key that never expires. Created in a dashboard session, anything but a read-only key for 1 day needs a sign-in with a passkey, Google, GitHub or an emailed link in the last 10 minutes."`
 }
 
 func (a *API) register() {
@@ -537,7 +538,7 @@ func (a *API) register() {
 	})
 
 	huma.Register(api, op("whoami", http.MethodGet, "/v1/whoami", "whoami", RiskRead, "Show the current token",
-		"Who you are: key name, kind, access (full or read) and projects.", "system"),
+		"Who you are: key name, kind, access (full, deploy or read) and projects.", "system"),
 		wrap(func(ctx context.Context, _ *struct{}) (*struct{ Body *tokens.Principal }, error) {
 			return &struct{ Body *tokens.Principal }{PrincipalFrom(ctx)}, nil
 		}))
@@ -945,17 +946,23 @@ func (a *API) register() {
 
 	tc := op("token-create", http.MethodPost, "/v1/tokens", "tokens create", RiskWrite, "Create an API key",
 		"Creates an API key for an agent, a script or CI. `projects` is \"all\" (every project, including ones created later) or a list; "+
-			"`access` is full (read, plan and apply any change there, deleting data included) or read (read and plan only). "+
+			"`access` is full (read, plan and apply any change there, deleting data included) deploy (release code to existing apps in named projects), or read (read and plan only). "+
 			"A key with full access to all projects is the box admin: it also manages keys, people, box settings and exports/imports. "+
 			"It works for 90 days unless `expiresInDays` says otherwise (1, 30, 365, or 0 for never). "+
 			"A key made in a dashboard session is its own credential: signing out or the session expiring does not touch it. "+
 			"Made there, any key but a read-only one for a day needs a recent strong sign-in (reauth_required otherwise), "+
 			"and the person is emailed about it. A key made by another key never outlives that key. "+
-			"Changes made with a key are recorded in History under its name and can be undone. The secret is returned once. "+
+			"Changes made with a key are recorded in History under its name. Some changes are permanent. The secret is returned once. "+
 			"Only a key with full access to all projects (or an owner or admin person) can create keys.", "tokens")
 	tc.Middlewares = huma.Middlewares{withClientIP}
 	huma.Register(api, tc, wrap(func(ctx context.Context, in *struct{ Body keyCreateBody }) (*struct{ Body CreatedKey }, error) {
 		req := tokens.KeyRequest{Name: in.Body.Name, Projects: in.Body.Projects, Access: in.Body.Access, TTL: tokens.DefaultKeyTTL}
+		if h := in.Body.ExpiresInHours; h != nil {
+			if *h != 1 || in.Body.ExpiresInDays != nil {
+				return nil, problem(422, "validation", "set expiresInHours to 1 and omit expiresInDays")
+			}
+			req.TTL = time.Hour
+		}
 		if d := in.Body.ExpiresInDays; d != nil {
 			if !slices.Contains([]int{0, 1, 30, 90, 365}, *d) {
 				return nil, problem(422, "validation", "expiresInDays must be 1, 30, 90, 365 or 0 (never)")

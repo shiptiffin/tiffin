@@ -308,7 +308,7 @@
           "pattern": "^/?([A-Za-z0-9._@()+-][A-Za-z0-9._@()+/ -]*)?$"
         },
         "previews": {
-          "description": "Which pull requests get a preview deploy at its own address. \"same-repo\": pull requests from branches of this repository. \"forks\": also pull requests from forks, whose code then runs on your box with the project's env and secrets. \"off\": no previews. Default \"same-repo\".",
+          "description": "Which pull requests get a preview deploy at its own address. \"same-repo\": pull requests from branches of this repository. \"forks\": also pull requests from forks, whose code then runs on your box and can access project data. \"off\": no previews. Default \"off\".",
           "enum": ["same-repo", "forks", "off"]
         }
       }
@@ -677,6 +677,32 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 3650
+            },
+            "excludedEvents": {
+              "description": "Exact event names to omit from next-step journeys, such as duplicate campaign markers. Collection, event reports and funnels are unchanged.",
+              "type": "array",
+              "maxItems": 100,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9 _.-]{0,79}$" }
+            },
+            "funnel": {
+              "description": "The project's primary funnel. Counts visits reaching pages and events in order using existing analytics data.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "steps"],
+              "properties": {
+                "name": {
+                  "description": "Display name, 1 to 80 bytes after trimming, without control characters.",
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "Two to twelve ordered steps. Use page:/path for exact page views without a query or fragment, or a custom event name. Each step takes 1 to 120 bytes without commas or control characters.",
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 12,
+                  "items": { "type": "string" }
+                }
+              }
             },
             "attribution": {
               "description": "Marketing attribution: campaign tags, the source of each sign-up and, with Stripe connected, of each payment. Off when left out. Only a person turns it on (API keys can't), and the project's privacy policy must say so: tiffin analytics privacy prints the text.",

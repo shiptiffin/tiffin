@@ -277,7 +277,7 @@ type Git struct {
 	// Path is the app's directory inside the repository (monorepos), e.g.
 	// "apps/web". Default "" (the top).
 	Path string `json:"path,omitempty"`
-	// Previews says which pull requests get a preview. Default "same-repo".
+	// Previews says which pull requests get a preview. Default "off".
 	Previews GitPreviews `json:"previews"`
 }
 
@@ -471,6 +471,17 @@ type Analytics struct {
 	// of each sign-up and, with Stripe connected, of each payment. Off (nil)
 	// by default. Only a person turns it on: API keys can't.
 	Attribution *Attribution `json:"attribution,omitempty"`
+	// ExcludedEvents lists exact event names omitted only from next-step analysis.
+	ExcludedEvents []string `json:"excludedEvents,omitempty"`
+	// Funnel is the project's primary ordered sequence of pages and events.
+	// It uses existing analytics data and does not enable attribution.
+	Funnel *AnalyticsFunnel `json:"funnel,omitempty"`
+}
+
+// AnalyticsFunnel describes a sequence to measure within each visit.
+type AnalyticsFunnel struct {
+	Name  string   `json:"name"`
+	Steps []string `json:"steps"`
 }
 
 // Attribution is marketing attribution's settings. Campaigns and Signups

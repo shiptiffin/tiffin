@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -140,7 +139,7 @@ func (a *app) upLocal(ctx context.Context, binary string) error {
 	}
 	out := map[string]any{
 		"box": "local", "url": bx.URL, "build": res.Build[:12], "login": login, "ca": bx.CAFile,
-		"mcp": "claude mcp add tiffin -- tiffin mcp", "seconds": int(time.Since(start).Seconds()),
+		"mcp": "Create a project key in Settings → API keys and copy its connection command", "seconds": int(time.Since(start).Seconds()),
 	}
 	if len(res.Warnings) > 0 {
 		out["warnings"] = res.Warnings
@@ -155,7 +154,7 @@ func (a *app) upLocal(ctx context.Context, binary string) error {
 	if login != "" {
 		fmt.Fprintf(w, "  %-10s %s %s\n", "Sign in", login, a.paint("(one-time, 10 min)", dim))
 	}
-	fmt.Fprintf(w, "  %-10s %s\n", "Agents", "claude mcp add tiffin -- tiffin mcp")
+	fmt.Fprintf(w, "  %-10s %s\n", "Agents", "Create a project key in Settings → API keys and copy its connection command")
 	for _, wn := range res.Warnings {
 		fmt.Fprintf(w, "  %s %s\n", a.paint("!", amber), wn)
 	}
@@ -217,13 +216,6 @@ func (a *app) bringUpLocal(ctx context.Context, binary string) (*boxConfig, *ins
 	if err := waitHTTPS(ctx, c, res.Build, 30*time.Second); err != nil {
 		return nil, nil, "", &exitError{ExitError, err.Error()}
 	}
-	if changed, err := ensureAgentKey(ctx, a, c, bx); err != nil {
-		return nil, nil, "", &exitError{ExitError, err.Error()}
-	} else if changed {
-		if err := a.saveBoxes(f); err != nil {
-			return nil, nil, "", err
-		}
-	}
 	login, _ := a.loginLink(ctx, c)
 	return bx, res, login, nil
 }
@@ -234,56 +226,6 @@ func (a *app) boxClient(bx *boxConfig, token string) (*client, error) {
 		return nil, err
 	}
 	return &client{base: strings.TrimRight(bx.URL, "/"), token: token, session: a.session, model: a.model, transport: tr, close: func() error { return nil }, note: a.notes()}, nil
-}
-
-// agentKeyCurrent reports whether tok works and is what the agent key
-// should be: full access to all projects. It also returns tok's ID, so an
-// older, narrower key can be revoked once it is replaced.
-func agentKeyCurrent(ctx context.Context, a *app, bx *boxConfig, tok string) (bool, string) {
-	c, err := a.boxClient(bx, tok)
-	if err != nil {
-		return false, ""
-	}
-	status, raw, err := c.do(ctx, http.MethodGet, "/v1/whoami", nil, nil)
-	if err != nil || status != 200 {
-		return false, ""
-	}
-	var who struct {
-		TokenID  string   `json:"tokenId"`
-		Scopes   []string `json:"scopes"`
-		Projects []string `json:"projects"`
-	}
-	_ = json.Unmarshal(raw, &who)
-	return slices.Contains(who.Scopes, "*") && slices.Contains(who.Projects, "*"), who.TokenID
-}
-
-// ensureAgentKey makes sure bx has the API key `tiffin mcp` gives agents:
-// full access to all projects (Claude Code asks the person before
-// destructive tools; Tiffin records every change and can undo it). Older
-// boxes minted a narrower token: it is replaced and revoked. owner is a
-// client with the owner token. It reports whether bx changed.
-func ensureAgentKey(ctx context.Context, a *app, owner *client, bx *boxConfig) (bool, error) {
-	var oldID string
-	if bx.AgentToken != "" {
-		ok, id := agentKeyCurrent(ctx, a, bx, bx.AgentToken)
-		if ok {
-			return false, nil
-		}
-		oldID = id
-	}
-	status, raw, err := owner.do(ctx, http.MethodPost, "/v1/tokens", nil, map[string]any{"name": "claude-code", "projects": "all", "access": "full", "expiresInDays": 0})
-	if err != nil || status != http.StatusOK {
-		return false, fmt.Errorf("create the agent key: %v %s", err, raw)
-	}
-	var ck struct {
-		Secret string `json:"secret"`
-	}
-	_ = json.Unmarshal(raw, &ck)
-	bx.AgentToken = ck.Secret
-	if oldID != "" {
-		_, _, _ = owner.do(ctx, http.MethodDelete, "/v1/tokens/"+oldID, nil, nil)
-	}
-	return true, nil
 }
 
 func waitHTTPS(ctx context.Context, c *client, build string, d time.Duration) error {

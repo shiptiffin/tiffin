@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +59,36 @@ var (
 // copies, and has no passphrase for them.
 var errHoldsCopies = errors.New("this bucket prefix already holds Tiffin's encrypted off-box copies")
 
+// A crash after writing the key bundle must not strand the box without its
+// passphrase. Persist it sealed before the PUT. Match the destination and
+// bundle on retry, even if the next check-in rotated the access credentials.
+const pendingKey = "pendingPassphrase"
+
+type pendingPassphrase struct {
+	Destination string
+	Passphrase  string
+	Bundle      [32]byte
+}
+
+func resumePassphrase(ctx context.Context, p *platform.Platform, c *OffsiteConfig, bundle []byte) (string, error) {
+	raw, ok, err := p.DB.KVGet(ctx, nsOffsite, pendingKey)
+	if err != nil || !ok {
+		return "", err
+	}
+	plain, err := p.Secrets.Unseal(raw)
+	if err != nil {
+		return "", err
+	}
+	var pending pendingPassphrase
+	if err := json.Unmarshal(plain, &pending); err != nil {
+		return "", err
+	}
+	if pending.Destination == c.dest() && pending.Bundle == sha256.Sum256(bundle) {
+		return pending.Passphrase, nil
+	}
+	return "", nil
+}
+
 // connect tests destination c with credentials sec, opens (or, for a
 // destination that holds no copies, makes) its keys with the passphrase,
 // has pgBackRest take the repository, and stores it all. auto: the box sets
@@ -83,6 +114,13 @@ func connect(ctx context.Context, p *platform.Platform, c *OffsiteConfig, sec *o
 		if pass == "" && same {
 			pass = prevSec.Passphrase
 		}
+		if pass == "" && c.Managed {
+			pass, err = resumePassphrase(ctx, p, c, raw)
+			if err != nil {
+				return nil, err
+			}
+			reveal = pass != ""
+		}
 		if pass == "" {
 			if auto {
 				return nil, errHoldsCopies
@@ -106,6 +144,16 @@ func connect(ctx context.Context, p *platform.Platform, c *OffsiteConfig, sec *o
 		if err != nil {
 			return nil, err
 		}
+		if c.Managed && reveal {
+			pending, _ := json.Marshal(pendingPassphrase{Destination: c.dest(), Passphrase: pass, Bundle: sha256.Sum256(sealed)})
+			secret, err := p.Secrets.Seal(pending)
+			if err != nil {
+				return nil, err
+			}
+			if err := p.DB.KVPut(ctx, nsOffsite, pendingKey, secret); err != nil {
+				return nil, err
+			}
+		}
 		if err := store.Put(ctx, v.keyKey(), sealed); err != nil {
 			return nil, offsiteProblem(422, "validation", fmt.Errorf("writing the key bundle: %w", err), "")
 		}
@@ -118,7 +166,7 @@ func connect(ctx context.Context, p *platform.Platform, c *OffsiteConfig, sec *o
 		c.SetAt = prev.SetAt
 		c.PassphraseUnsaved = prev.PassphraseUnsaved && pass == prevSec.Passphrase
 	}
-	if auto && reveal {
+	if c.Managed && reveal {
 		c.PassphraseUnsaved = true
 	}
 	// pgBackRest: create (or check) the stanza in repo2 with these settings.
@@ -130,7 +178,6 @@ func connect(ctx context.Context, p *platform.Platform, c *OffsiteConfig, sec *o
 		undo()
 		return nil, err
 	}
-	remember(c, sec)
 	state, err := activateRepo(ctx)
 	if err != nil {
 		undo()
@@ -140,6 +187,9 @@ func connect(ctx context.Context, p *platform.Platform, c *OffsiteConfig, sec *o
 	if err := saveOffsite(ctx, p, c, sec); err != nil {
 		undo()
 		return nil, err
+	}
+	if c.Managed {
+		_ = p.DB.KVDelete(ctx, nsOffsite, pendingKey)
 	}
 	if !same {
 		_ = p.DB.KVDelete(ctx, nsOffsite, "status")
@@ -214,6 +264,39 @@ func grantNote() string {
 	return grantState.note
 }
 
+// OffsiteReport is the entire backup portion of a managed check-in.
+// Never send a bucket, passphrase, provider error, project, or file name.
+type OffsiteReport struct {
+	State           string    `json:"state"`
+	LastCopyAt      time.Time `json:"lastCopyAt,omitzero"`
+	RecoveryPointAt time.Time `json:"recoveryPointAt,omitzero"`
+	PassphraseSaved bool      `json:"passphraseSaved"`
+	Stale           bool      `json:"stale"`
+}
+
+func ReportOffsite(ctx context.Context, p *platform.Platform) *OffsiteReport {
+	if p == nil || p.DB == nil {
+		return nil
+	}
+	c, _ := current()
+	if c == nil {
+		if _, offed, err := p.DB.KVGet(ctx, nsOffsite, "managedOff"); err == nil && offed {
+			return &OffsiteReport{State: "disabled"}
+		}
+		return &OffsiteReport{State: "pending", Stale: !offsiteCheck(ctx, p, time.Now()).OK}
+	}
+	r := &OffsiteReport{State: "custom", Stale: !offsiteCheck(ctx, p, time.Now()).OK}
+	if c.Managed {
+		r.State = "managed"
+		r.PassphraseSaved = !c.PassphraseUnsaved
+	}
+	if cp := getStatus(ctx, p).LastOK; cp.copiedTo(c) {
+		r.LastCopyAt = cp.FinishedAt
+		r.RecoveryPointAt = recoveryTime(ctx, p, cp)
+	}
+	return r
+}
+
 // takeGrant puts the newest grant to use: it renews the managed storage's
 // credentials, or sets the storage up when the box has no destination and
 // its owner has not turned copies off. A bucket of the owner's stays.
@@ -250,7 +333,7 @@ func takeGrant(ctx context.Context, p *platform.Platform, now time.Time) {
 		}
 		p.Log.Info("backup: off-site storage credentials renewed", "until", nc.ExpiresAt)
 	default:
-		if _, offed, _ := p.DB.KVGet(ctx, nsOffsite, "managedOff"); offed {
+		if _, offed, err := p.DB.KVGet(ctx, nsOffsite, "managedOff"); err != nil || offed {
 			return
 		}
 		off.mu.Lock()
@@ -266,8 +349,8 @@ func takeGrant(ctx context.Context, p *platform.Platform, now time.Time) {
 		note := ""
 		switch {
 		case errors.Is(err, errHoldsCopies):
-			note = "this box's folder in ShipTiffin's backup storage already holds encrypted copies (from an earlier server of this box). " +
-				"Use them with `tiffin backups offsite managed --passphrase <the passphrase>`, then `tiffin restore latest --from offsite` restores them."
+			note = "this box's folder in ShipTiffin's backup storage already holds encrypted copies. " +
+				"Use their passphrase with `tiffin backups offsite managed`. Restore another server's copies only on an empty box."
 		case err != nil:
 			note = "setting up ShipTiffin's backup storage failed, and is tried again within the hour: " + err.Error()
 			p.Log.Warn("backup: setting up the managed off-site storage", "err", err)

@@ -10,7 +10,7 @@ To have an agent set ShipTiffin up from nothing, give it the prompt in
 [set up ShipTiffin with your agent](agent-onboarding.md).
 
 ```bash
-claude mcp add -s user tiffin -- tiffin mcp    # stdio, on the computer that ran tiffin up: uses the box's agent key
+claude mcp add -e TIFFIN_TOKEN="$TIFFIN_TOKEN" -s user tiffin -- tiffin mcp
 claude mcp add -s user --transport http tiffin https://dashboard.<box domain>/mcp \
   --header "Authorization: Bearer <key>"       # any box (a ShipTiffin box too), nothing to install
 ```
@@ -32,10 +32,7 @@ explain that calling without a confirm hash only returns the plan.
 
 ## How it stays safe
 
-By default, your agent can do what you can. Claude Code asks you before anything
-destructive runs (unless you've allowed that tool); Tiffin records every change in
-History (who, which session, why) and can undo most of them. There is no second approval
-step on top: the plan's hash proves the plan was read, not that a person approved it.
+Create a separate key for each agent in **Settings → API keys**. Choose the project and start with read and plan access. MCP and detected agent shells require an explicit `TIFFIN_TOKEN`. A plan hash confirms the plan contents. It does not prove a person approved the change. Some changes cannot be undone.
 
 - Every change is plan, then apply with the plan's hash, so nothing is applied blind.
 - Irreversible steps (dropping a database or bucket) are marked as such in the plan,
@@ -52,23 +49,19 @@ A key has:
 
 - **projects**: `all` (every project, including ones created later) or a list, e.g.
   `shop, blog`;
-- **access**: `full` (read, plan and apply any change, deleting data included) or
-  `read` (read and plan only);
-- an expiry: 1, 30, 90 (the default) or 365 days, or never (`0`). A key made in the
-  dashboard keeps working after you sign out; one made by another key never outlives it.
+- **access** can be `read` (read and plan), `deploy` (also upload code and redeploy existing apps in named projects) or `full` (including deletion). Code you deploy can use the app’s credentials and data. Only grant deploy access to trusted code.
+- **expiry** can be one hour, 1, 30, 90 or 365 days, or never. The dashboard initially selects one day and switches to one hour for full access. The API defaults to 90 days. Deploy keys must expire. A key continues working after sign-out and cannot outlive a parent key.
 
 ```bash
-tiffin tokens create --name ci --projects shop --access full --expires-in-days 365
-tiffin tokens create --name dashboards --projects all --access read --expires-in-days 0
+tiffin tokens create --name ci --projects shop --access deploy --expires-in-days 1
+tiffin tokens create --name maintenance --projects shop --access full --expires-in-hours 1
 tiffin tokens list
 tiffin tokens revoke <id>
 ```
 
-The key `tiffin up` makes for `tiffin mcp` has full access to all projects: it is your
-own agent. Give anything that should only touch one project (an unattended cloud agent,
-a teammate's agent, CI) a narrower key, and an [always-on agent](always-on-agents.md#security)
-a read-only one. A key with full access to all projects is the
-box admin: it also manages keys, people and exports. No other key can manage keys.
+**Upgrading an existing box.** Older versions could create powerful agent keys automatically. The new CLI ignores saved agent credentials. Revoke unused `claude-code` and `local-agent` keys in Settings, then connect each client with its own key. Previously issued keys remain valid until revoked or expired. Only grant full access to all projects to a box administrator. It permits exports and creating other keys.
+
+Keep owner credentials and SSH access outside the agent’s OS account. Shell detection is a convenience, not a security boundary. Run setup and cross-box moves in your own terminal.
 
 Outside its reach, a call fails with `403 forbidden`, a plain reason ("this key is read
 only", "this key can only reach shop") and a hint. `tiffin whoami` shows the key's
@@ -77,7 +70,7 @@ projects and access.
 Over HTTP the shapes are:
 
 ```text
-POST /v1/tokens  {"name": "ci", "projects": "all" | ["shop"], "access": "full" | "read", "expiresInDays": 1 | 30 | 90 | 365 | 0}
+POST /v1/tokens  {"name": "ci", "projects": "all" | ["shop"], "access": "full" | "deploy" | "read", "expiresInDays": 1 | 30 | 90 | 365 | 0}
   → {"secret": "tfn_...", "key": {id, name, projects, access, admin, expiresAt, lastUsedAt, createdAt}}
 GET  /v1/tokens  → [key...]          DELETE /v1/tokens/{id}
 ```
@@ -105,7 +98,7 @@ domain (`blog.yourdomain.com`) and its email and backup settings without any set
 - JSON on stdout whenever stdout is not a terminal (`--json` forces it).
 - Exit codes: `0` ok, `1` error, `2` auth, `3` invalid input, `4` confirmation needed.
 - Never prompts. Auth from `TIFFIN_TOKEN`; agent session label from `TIFFIN_SESSION`; the model it runs (optional, shown beside its name in the Ledger) from `TIFFIN_MODEL`, e.g. `claude mcp add tiffin -e TIFFIN_MODEL=claude-opus-5-5 -- tiffin mcp`.
-- Run from an agent's shell, the CLI acts as the box's agent key (like `tiffin mcp`), so
+- Run from an agent's shell, the CLI requires a project API key (like `tiffin mcp`), so
   History names the agent, not you. Claude Code (`CLAUDECODE=1`) and Codex
   (`CODEX_THREAD_ID`) are detected, and their session IDs label the changes; other agents
   set `TIFFIN_AGENT=1`.

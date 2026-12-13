@@ -516,6 +516,13 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 
 	// ---- firewalls ----
+	case "GET firewalls/{id}":
+		fw := f.firewalls[id]
+		if fw == nil {
+			apiError(w, 404, "not_found", "firewall not found")
+			return
+		}
+		write(w, 200, map[string]any{"firewall": *fw})
 	case "GET firewalls":
 		write(w, 200, schema.FirewallListResponse{Firewalls: sorted(f.firewalls, func(x *schema.Firewall) bool { return matches(x.Labels, sel) })})
 	case "POST firewalls":

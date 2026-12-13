@@ -245,12 +245,12 @@ func TestPreviewDatabaseBranch(t *testing.T) {
 		t.Fatal("the branch outlived its preview")
 	}
 
-	// The app's own DATABASE_URL wins over the branch's.
+	// The production override must never be injected into preview code.
 	h.mf.Env["DATABASE_URL"] = "postgresql://elsewhere/db"
 	h.apply()
 	h.deploy("api", "own", map[string]string{"index.ts": "x"})
-	if got := h.instanceEnv("api", "own")["DATABASE_URL"]; got != "postgresql://elsewhere/db" {
-		t.Fatalf("own DATABASE_URL: %s", got)
+	if got := h.instanceEnv("api", "own")["DATABASE_URL"]; !strings.Contains(got, "/p_shop__pv_own?") {
+		t.Fatal("preview did not use its branch")
 	}
 	delete(h.mf.Env, "DATABASE_URL")
 
