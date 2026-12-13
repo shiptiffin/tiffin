@@ -18,6 +18,8 @@
 #
 #   scripts/maintain.sh                        # defensive: scan + security fixes
 #   scripts/maintain.sh --all --deploy --box   # the weekly full pass (Sunday agent)
+#   TIFFIN_CONFIG_DIR=~/.tiffin-ovh-test scripts/maintain.sh --box-only --name oregon
+#                                              # the box part alone, for another box
 #
 # Between passes the box takes Ubuntu security patches daily (unattended-upgrades)
 # and Postgres minor updates in its maintenance window. scripts/box-inventory.sh
@@ -27,14 +29,18 @@ cd "$(dirname "$0")/.."
 
 REPO=shiptiffin/tiffin
 BOX=shiptiffin
-ALL=0 DEPLOY=0 BOXPASS=0
-for a in "$@"; do
-  case $a in
+CFG=${TIFFIN_CONFIG_DIR:-$HOME/.tiffin} # the CLI reads the same variable
+ALL=0 DEPLOY=0 BOXPASS=0 REPOPASS=1
+while [ $# -gt 0 ]; do
+  case $1 in
     --all) ALL=1 ;;
     --deploy) DEPLOY=1 ;;
     --box) BOXPASS=1 ;;
-    *) echo "usage: scripts/maintain.sh [--all] [--deploy] [--box]" >&2; exit 2 ;;
+    --box-only) BOXPASS=1 REPOPASS=0 ;; # skip the scan, Renovate and deploy: another box, same day
+    --name) BOX=${2:?--name needs a box}; shift ;;
+    *) echo "usage: scripts/maintain.sh [--all] [--deploy] [--box | --box-only] [--name BOX]" >&2; exit 2 ;;
   esac
+  shift
 done
 
 step() { printf '\n==> %s\n' "$*"; }
@@ -49,6 +55,7 @@ checks() {
   make site-test >/dev/null 2>&1 || { echo "  website tests failed"; return 1; }
 }
 
+if [ "$REPOPASS" = 1 ]; then
 step "main is up to date"
 git checkout -q main && git pull -q --ff-only origin main || { echo "cannot update main (local changes?)"; exit 1; }
 
@@ -91,12 +98,18 @@ done <<<"$prs"
 if [ "$DEPLOY" = 1 ] && [ ${#merged[@]} -gt 0 ]; then
   step "update the box"
   make build >/dev/null && (set -a && . ./.env && set +a &&
-    bin/tiffin up --provider hetzner --name "$BOX" --ssh-key ~/.ssh/shiptiffin_ed25519 >/dev/null) ||
+      if [ "$(jq -r --arg b "$BOX" '.boxes[$b].provider' "$CFG/boxes.json")" = hetzner ]; then
+      bin/tiffin up --provider hetzner --name "$BOX" --ssh-key ~/.ssh/shiptiffin_ed25519 >/dev/null
+    else
+      bin/tiffin up --name "$BOX" >/dev/null
+    fi) ||
     failed+=("box update")
 fi
+fi # REPOPASS
 
 if [ "$BOXPASS" = 1 ]; then
-  srv=$(jq -r --arg b "$BOX" '.boxes[$b].server' ~/.tiffin/boxes.json)
+  srv=$(jq -r --arg b "$BOX" '.boxes[$b].server' "$CFG/boxes.json")
+  [ "$srv" = null ] && { echo "no server box named $BOX in $CFG/boxes.json" >&2; exit 2; }
   SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15
     -o UserKnownHostsFile="$(jq -r .knownHosts <<<"$srv")"
     -i "$(jq -r .identity <<<"$srv")" "$(jq -r .ssh <<<"$srv")")
@@ -105,7 +118,8 @@ if [ "$BOXPASS" = 1 ]; then
   step "box: Ubuntu updates"
   # Everything pending except PGDG: Postgres minors go through Tiffin's own
   # maintenance window, which restarts Postgres safely.
-  if "${SSH[@]}" 'bash -s' <<'EOF'
+  # sudo: a box reached as a sudo user (ssh boxes such as oregon) rather than root.
+  if "${SSH[@]}" 'sudo -n bash -s' <<'EOF'
 set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
@@ -121,10 +135,10 @@ EOF
 
   step "box: reboot if needed"
   why=$("${SSH[@]}" '[ -f /var/run/reboot-required ] && echo "kernel/system: $(tr "\n" " " </var/run/reboot-required.pkgs 2>/dev/null)";
-    needrestart -b 2>/dev/null | sed -n "s/^NEEDRESTART-SVC: //p" | tr "\n" " "')
+    sudo -n needrestart -b 2>/dev/null | sed -n "s/^NEEDRESTART-SVC: //p" | tr "\n" " "')
   if [ -n "${why// /}" ]; then
     echo "rebooting for: $why"
-    "${SSH[@]}" 'systemctl reboot' >/dev/null 2>&1
+    "${SSH[@]}" 'sudo -n systemctl reboot' >/dev/null 2>&1
     sleep 30
     back=0
     for _ in $(seq 60); do # up to 10 minutes
@@ -184,11 +198,13 @@ EOF
   tf doctor >/dev/null 2>&1 && echo ok || failed+=("box: tiffin doctor reports a problem")
 fi
 
+if [ "$REPOPASS" = 1 ]; then
 step "build caches"
 # Every check rebuilds everything: give the disk back (the next run fills them again).
 go clean -cache -testcache
 rm -rf "${XDG_CACHE_HOME:-$HOME/Library/Caches}/staticcheck" "$HOME/.cache/staticcheck"
 bun pm cache rm >/dev/null 2>&1 || true
+fi
 
 step "summary"
 [ "$found" = 1 ] && echo "! known vulnerabilities reported above; fix them or wait for Renovate's pull request"

@@ -5,12 +5,14 @@
 # Read-only. Used by the weekly maintenance agent; run it by hand any time.
 #
 #   scripts/box-inventory.sh [box]      # default: shiptiffin
+#   TIFFIN_CONFIG_DIR=~/.tiffin-ovh-test scripts/box-inventory.sh oregon
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
 BOX=${1:-shiptiffin}
-srv=$(jq -r --arg b "$BOX" '.boxes[$b].server' ~/.tiffin/boxes.json)
-[ "$srv" = null ] && { echo "no server box named $BOX in ~/.tiffin/boxes.json" >&2; exit 2; }
+CFG=${TIFFIN_CONFIG_DIR:-$HOME/.tiffin}
+srv=$(jq -r --arg b "$BOX" '.boxes[$b].server' "$CFG/boxes.json")
+[ "$srv" = null ] && { echo "no server box named $BOX in $CFG/boxes.json" >&2; exit 2; }
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15
   -o UserKnownHostsFile="$(jq -r .knownHosts <<<"$srv")"
   -i "$(jq -r .identity <<<"$srv")" "$(jq -r .ssh <<<"$srv")")
@@ -20,7 +22,7 @@ echo "go toolchain: $(sed -n 's/^go //p' go.mod)"
 echo "caddy: $(awk '$1=="github.com/caddyserver/caddy/v2"{print $2}' go.mod)"
 grep -E '^\s+(BunVersion|NodeVersion|RailpackVersion|NerdctlVersion)\s+=' internal/mod/runtime/versions.go | tr -s ' \t' ' '
 
-"${SSH[@]}" 'bash -s' <<'EOF'
+"${SSH[@]}" 'sudo -n bash -s' <<'EOF' # sudo: ssh boxes log in as a sudo user, not root
 echo; echo "== box"
 . /etc/os-release; echo "os: $PRETTY_NAME"
 echo "kernel running: $(uname -r); installed: $(ls /boot/vmlinuz-* | sed 's|/boot/vmlinuz-||' | tr '\n' ' ')"
