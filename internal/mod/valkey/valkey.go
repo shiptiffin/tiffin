@@ -34,9 +34,9 @@ import (
 
 // Pinned upstream build (download.valkey.io, Ubuntu 24.04 "noble" binaries).
 const (
-	Version   = "9.1.4"
-	sumArm64  = "3c4e16c85086809ef6778f0d267cfdeed1be4514445d5b9ab39e96e4f8fd54c8"
-	sumX86_64 = "407a17088596974c17a72554bf27ce2d7c6a060c2ded7d2d067f539aeac5e8cd"
+	Version   = "9.1.5"
+	sumArm64  = "d1fec29bb0197f240f07467fa22a779fb810eef0d7565f9cd2bf122c098abf47"
+	sumX86_64 = "3e1f0940a4f57172a325f095813dadd26a090f0a03168d44764a600c75396f1b"
 )
 
 // Layout on the box.

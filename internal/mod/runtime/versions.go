@@ -17,7 +17,7 @@ const (
 	NerdctlVersion  = "2.4.1"
 	RailpackVersion = "0.40.1"
 	BunVersion      = "1.4.5"
-	NodeVersion     = "24.22.3"
+	NodeVersion     = "24.24.0"
 )
 
 // nerdctlFullSHA256 is per GOARCH (nerdctl-full-<v>-linux-<arch>.tar.gz).
