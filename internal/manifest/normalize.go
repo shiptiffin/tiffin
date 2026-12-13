@@ -3,6 +3,7 @@ package manifest
 import (
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Defaults applied by Normalize.
@@ -187,6 +188,15 @@ func normalize(m *Manifest, onBox map[string][]string) []string {
 	if a := m.Services.Analytics; a != nil {
 		if a.RetentionDays == 0 {
 			a.RetentionDays = DefaultAnalyticsRetentionDays
+		}
+		slices.Sort(a.ExcludedEvents)
+		if f := a.Funnel; f != nil {
+			// Trim spaces but leave controls such as newlines for validation.
+			f.Name = strings.TrimFunc(f.Name, func(r rune) bool { return unicode.Is(unicode.Zs, r) })
+			// Order and repeats both matter in a funnel.
+			for i, step := range f.Steps {
+				f.Steps[i] = strings.TrimSpace(step)
+			}
 		}
 		if at := a.Attribution; at != nil {
 			yes := true

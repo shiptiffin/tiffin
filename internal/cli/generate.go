@@ -171,6 +171,8 @@ var trailingArg = map[string]string{"sql": "sql", "sql-write": "sql", "kv-get": 
 // examples replace a generated command's example where a sample reads
 // better than the bare command (a JSON body, say).
 var examples = map[string]string{
+	"analytics-next":   "  tiffin analytics next --project shop --app web --after page:/pricing --period 7d",
+	"analytics-funnel": "  tiffin analytics funnel --project shop --steps page:/,page:/pricing,Signup --period 7d",
 	"dns-records-delete": "  tiffin dns records delete --records '[{\"type\":\"A\",\"name\":\"old.example.com\"}]'\n" +
 		"  tiffin dns records delete --records '[{\"type\":\"TXT\",\"name\":\"example.com\",\"value\":\"google-site-verification=abc\"}]'",
 }
@@ -255,7 +257,11 @@ func (a *app) opCommand(oapi *huma.OpenAPI, o *huma.Operation, leaf string, isGl
 		nargs = cobra.RangeArgs(len(pathParams), len(pathParams)+1)
 		example = append(example, exampleArgs([]string{trailing})...)
 	}
-	long := o.Summary + ".\n\n" + o.Description
+	long := o.Summary
+	if !strings.HasSuffix(long, "?") && !strings.HasSuffix(long, ".") {
+		long += "."
+	}
+	long += "\n\n" + o.Description
 	if api.Confirmable(o) {
 		long += "\n\nWithout --confirm nothing changes: the plan is printed and the exit code is 4."
 	}

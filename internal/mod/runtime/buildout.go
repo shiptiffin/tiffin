@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,19 +44,19 @@ func cacheNamespace(project, app string) string {
 const maxBuildLine = 64 << 10
 
 // buildOutput watches buildctl's output on its way to the build log and
-// keeps only what the box reads from it: the first line that names a
-// cause, whether the build ran out of memory, the exported image's digest,
-// and whether any of marks appeared. Its memory stays bounded however much
-// a build prints.
+// keeps only the first cause, signs of a kill or a lost connection, the
+// exported digest and any matches for marks. Its memory stays bounded
+// however much a build prints.
 type buildOutput struct {
 	marks []string
 
-	mu     sync.Mutex
-	line   []byte
-	first  string
-	oom    bool
-	digest string
-	seen   map[string]bool
+	mu          sync.Mutex
+	line        []byte
+	first       string
+	oom         bool
+	interrupted bool
+	digest      string
+	seen        map[string]bool
 }
 
 func (o *buildOutput) Write(p []byte) (int, error) {
@@ -92,11 +93,23 @@ func (o *buildOutput) Close() error {
 	return nil
 }
 
+// Match buildctl's own transport failure before stripping any step prefix.
+// A tool running inside a step can lose its own RPC connection too.
+var buildkitDisconnect = regexp.MustCompile(`^error: failed to (receive status|solve): rpc error: code = Unavailable desc = ` +
+	`(error reading from server: (EOF|unexpected EOF|.*connection reset by peer)|transport is closing)$`)
+
+// An exit status of 137 can also mean that someone stopped the process.
+const killedBuildHint = "A build step may have been killed. Check `journalctl -k` on the box for an out-of-memory (OOM) kill around the build time. If confirmed, build elsewhere and deploy with --prebuilt or give the box more memory."
+
 func (o *buildOutput) endLine() {
 	line := string(o.line)
 	o.line = o.line[:0]
 	if o.first == "" {
-		o.first = errorLine(line)
+		if buildkitDisconnect.MatchString(strings.TrimSpace(line)) {
+			o.interrupted = true
+		} else {
+			o.first = errorLine(line)
+		}
 	}
 	if strings.Contains(line, "exit code: 137") || strings.Contains(line, "Killed") {
 		o.oom = true
@@ -111,6 +124,18 @@ func (o *buildOutput) endLine() {
 			}
 			o.seen[m] = true
 		}
+	}
+}
+
+// A disconnected status stream can race with a real compiler error.
+// Prefer the latter, regardless of which line reached the log first.
+func (o *buildOutput) interruption() *BuildError {
+	if !o.interrupted || o.first != "" {
+		return nil
+	}
+	return &BuildError{
+		Msg:  "the build was interrupted when the connection to BuildKit closed",
+		Hint: "On the box, check `journalctl -u buildkit.service` for a restart and `journalctl -k` for an out-of-memory (OOM) kill around the build time. Confirm BuildKit is running before deploying again.",
 	}
 }
 

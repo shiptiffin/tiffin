@@ -1663,6 +1663,52 @@ func TestRecoverRemovesOrphanedContainers(t *testing.T) {
 	}
 }
 
+// A client disconnect cancels the request as the body read fails.
+type interruptedUpload struct{ cancel context.CancelFunc }
+
+func (u interruptedUpload) Read(p []byte) (int, error) {
+	u.cancel()
+	return copy(p, "partial upload"), io.ErrUnexpectedEOF
+}
+
+func TestInterruptedDeployUpload(t *testing.T) {
+	h := newHarness(t)
+	owner, _, err := h.p.Tokens.Bootstrap(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := api.New(api.Deps{DB: h.p.DB, Engine: h.p.Engine, Tokens: h.p.Tokens, Platform: h.p})
+	for _, tc := range []struct{ name, query, contentType string }{
+		{"source", "", "application/gzip"},
+		{"image", "?prebuilt=true", "application/x-tar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/projects/shop/apps/api/deploys"+tc.query, interruptedUpload{cancel})
+			req.Header.Set("Authorization", "Bearer "+owner)
+			req.Header.Set("Content-Type", tc.contentType)
+			req.Header.Set(api.IdempotencyHeader, "deploy-interrupted-"+tc.name)
+			w := httptest.NewRecorder()
+			a.Handler().ServeHTTP(w, req)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "upload failed") {
+				t.Fatalf("upload: %d %s", w.Code, w.Body)
+			}
+			ds, err := h.r.st.listDeploys(t.Context(), "shop", "api", "*")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ds) != 0 {
+				t.Errorf("interrupted upload left deploy %s in %s", ds[0].ID, ds[0].Status)
+			}
+			dirs, err := os.ReadDir(filepath.Join(h.r.opt.DataDir, "deploys", "shop", "api"))
+			if err != nil || len(dirs) != 0 {
+				t.Errorf("interrupted upload work directories: %v, err %v", dirs, err)
+			}
+		})
+	}
+}
+
 // TestAPI drives the operations over HTTP, including the streaming upload.
 func TestAPI(t *testing.T) {
 	h := newHarness(t)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { defineConfig, type AnalyticsConfig, type AttributionConfig, type TiffinConfig } from "../src";
+import { defineConfig, type AnalyticsConfig, type AnalyticsFunnelConfig, type AttributionConfig, type TiffinConfig } from "../src";
 import { defineConfig as defineFromConfig } from "../src/config";
 
 // A sample that must type-check (the test file is part of `tsc -p packages/sdk`).
@@ -69,6 +69,14 @@ describe("@shiptiffin/sdk", () => {
     expect(bad).toBeDefined();
   });
 
+  test("analytics accepts a primary funnel with or without attribution", () => {
+    const funnel: AnalyticsFunnelConfig = { name: "Managed setup", steps: ["page:/", "page:/start", "signed_in"] };
+    const basic = defineConfig({ project: "x", services: { analytics: { funnel } } });
+    expect(basic.services?.analytics).toEqual({ funnel });
+    const analytics: AnalyticsConfig = { retentionDays: 90, attribution: { signups: false }, excludedEvents: ["paid_trial"], funnel };
+    expect(defineFromConfig({ project: "x", services: { analytics } }).services?.analytics).toBe(analytics);
+  });
+
   test("queues and topics are optional; a queue needs an app", () => {
     const cfg: TiffinConfig = {
       project: "x",
@@ -96,6 +104,10 @@ describe("@shiptiffin/sdk", () => {
     defineConfig({ project: "x", services: { auth: { methods: ["sms"] } } });
     // @ts-expect-error retentionDays is a number
     defineConfig({ project: "x", services: { analytics: { retentionDays: "90" } } });
+    // @ts-expect-error a funnel requires a name
+    defineConfig({ project: "x", services: { analytics: { funnel: { steps: ["a", "b"] } } } });
+    // @ts-expect-error steps must be a list of strings
+    defineConfig({ project: "x", services: { analytics: { funnel: { name: "Setup", steps: "a,b" } } } });
     // @ts-expect-error a cron needs a schedule and an app
     defineConfig({ project: "x", crons: { tick: {} } });
     // @ts-expect-error unknown cron field

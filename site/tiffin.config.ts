@@ -53,7 +53,10 @@ export default defineConfig({
     // Marketing attribution: campaign tags, each account's source and, with
     // Stripe connected, each payment's. Only a person turns it on (the owner
     // token, or the dashboard with a recent sign-in); the privacy page says so.
-    analytics: { attribution: {} },
+    analytics: {
+      attribution: {},
+      funnel: { name: "Home to managed sign-in", steps: ["page:/", "page:/start", "signed_in"] },
+    },
   },
   // The name the sign-in emails and pages use (else the project name, "website").
   env: { APP_NAME: "ShipTiffin" },
