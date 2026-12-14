@@ -339,7 +339,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 	m.mu.Unlock()
 	m.schedule(p)
 	go func() {
-		var warned bool
+		var watch degradeWatch
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for {
@@ -348,21 +348,45 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 				return
 			case <-t.C:
 				m.expire(ctx, p)
-				if p.Edge != nil && p.Started() {
-					degraded := !m.edgeState(p).Applied
-					if degraded && !warned {
-						go func() {
-							notice, cancel := context.WithTimeout(ctx, 30*time.Second)
-							defer cancel()
-							p.Notify(notice, "Protection degraded", "Check Protection on the dashboard. The edge could not confirm the requested rules.")
-						}()
-					}
-					warned = degraded
+				if p.Edge != nil && p.Started() && watch.alert(m.clock(), !m.edgeState(p).Applied) {
+					go func() {
+						notice, cancel := context.WithTimeout(ctx, 30*time.Second)
+						defer cancel()
+						p.Notify(notice, "Protection degraded", "Check Protection on the dashboard. The edge could not confirm the requested rules.")
+					}()
 				}
 			}
 		}
 	}()
 	return nil
+}
+
+// degradedGrace is how long the edge may go without confirming the
+// requested rules before the owner hears of it. Right after Tiffin starts,
+// and after a settings change, the edge takes a few seconds to reload.
+const degradedGrace = time.Minute
+
+// degradeWatch alerts once per spell of the edge not confirming the rules,
+// and only when the spell has lasted degradedGrace.
+type degradeWatch struct {
+	since  time.Time // start of the current spell; zero when confirmed
+	warned bool      // this spell has been alerted
+}
+
+// alert records one check at now and reports whether to notify.
+func (w *degradeWatch) alert(now time.Time, degraded bool) bool {
+	if !degraded {
+		*w = degradeWatch{}
+		return false
+	}
+	if w.since.IsZero() {
+		w.since = now
+	}
+	if w.warned || now.Sub(w.since) < degradedGrace {
+		return false
+	}
+	w.warned = true
+	return true
 }
 
 // expire turns an elapsed "under attack" switch off and reloads the edge.

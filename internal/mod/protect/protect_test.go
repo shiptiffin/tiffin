@@ -423,3 +423,35 @@ func TestTrafficSample(t *testing.T) {
 		t.Fatalf("sample %+v %v", rows, err)
 	}
 }
+
+// The edge reloads a few seconds after Tiffin starts: no alert for that.
+// A spell longer than the grace alerts once, and a new spell alerts again.
+func TestDegradeWatch(t *testing.T) {
+	t0 := time.Date(2026, 12, 14, 4, 30, 0, 0, time.UTC)
+	var w degradeWatch
+	tick := func(s int, degraded bool) bool { return w.alert(t0.Add(time.Duration(s)*time.Second), degraded) }
+	for s := 0; s <= 10; s += 5 {
+		if tick(s, true) {
+			t.Fatalf("alerted %ds into a restart", s)
+		}
+	}
+	if tick(15, false) {
+		t.Fatal("alerted once confirmed")
+	}
+	for s := 100; s < 160; s += 5 {
+		if tick(s, true) {
+			t.Fatalf("alerted %ds into a spell", s-100)
+		}
+	}
+	if !tick(160, true) {
+		t.Fatal("no alert after a minute")
+	}
+	if tick(165, true) || tick(300, true) {
+		t.Fatal("alerted twice for one spell")
+	}
+	tick(305, false)
+	tick(400, true)
+	if !tick(460, true) {
+		t.Fatal("no alert for a second spell")
+	}
+}
