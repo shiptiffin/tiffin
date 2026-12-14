@@ -6722,7 +6722,8 @@ connected, of each payment: see [Marketing attribution](#marketing-attribution).
 - **Page views come from the box's edge.** Every request to an app passes the
   edge, which logs it. A request counts as a page view when it is a `GET` for a
   top-level page (`Sec-Fetch-Dest: document`) that answered 2xx or 304 and is not
-  a prefetch or prerender. Server-rendered and static pages count without any
+  a prefetch or prerender. Markdown copies of pages (`.md`, fetched by AI
+  agents) are files, not page views. Server-rendered and static pages count without any
   code, and ad blockers cannot hide them.
 - **Bots are dropped**: crawlers, link previews, monitors, headless browsers and
   scripts, matched by user agent with the [isbot](https://github.com/omrilotan/isbot)
@@ -6740,7 +6741,11 @@ connected, of each payment: see [Marketing attribution](#marketing-attribution).
   it came over HTTP/1.0 or 1.1 on HTTPS (every browser uses HTTP/2 or 3 there;
   not checked when a proxy or CDN sits in front of the edge); its
   `Accept-Encoding` is written without spaces (`gzip,deflate,br`), as HTTP
-  libraries do and browsers never do; or it followed a link on the project's
+  libraries do and browsers never do; it has `Sec-Fetch-Dest` but no
+  `Sec-Fetch-Site` (browsers send both); its `Sec-CH-UA` names
+  `HeadlessChrome`; it is a typed address loaded with `Cache-Control: no-cache`
+  by Chromium on Linux that names no browser brand (headless Chromium with its
+  cache off); or it followed a link on the project's
   pages (its `Referer` is one of them) from an IP address and browser that had
   loaded nothing from the project in the last 6 to 12 hours. The last check is
   off for the first half hour after the box starts. A person whose IP address
