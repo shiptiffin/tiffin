@@ -61,7 +61,7 @@ func access(host, uri, ua string, status int, hdr map[string]string) []byte {
 	return b
 }
 
-var doc = map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Accept-Language": "en-GB,en;q=0.9"}
+var doc = map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none", "Accept-Language": "en-GB,en;q=0.9"}
 
 func with(m map[string]string, kv ...string) map[string]string {
 	out := map[string]string{}

@@ -21,6 +21,13 @@ var (
 		"Accept-Language": "de,en-US;q=0.7,en;q=0.3", "Accept-Encoding": "gzip, deflate, br, zstd", "Te": "trailers"}
 )
 
+// A typed address loaded by headless Chromium on Linux with its cache off,
+// as a crawler fleet on home IP addresses sent it in December 2026.
+var headlessLinux = with(chromeDoc, "Cache-Control", "no-cache", "Pragma", "no-cache",
+	"Sec-Ch-Ua", `"Not:A-Brand";v="8", "Chromium";v="156"`, "Sec-Ch-Ua-Platform", `"Linux"`)
+
+const chromeBrands = `"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"`
+
 const (
 	safariUA  = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1"
 	firefoxUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
@@ -52,20 +59,28 @@ func TestEdgeNotBrowser(t *testing.T) {
 		hdr       map[string]string
 		bot       bool
 	}{
-		"Chrome over HTTP/2":                   {human(1), "HTTP/2.0", false, chromeDoc, false},
-		"Chrome over HTTP/3":                   {human(1), "HTTP/3.0", false, chromeDoc, false},
-		"Safari over HTTP/2":                   {safariUA, "HTTP/2.0", false, safariDoc, false},
-		"Firefox over HTTP/3":                  {firefoxUA, "HTTP/3.0", false, firefoxDoc, false},
-		"no Accept-Encoding":                   {human(1), "HTTP/2.0", false, doc, false},
-		"one encoding":                         {human(1), "HTTP/2.0", false, with(chromeDoc, "Accept-Encoding", "gzip"), false},
-		"plain HTTP (a box without HTTPS)":     {human(1), "HTTP/1.1", true, chromeDoc, false},
-		"HTTP/1.1 behind a CDN":                {human(1), "HTTP/1.1", false, with(chromeDoc, "Cf-Ray", "8f1e2d3c4b5a6978-AMS"), false},
-		"HTTP/1.1 through a proxy":             {human(1), "HTTP/1.1", false, with(chromeDoc, "Via", "1.1 proxy.example"), false},
-		"HTTP/1.1 over HTTPS":                  {human(1), "HTTP/1.1", false, chromeDoc, true},
-		"HTTP/1.0 over HTTPS":                  {safariUA, "HTTP/1.0", false, safariDoc, true},
-		"Accept-Encoding without spaces":       {human(1), "HTTP/2.0", false, with(chromeDoc, "Accept-Encoding", "zstd,gzip,deflate,br"), true},
-		"Accept-Encoding of an older library":  {firefoxUA, "HTTP/2.0", false, with(firefoxDoc, "Accept-Encoding", "gzip,deflate"), true},
-		"Accept-Encoding with a space missing": {human(1), "HTTP/2.0", false, with(chromeDoc, "Accept-Encoding", "gzip, deflate,br"), true},
+		"Chrome over HTTP/2":                    {human(1), "HTTP/2.0", false, chromeDoc, false},
+		"Chrome over HTTP/3":                    {human(1), "HTTP/3.0", false, chromeDoc, false},
+		"Safari over HTTP/2":                    {safariUA, "HTTP/2.0", false, safariDoc, false},
+		"Firefox over HTTP/3":                   {firefoxUA, "HTTP/3.0", false, firefoxDoc, false},
+		"no Accept-Encoding":                    {human(1), "HTTP/2.0", false, doc, false},
+		"one encoding":                          {human(1), "HTTP/2.0", false, with(chromeDoc, "Accept-Encoding", "gzip"), false},
+		"plain HTTP (a box without HTTPS)":      {human(1), "HTTP/1.1", true, chromeDoc, false},
+		"HTTP/1.1 behind a CDN":                 {human(1), "HTTP/1.1", false, with(chromeDoc, "Cf-Ray", "8f1e2d3c4b5a6978-AMS"), false},
+		"HTTP/1.1 through a proxy":              {human(1), "HTTP/1.1", false, with(chromeDoc, "Via", "1.1 proxy.example"), false},
+		"HTTP/1.1 over HTTPS":                   {human(1), "HTTP/1.1", false, chromeDoc, true},
+		"HTTP/1.0 over HTTPS":                   {safariUA, "HTTP/1.0", false, safariDoc, true},
+		"Accept-Encoding without spaces":        {human(1), "HTTP/2.0", false, with(chromeDoc, "Accept-Encoding", "zstd,gzip,deflate,br"), true},
+		"Accept-Encoding of an older library":   {firefoxUA, "HTTP/2.0", false, with(firefoxDoc, "Accept-Encoding", "gzip,deflate"), true},
+		"Accept-Encoding with a space missing":  {human(1), "HTTP/2.0", false, with(chromeDoc, "Accept-Encoding", "gzip, deflate,br"), true},
+		"Sec-Fetch-Dest without Sec-Fetch-Site": {human(1), "HTTP/2.0", false, with(chromeDoc, "Sec-Fetch-Site", ""), true},
+		"HeadlessChrome brand":                  {human(1), "HTTP/2.0", false, with(chromeDoc, "Sec-Ch-Ua", `"Chromium";v="160", "HeadlessChrome";v="160", "Not)A;Brand";v="99"`), true},
+		"headless Chromium, cache off":          {human(1), "HTTP/2.0", false, headlessLinux, true},
+		"Chrome on Linux, forced reload":        {human(1), "HTTP/2.0", false, with(headlessLinux, "Sec-Ch-Ua", chromeBrands), false},
+		"Chromium on Linux, normal load":        {human(1), "HTTP/2.0", false, with(headlessLinux, "Cache-Control", ""), false},
+		"Chromium on Linux, from a search":      {human(1), "HTTP/2.0", false, with(headlessLinux, "Referer", "https://www.google.com/", "Sec-Fetch-Site", "cross-site"), false},
+		"Chromium on Mac, forced reload":        {human(1), "HTTP/2.0", false, with(headlessLinux, "Sec-Ch-Ua-Platform", `"macOS"`), false},
+		"Chrome with brands, forced reload":     {human(1), "HTTP/2.0", false, with(chromeDoc, "Cache-Control", "no-cache", "Sec-Ch-Ua", chromeBrands), false},
 	} {
 		e, ok := edgelog.Parse(edgeLine(at, "203.0.113.7", "shop.box.test", "/", c.ua, c.proto, c.plain, c.hdr))
 		if !ok || !EdgePageview(&e) {
@@ -171,5 +186,17 @@ func TestRecentWindow(t *testing.T) {
 	r.seen("p", "flood", "last", at)
 	if _, sure := r.seen("p", "203.0.113.5", "ua", at.Add(time.Minute)); sure {
 		t.Fatal("sure right after a flood turned the history early")
+	}
+}
+
+// Markdown copies of pages are for agents: never a page view, even with a
+// browser's headers.
+func TestEdgeMarkdownNotPage(t *testing.T) {
+	at := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
+	for _, uri := range []string{"/guide/index.md", "/guide.MD?x=1", "/notes.markdown"} {
+		e, ok := edgelog.Parse(edgeLine(at, "203.0.113.7", "shop.box.test", uri, human(1), "HTTP/2.0", false, chromeDoc))
+		if !ok || EdgePageview(&e) {
+			t.Errorf("%s: counted as a page view", uri)
+		}
 	}
 }

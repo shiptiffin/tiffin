@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -56,9 +57,11 @@ func EdgePageview(e *edgelog.Entry) bool {
 	return true
 }
 
-// assetExt are the file types that are never a page.
+// assetExt are the file types that are never a page. Markdown copies of
+// pages are published for AI agents, which fetch them by the thousand.
 var assetExt = map[string]bool{
 	".js": true, ".mjs": true, ".css": true, ".map": true, ".json": true, ".xml": true, ".txt": true, ".webmanifest": true,
+	".md": true, ".markdown": true,
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".svg": true, ".ico": true, ".webp": true, ".avif": true,
 	".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".mp4": true, ".webm": true, ".mp3": true,
 }
@@ -72,6 +75,14 @@ var assetExt = map[string]bool{
 //     front of the edge and may speak HTTP/1.1 itself.
 //   - Accept-Encoding written as "gzip,deflate,br": browsers separate the
 //     encodings with a comma and a space; HTTP libraries often do not.
+//   - Sec-Fetch-Dest without Sec-Fetch-Site: browsers send the two
+//     together on every request.
+//   - "HeadlessChrome" among the Sec-CH-UA brands, whatever the user
+//     agent says.
+//   - A typed address loaded with Cache-Control: no-cache by Chromium on
+//     Linux that names no browser brand (Chrome, Edge, Brave...): headless
+//     Chromium with its cache off. People send no-cache only on a forced
+//     reload, and Linux builds of Chromium are rare among them.
 func edgeNotBrowser(e *edgelog.Entry) string {
 	if e.TLS && strings.HasPrefix(e.Proto, "HTTP/1.") && e.Header("Via") == "" && e.Header("Cf-Ray") == "" &&
 		e.Header("X-Forwarded-For") == "" && e.Header("Forwarded") == "" {
@@ -84,7 +95,48 @@ func edgeNotBrowser(e *edgelog.Entry) string {
 			}
 		}
 	}
+	site := e.Header("Sec-Fetch-Site")
+	if site == "" {
+		return "bot: Sec-Fetch-Dest without Sec-Fetch-Site"
+	}
+	brands := chUABrands(e.Header("Sec-Ch-Ua"))
+	for _, b := range brands {
+		if strings.Contains(b, "HeadlessChrome") {
+			return "bot: headless Chrome"
+		}
+	}
+	if strings.EqualFold(site, "none") && e.Header("Referer") == "" &&
+		strings.EqualFold(strings.TrimSpace(e.Header("Cache-Control")), "no-cache") &&
+		e.Header("Sec-Ch-Ua-Platform") == `"Linux"` && len(brands) > 0 {
+		branded := false
+		for _, b := range brands {
+			if b != "Chromium" && !greaseBrand(b) {
+				branded = true
+			}
+		}
+		if !branded {
+			return "bot: headless Chromium (typed address, no-cache, no browser brand)"
+		}
+	}
 	return ""
+}
+
+// chUABrand matches one brand of a Sec-CH-UA list: "Chromium";v="156".
+var chUABrand = regexp.MustCompile(`"([^"]*)"\s*;\s*v=`)
+
+// chUABrands returns the brand names of a Sec-CH-UA header.
+func chUABrands(h string) []string {
+	var out []string
+	for _, m := range chUABrand.FindAllStringSubmatch(h, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// greaseBrand reports whether b is one of the made-up brands Chromium adds
+// so servers don't depend on the list ("Not:A-Brand", "Not)A;Brand").
+func greaseBrand(b string) bool {
+	return strings.HasPrefix(b, "Not") && strings.Contains(b, "Brand")
 }
 
 // handleEdge turns one access log line into a pageview when it is one.
