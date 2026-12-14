@@ -7,8 +7,8 @@
     "start": "bun index.ts"
   },
   "dependencies": {
-    "hono": "4.13.23",
-    "postgres": "3.4.9"
+    "hono": "4.13.24",
+    "postgres": "3.4.11"
   },
   "devDependencies": {
     "@types/bun": "1.4.5"
