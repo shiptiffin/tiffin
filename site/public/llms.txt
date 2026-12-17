@@ -39,7 +39,7 @@ Every box serves an MCP server at `https://dashboard.<box domain>/mcp` (an API k
 
 ## Field guides and tutorials
 
-- [How many apps fit on an 8 GB VPS? Lessons from 35 projects](https://shiptiffin.com/guides/how-many-apps-on-an-8gb-vps): We measured 35 projects on one 8 GB Hetzner VPS. See the workload, memory and CPU use, build times, monthly cost and when to move an app to its own server.
+- [How many apps fit on an 8 GB VPS? Lessons from 35 projects](https://shiptiffin.com/guides/how-many-apps-on-an-8gb-vps): Estimate memory headroom for new apps and builds. See what 35 projects used on one 8 GB Hetzner VPS, including CPU, RAM, build times and monthly cost.
 - [Deploy Next.js to Hetzner, with Postgres, auth and HTTPS](https://shiptiffin.com/guides/deploy-nextjs-to-hetzner): A Next.js app on your own Hetzner server: get a box (managed or free), deploy with tiffin, then add Postgres, sign-in and your own domain.
 - [Self-host Next.js on any VPS, with Postgres and HTTPS](https://shiptiffin.com/guides/self-host-nextjs-on-a-vps): Run Next.js on a VPS from DigitalOcean, OVHcloud, Vultr, Akamai, Lightsail or Scaleway: what the server needs, three ways to start and the deploy commands.
 - [Deploy Next.js to a DigitalOcean Droplet](https://shiptiffin.com/guides/deploy-nextjs-to-digitalocean): Create an Ubuntu Droplet, put Tiffin on it with one command and deploy a Next.js app with Postgres and HTTPS. Console steps and prices from DigitalOcean's docs.

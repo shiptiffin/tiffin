@@ -17,9 +17,9 @@ const PAGES_UPDATED: [string, string][] = [
   ["/compare", "2026-10-10"],
   ["/compare/coolify", "2026-11-30"],
   ["/compare/vercel", "2026-11-30"],
-  ["/compare/supabase", "2026-11-30"],
+  ["/compare/supabase", "2026-12-17"],
   ["/pricing", "2026-11-30"],
-  ["/privacy", "2026-10-08"],
+  ["/privacy", "2026-12-17"],
   ["/terms", "2026-10-08"],
 ];
 

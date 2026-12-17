@@ -80,7 +80,7 @@ const sections: Section[] = [
         <p>What you send us, and our replies.</p>
         <h3>This website</h3>
         <p>
-          shiptiffin.com runs on a Tiffin box. It counts visits the way every Tiffin box does: without analytics cookies. Requests count page loads. First-party browser code counts page changes, demo playback, setup choices and command copies, and reports performance measurements. A visitor is a hash of the IP address and browser with a salt that
+          shiptiffin.com runs on a Tiffin box. It counts visits the way every Tiffin box does: without analytics cookies. Requests count page loads. First-party browser code counts page changes, demo playback, setup choices, completed estimates, quickstart opens and command copies, and reports performance measurements. The counts exclude calculator inputs and feature selections. A visitor is a hash of the IP address and browser with a salt that
           changes daily and is deleted after 48 hours; the IP address and browser are not stored with the count.
           Browsers that send Global Privacy Control are not counted.
         </p>
@@ -552,8 +552,8 @@ export default function Privacy() {
   return (
     <LegalPage
       title="Privacy policy"
-      updated="11 December 2026"
-      updatedIso="2026-11-17"
+      updated="17 December 2026"
+      updatedIso="2026-12-17"
       intro="What we collect, why, how we handle Google user data, who helps us run the service, and how to have it deleted. In plain words, because you should be able to read it."
       sections={sections}
     />

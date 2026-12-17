@@ -1,3 +1,4 @@
+import { Estimate } from "./estimate";
 import Link from "next/link";
 import { SIZING_GUIDE } from "@/lib/guides";
 import { pageMeta } from "@/lib/meta";
@@ -17,6 +18,7 @@ export const metadata = pageMeta({
 });
 
 const sections: [string, string][] = [
+  ["estimate", "Estimate memory headroom"],
   ["workload", "What shared the server"],
   ["usage", "What a day looked like"],
   ["cost", "What an 8 GB server costs"],
@@ -36,17 +38,31 @@ export default function SizingGuide() {
         <p>
           We configured 35 projects on one Hetzner server with 4 vCPUs and 8 GB of RAM. When we checked it on
           November 30, 2026, 23 containers were running. Here&rsquo;s what they did, how busy the server got,
-          and what we&rsquo;d measure before putting another app on it.
+          and what we&rsquo;d measure before putting another app on it. <a href="#estimate">Try your own workload.</a>
         </p>
       </PageHead>
 
       <div className="band">
         <div className="wrap guide-layout">
-          <aside className="guide-side">
-            <Toc items={sections} />
-            <MoreGuides current={SIZING_GUIDE.slug} />
-          </aside>
           <article className="guide-body guide-sizing">
+            <Step id="estimate" title="Estimate memory headroom">
+              <p>
+                Our 23 running containers shared a server that used 65% of its 8 GB at the 95th percentile.
+                What if two more processes each needed 250 MB, a build used another 500 MB and we wanted
+                to keep 20% free?
+              </p>
+              <Estimate />
+              <p>
+                Only the starting RAM and usage come from <a href="#usage">our measurements</a>. Replace the
+                example with your own busy server readings, including databases and the OS. Count only
+                additional memory used at the same time. We use 1,000 MB per GB.
+              </p>
+              <p>
+                A static site may add no running process. One app may need several. Memory alone cannot
+                predict how many apps fit. Check CPU, disk and response times during a busy deploy too.
+              </p>
+            </Step>
+
             <Step id="workload" title="What shared the server">
               <p>
                 The 35 projects contained 38 app definitions. Fifteen were configured as static apps, nine as
@@ -121,6 +137,10 @@ export default function SizingGuide() {
               </p>
             </Step>
           </article>
+          <aside className="guide-side">
+            <Toc items={sections} />
+            <MoreGuides current={SIZING_GUIDE.slug} />
+          </aside>
         </div>
       </div>
     </>

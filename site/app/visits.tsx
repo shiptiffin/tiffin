@@ -13,7 +13,12 @@ function endpoint() {
 function optedOut() {
   return navigator.webdriver || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl;
 }
-export function record(name: "pageview" | "install_copied" | "try_copied" | "self_host_copied" | "demo_played" | "demo_finished" | "managed_clicked" | "own_chosen" | "hetzner_chosen", path = visitPath(location.pathname)) {
+type VisitEvent =
+  | "pageview" | "install_copied" | "try_copied" | "self_host_copied"
+  | "demo_played" | "demo_finished" | "managed_clicked" | "own_chosen" | "hetzner_chosen"
+  | "capacity_estimated" | "compatible_quickstart_opened";
+
+export function record(name: VisitEvent, path = visitPath(location.pathname)) {
   if (!path || optedOut()) return;
   const body = JSON.stringify({ n: name, u: location.origin + path });
   void endpoint().then((url) => {
@@ -22,11 +27,22 @@ export function record(name: "pageview" | "install_copied" | "try_copied" | "sel
   }).catch(() => {});
 }
 
+// Count a matched link only after the destination mounts. No selections,
+// URL parameters or persistent visitor identifiers are needed.
+let matchedQuickstart = false;
+export function startCompatibleQuickstart() {
+  matchedQuickstart = true;
+}
+
 export function Visits() {
   const path = usePathname();
   const previous = useRef<string | null>(null);
   useEffect(() => {
     const next = navigation(previous.current, path);
+    if (matchedQuickstart && previous.current === "/compare/supabase" && next === "/docs/quickstart") {
+      record("compatible_quickstart_opened", next);
+    }
+    matchedQuickstart = false;
     previous.current = path;
     if (next) record("pageview", next);
   }, [path]);

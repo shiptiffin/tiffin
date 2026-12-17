@@ -7,6 +7,7 @@ import { pageMeta } from "@/lib/meta";
 import { regionalEstimate } from "@/lib/regional-pricing";
 import { Answer, CtaBand, FactTable, Faq, Fit, No, PageHead, Points, Section, Yes } from "../../kit";
 import { BOXES, FEE, FOUNDING, READ, SRC, usd } from "../facts";
+import { FeatureCheck } from "./feature-check";
 import "../compare.css";
 
 export const metadata = pageMeta({
@@ -19,7 +20,7 @@ export const metadata = pageMeta({
 });
 export const dynamic = "force-static";
 
-const UPDATED = "2026-11-30";
+const UPDATED = "2026-12-17";
 const eu = regionalEstimate("EU");
 const us = regionalEstimate("US");
 
@@ -56,7 +57,7 @@ export default function CompareSupabase() {
         ]}
         updated={UPDATED}
       >
-        <p>Three ways to run Postgres, sign-in and files for a small app, and what changes when you have several.</p>
+        <p>Three ways to run Postgres, sign-in and files for a small app, and what changes when you have several. <a href="#requirements">Check your requirements</a> or <a href="#missing">see the limits</a>.</p>
       </PageHead>
 
       <div className="wrap compare-answer">
@@ -80,6 +81,10 @@ export default function CompareSupabase() {
           </p>
         </Answer>
       </div>
+
+      <Section id="requirements" title="Which features does your project need?" tone="sunk">
+        <FeatureCheck />
+      </Section>
 
       <Section id="differences" title="The real differences">
         <FactTable

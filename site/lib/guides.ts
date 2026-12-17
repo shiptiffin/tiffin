@@ -3,8 +3,8 @@ export const SIZING_GUIDE = {
   slug: "how-many-apps-on-an-8gb-vps",
   title: "How many apps fit on an 8 GB VPS? Lessons from 35 projects",
   description:
-    "We measured 35 projects on one 8 GB Hetzner VPS. See the workload, memory and CPU use, build times, monthly cost and when to move an app to its own server.",
-  updated: "2026-11-30",
+    "Estimate memory headroom for new apps and builds. See what 35 projects used on one 8 GB Hetzner VPS, including CPU, RAM, build times and monthly cost.",
+  updated: "2026-12-17",
 };
 
 export const DEPLOY_GUIDE = {
