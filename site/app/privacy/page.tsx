@@ -80,7 +80,7 @@ const sections: Section[] = [
         <p>What you send us, and our replies.</p>
         <h3>This website</h3>
         <p>
-          shiptiffin.com runs on a Tiffin box. It counts visits the way every Tiffin box does: without analytics cookies. Requests count page loads. First-party browser code counts page changes, demo playback, setup choices, completed estimates, quickstart opens and command copies, and reports performance measurements. The counts exclude calculator inputs and feature selections. A visitor is a hash of the IP address and browser with a salt that
+          shiptiffin.com runs on a Tiffin box. It counts visits the way every Tiffin box does: without analytics cookies. Requests count page loads. First-party browser code counts page changes, demo playback, setup choices, completed estimates, quickstart opens and command copies, and reports performance measurements. After a matched quickstart opens, the tab keeps its source and opening time to count the first new live deployment you check. We exclude calculator inputs, feature selections and deployment details from these counts. The status line stays in your browser. A visitor is a hash of the IP address and browser with a salt that
           changes daily and is deleted after 48 hours; the IP address and browser are not stored with the count.
           Browsers that send Global Privacy Control are not counted.
         </p>

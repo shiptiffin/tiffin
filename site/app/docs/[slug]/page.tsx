@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DOC_PAGES, loadDoc, longDate, neighbours } from "@/lib/docs";
 import { jsonLd, pageMeta } from "@/lib/meta";
+import { LiveCheck } from "../live-check";
 import { DocsNav } from "../nav";
 
 export const dynamic = "force-static";
@@ -30,6 +31,8 @@ export default async function DocPage({ params }: PageProps<"/docs/[slug]">) {
   const { slug } = await params;
   const doc = await loadDoc(slug);
   if (!doc) notFound();
+  // Place the optional check after step 3, before server maintenance.
+  const maintenance = slug === "quickstart" ? doc.html.indexOf('<h2 id="running-your-own-server">') : -1;
   const { prev, next } = neighbours(slug);
   const ld = {
     "@context": "https://schema.org",
@@ -62,7 +65,9 @@ export default async function DocPage({ params }: PageProps<"/docs/[slug]">) {
           Updated <time dateTime={doc.updated}>{longDate(doc.updated)}</time> ·{" "}
           <a href={`/docs/${slug}.md`}>View as Markdown</a>
         </p>
-        <div className="doc-body" dangerouslySetInnerHTML={{ __html: doc.html }} />
+        <div className="doc-body" dangerouslySetInnerHTML={{ __html: maintenance < 0 ? doc.html : doc.html.slice(0, maintenance) }} />
+        {slug === "quickstart" && <LiveCheck />}
+        {maintenance >= 0 && <div className="doc-body" dangerouslySetInnerHTML={{ __html: doc.html.slice(maintenance) }} />}
         <nav className="doc-pager" aria-label="More guides">
           {prev ? (
             <Link href={`/docs/${prev.name}`} className="doc-pager-link">

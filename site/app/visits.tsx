@@ -3,6 +3,7 @@
 import { WebVitals } from "@shiptiffin/sdk/next/vitals";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { SIZING_GUIDE } from "@/lib/guides";
 import { navigation, visitPath } from "@/lib/visit";
 
 let ready: Promise<string | null> | undefined;
@@ -16,7 +17,8 @@ function optedOut() {
 type VisitEvent =
   | "pageview" | "install_copied" | "try_copied" | "self_host_copied"
   | "demo_played" | "demo_finished" | "managed_clicked" | "own_chosen" | "hetzner_chosen"
-  | "capacity_estimated" | "compatible_quickstart_opened";
+  | "capacity_estimated" | "compatible_quickstart_opened" | "vps_quickstart_opened"
+  | "vps_first_live_checked" | "supabase_first_live_checked";
 
 export function record(name: VisitEvent, path = visitPath(location.pathname)) {
   if (!path || optedOut()) return;
@@ -34,13 +36,34 @@ export function startCompatibleQuickstart() {
   matchedQuickstart = true;
 }
 
+// First matched quickstart per tab. Never store CLI output or send times.
+const journey = "tiffin:quickstart";
+function openQuickstart(source: "vps" | "supabase") {
+  if (optedOut()) return;
+  record(source === "vps" ? "vps_quickstart_opened" : "compatible_quickstart_opened", "/docs/quickstart");
+  try {
+    if (!sessionStorage.getItem(journey)) sessionStorage.setItem(journey, source + ":" + Date.now());
+  } catch { /* Storage is optional. */ }
+}
+
+export function recordLiveCheck(created: number) {
+  if (optedOut()) return;
+  try {
+    const [source, opened] = (sessionStorage.getItem(journey) ?? "").split(":");
+    if ((source !== "vps" && source !== "supabase") || !(created >= Number(opened))) return;
+    sessionStorage.setItem(journey, "done");
+    record(source === "vps" ? "vps_first_live_checked" : "supabase_first_live_checked", "/docs/quickstart");
+  } catch { /* No attribution without session storage. */ }
+}
+
 export function Visits() {
   const path = usePathname();
   const previous = useRef<string | null>(null);
   useEffect(() => {
     const next = navigation(previous.current, path);
-    if (matchedQuickstart && previous.current === "/compare/supabase" && next === "/docs/quickstart") {
-      record("compatible_quickstart_opened", next);
+    if (matchedQuickstart && next === "/docs/quickstart") {
+      if (previous.current === "/compare/supabase") openQuickstart("supabase");
+      if (previous.current === `/guides/${SIZING_GUIDE.slug}`) openQuickstart("vps");
     }
     matchedQuickstart = false;
     previous.current = path;

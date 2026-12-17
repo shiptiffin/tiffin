@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { estimate, fields, keys, type Workload } from "@/lib/capacity";
-import { record } from "../../visits";
+import { record, startCompatibleQuickstart } from "../../visits";
 import styles from "./estimate.module.css";
 
 const sample = Object.fromEntries(keys.map(key => [key, fields[key].initial])) as Workload;
@@ -10,13 +11,14 @@ const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 const gb = (mb: number) => format.format(mb / 1000) + " GB";
 
 export function Estimate() {
-  const [result, setResult] = useState(() => estimate(sample));
+  const [workload, setWorkload] = useState<Workload | null>(sample);
+  const result = workload && estimate(workload);
   return (
     <form
       className={styles.panel}
       aria-label="Memory estimate"
-      onChange={() => setResult(null)}
-      onReset={() => setResult(estimate(sample))}
+      onChange={() => setWorkload(null)}
+      onReset={() => setWorkload(sample)}
       onSubmit={event => {
         event.preventDefault();
         const form = event.currentTarget;
@@ -24,7 +26,7 @@ export function Estimate() {
           key, (form.elements.namedItem(key) as HTMLInputElement).valueAsNumber,
         ])) as Workload;
         const next = estimate(input);
-        setResult(next);
+        setWorkload(next ? input : null);
         if (next) record("capacity_estimated");
       }}
     >
@@ -44,13 +46,28 @@ export function Estimate() {
         <button type="reset" className="btn btn-quiet" aria-label="Reset example">Reset</button>
       </div>
       <div role="status" aria-atomic="true" className={styles.result}>
-        {result ? <Breakdown result={result} /> : "Estimate again to see how much RAM is left."}
+        {result && workload ? (
+          <>
+            <Breakdown result={result} workload={workload} />
+            {workload !== sample && result.headroom >= 0 && (
+              <p>
+                This fits your RAM budget. Check CPU and disk under load too.{" "}
+                <Link href="/docs/quickstart" onNavigate={startCompatibleQuickstart}>
+                  Open the deployment quickstart
+                </Link>
+              </p>
+            )}
+          </>
+        ) : "Estimate again to see how much RAM is left."}
       </div>
     </form>
   );
 }
 
-function Breakdown({ result }: { result: NonNullable<ReturnType<typeof estimate>> }) {
+function Breakdown({ result, workload }: {
+  result: NonNullable<ReturnType<typeof estimate>>;
+  workload: Workload;
+}) {
   const { total, current, processes, build, used, reserved, free, headroom } = result;
   const parts = [
     ["Current", current, "var(--ink-2)"],
@@ -76,8 +93,12 @@ function Breakdown({ result }: { result: NonNullable<ReturnType<typeof estimate>
         ))}
       </div>
       <p>
-        Estimated use is {gb(used)} of {gb(total)}.{" "}
-        {free < 0 ? `That exceeds physical RAM by ${gb(-free)} before the reserve.` : `${gb(free)} remains free before setting aside your reserve.`}
+        {workload.count === 0 ? "No extra processes" :
+          `${format.format(workload.count)} × ${format.format(workload.size)} MB`} plus the build
+        adds {gb(processes + build)} to {gb(current)} already in use. That brings the peak to{" "}
+        <strong>{gb(used)} of {gb(total)}</strong>.{" "}
+        {free < 0 ? `That exceeds physical RAM by ${gb(-free)} before the reserve.` :
+          `${gb(free)} stays free, with ${gb(reserved)} needed for your reserve.`}
         {headroom < 0 && " Try fewer processes, stagger builds or test a larger server."}
       </p>
     </>

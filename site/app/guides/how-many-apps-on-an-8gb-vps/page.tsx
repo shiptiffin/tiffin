@@ -47,9 +47,13 @@ export default function SizingGuide() {
           <article className="guide-body guide-sizing">
             <Step id="estimate" title="Estimate memory headroom">
               <p>
-                Our 23 running containers shared a server that used 65% of its 8 GB at the 95th percentile.
-                What if two more processes each needed 250 MB, a build used another 500 MB and we wanted
-                to keep 20% free?
+                <strong>Try adding a web app and a background worker.</strong> Our 8 GB server used
+                65% of its RAM at the 95th percentile. Suppose each new process needs 250 MB and a
+                build uses another 500 MB while both run. Can we still keep 20% free?
+              </p>
+              <p>
+                Select <strong>Estimate headroom</strong> to check this workload or edit the numbers first.
+                If the reserve holds, you can open the deployment quickstart.
               </p>
               <Estimate />
               <p>
