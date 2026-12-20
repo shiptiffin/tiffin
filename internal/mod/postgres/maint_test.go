@@ -152,11 +152,11 @@ func TestVersions(t *testing.T) {
 			t.Errorf("olderThan(%s, %s) = %v", c.v, c.min, got)
 		}
 	}
-	low := belowMinimum(map[string]aptState{"postgresql-18": {Installed: "18.4-1"}, "pgbouncer": {Installed: "1.26.0-4"}})
+	low := belowMinimum(map[string]aptState{"postgresql-18": {Installed: "18.4-1"}, "pgbouncer": {Installed: "1.26.2-1"}})
 	if !slices.Equal(low, []string{"postgresql-18"}) {
 		t.Fatalf("below minimum: %v", low)
 	}
-	if checkMinimum("pgbouncer", "1.26.0-4.pgdg26.04+1") != nil || checkMinimum("pgbouncer", "") != nil || checkMinimum("pgbouncer", "1.20.1-1") == nil {
+	if checkMinimum("pgbouncer", "1.26.2-1.pgdg26.04+1") != nil || checkMinimum("pgbouncer", "") != nil || checkMinimum("pgbouncer", "1.26.1-1") == nil {
 		t.Fatal("checkMinimum")
 	}
 }

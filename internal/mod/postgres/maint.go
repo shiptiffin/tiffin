@@ -45,10 +45,12 @@ var (
 // minimums are the oldest upstream versions a box may run. `tiffin up`
 // upgrades a box below one (the same pause and restart), so raising one
 // ships a fix to every box. PgBouncer needs 1.21 for prepared statements
-// in transaction mode.
+// in transaction mode, and 1.26.2 closes ten security holes, one of which
+// (CVE-2026-145683) let a project's login run SQL as another project's in
+// transaction pooling.
 var minimums = map[string]string{
 	"postgresql-" + Major: Major + ".6",
-	"pgbouncer":           "1.21",
+	"pgbouncer":           "1.26.2",
 }
 
 // restartOrder is the order services restart in after their libraries
