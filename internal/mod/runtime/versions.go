@@ -4,7 +4,7 @@ package runtime
 // these sha256 sums before it is unpacked. To upgrade: change the version,
 // update both sums from the release's own checksum file, run the e2e test.
 //
-//	nerdctl-full 2.4.1 bundles containerd 2.4.1, runc 1.5.2, BuildKit 0.33.1,
+//	nerdctl-full 2.4.4 bundles containerd 2.4.3, runc 1.6.0, BuildKit 0.35.2,
 //	CNI plugins and tini (all Apache-2.0, tini MIT).
 //	Railpack 0.40.1 (MIT) plans builds; its BuildKit frontend image runs them.
 //	Bun 1.4.2 (MIT) builds static sites; Railpack installs Bun inside app images.
@@ -14,7 +14,7 @@ package runtime
 //	keeps the first 24.x a box built with and rebuilds miss Node's security
 //	fixes. Renovate bumps it within 24.x.
 const (
-	NerdctlVersion  = "2.4.1"
+	NerdctlVersion  = "2.4.4"
 	RailpackVersion = "0.40.1"
 	BunVersion      = "1.4.5"
 	NodeVersion     = "24.24.0"
@@ -22,8 +22,8 @@ const (
 
 // nerdctlFullSHA256 is per GOARCH (nerdctl-full-<v>-linux-<arch>.tar.gz).
 var nerdctlFullSHA256 = map[string]string{
-	"amd64": "ff018f11ac2f1354bf7b3aaaca6e0b52d81139c746a89134744d0b7be3a0e62f",
-	"arm64": "2deffe14625f93866f90a8f265d0f59d6fa476c7dc54b98adb327b1b4613efd4",
+	"amd64": "736d77feb4f615641dfcc0f4d2a3c6a7aa015012e392a0771f18d1e68cf63772",
+	"arm64": "b53b1552a91b9b7df83fd94be1650dacc92dcead8b415819a051c34bf39ef890",
 }
 
 // railpackSHA256 is per GOARCH (railpack-v<v>-<arch>-unknown-linux-musl.tar.gz).
