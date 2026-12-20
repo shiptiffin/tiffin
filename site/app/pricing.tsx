@@ -34,7 +34,8 @@ const TERMS = [
   ["No usage charges", "No seats, no per-project or per-request fees from us."],
 ] as const;
 
-export function Pricing() {
+/** `compact` is the home page: the same plan and terms, without the lists the page already shows above. */
+export function Pricing({ compact = false }: { compact?: boolean }) {
   return (
     <section id="pricing" className="band" aria-labelledby="pricing-title">
       <div className="wrap">
@@ -42,11 +43,17 @@ export function Pricing() {
           <h2 id="pricing-title" className="h2">
             One plan. Your server at your provider&rsquo;s price.
           </h2>
-          <p className="section-sub">
-            You pay us for the box&rsquo;s software and care, and your provider for the server. Our fee never moves
-            with your traffic. The examples here are Hetzner&rsquo;s, whose price includes 20 TB of traffic a month in
-            Europe (at least 1 TB in the US).
-          </p>
+          {compact ? (
+            <p className="section-sub">
+              You pay us for the box and your provider for the server. Our fee never moves with your traffic.
+            </p>
+          ) : (
+            <p className="section-sub">
+              You pay us for the box&rsquo;s software and care, and your provider for the server. Our fee never moves
+              with your traffic. The examples here are Hetzner&rsquo;s, whose price includes 20 TB of traffic a month in
+              Europe (at least 1 TB in the US).
+            </p>
+          )}
         </div>
 
         <div className="price2">
@@ -59,7 +66,7 @@ export function Pricing() {
             <p className="plan-founding">
               <strong>{money(monthlyCents(true))}/month</strong> for our first 100 customers, locked for 24 months.
             </p>
-            <div className="price2-lists">
+            <div className={compact ? "price2-lists price2-lists-one" : "price2-lists"}>
               <div>
                 <h4 className="price2-cap">What we do</h4>
                 <ul className="price-list">
@@ -68,6 +75,7 @@ export function Pricing() {
                   ))}
                 </ul>
               </div>
+              {!compact && (
               <div>
                 <h4 className="price2-cap">Every part, on every box</h4>
                 <ul className="price-list">
@@ -76,6 +84,7 @@ export function Pricing() {
                   ))}
                 </ul>
               </div>
+              )}
             </div>
             <Link className="btn btn-primary" href="/start">
               Get started
@@ -120,10 +129,12 @@ export function Pricing() {
           ))}
         </dl>
 
+        {!compact && (
         <p className="price-email">
           <strong>Email goes through your own provider.</strong> Connect SendGrid, Resend, Postmark, Amazon SES or any
           SMTP service in the dashboard by pasting its key; every project on the box can then send.
         </p>
+        )}
       </div>
     </section>
   );
