@@ -1,4 +1,4 @@
-// The three ways to start, right under the hero, and the "any cloud, one box"
+// The three ways to start, below the how-it-works steps, and the "any cloud, one box"
 // drawing. Keep each claim true to docs/guide (local.md, managed.md, quickstart.md).
 import Link from "next/link";
 import { CopyLine } from "./copy-line";
@@ -12,8 +12,7 @@ export function Ways() {
             Three ways to start.
           </h2>
           <p className="section-sub">
-            Each one runs the same open-source box. Start on your Mac for free, then move the project to a server
-            with one command when it&rsquo;s ready for visitors.
+            Each one runs the same open-source box.
           </p>
         </div>
         <ol className="ways">
@@ -21,8 +20,7 @@ export function Ways() {
             <p className="way-tag">Free · on your Mac</p>
             <h3>Try it right now</h3>
             <p>
-              A full box in a Linux VM, with a starter site deployed and the dashboard open. No account, card or
-              server.
+              A full box on your Mac, with a starter site deployed. No account, card or server.
             </p>
             <div className="way-cmds">
               <p className="way-verify">First install <code>minisign</code> with Homebrew. <a href="/install.sh">Inspect the installer</a>.</p>
@@ -37,7 +35,7 @@ export function Ways() {
             <p className="way-tag">$19 a month · managed</p>
             <h3>Go live on any server</h3>
             <p>
-              Bring an Ubuntu server from any provider and run one command, or have us make one at Hetzner. We handle updates, monitoring and encrypted backup copies. Save your recovery passphrase.
+              Bring an Ubuntu server from any provider, or have us make one at Hetzner. We handle updates, monitoring and encrypted backups.
             </p>
             <div className="way-cmds">
               <div className="copy-line copy-line-static">
@@ -58,8 +56,7 @@ export function Ways() {
             <p className="way-tag">Free · self-hosted</p>
             <h3>Run it yourself</h3>
             <p>
-              The same software on your own server, under AGPL-3.0, with the same signed updates. Monitoring and
-              off-server backups are yours to set up.
+              The same software on your own server, under AGPL-3.0. Monitoring and off-server backups are yours to set up.
             </p>
             <div className="way-cmds">
               <a href="/docs/quickstart">Install the verified CLI first</a>
@@ -72,7 +69,7 @@ export function Ways() {
         </ol>
         <p className="ways-move">
           Started on your Mac? <code>tiffin projects move hello-tiffin --from local --to shop</code> carries the
-          project to the server with its database, files and secrets.
+          project to your server.
         </p>
       </div>
     </section>
@@ -123,8 +120,8 @@ export function AnyCloud() {
             Any cloud. One box.
           </h2>
           <p className="section-sub">
-            A box is one Ubuntu server with a public address. Rent it wherever you like, keep the account in your own
-            name, and take your projects with you if you change provider.
+            Rent the server wherever you like, keep the account in your own name, and take your projects with you if
+            you change provider.
           </p>
         </div>
         <figure className="clouds" aria-labelledby="clouds-caption">
@@ -150,8 +147,8 @@ export function AnyCloud() {
             </ul>
           </div>
           <figcaption id="clouds-caption" className="clouds-caption">
-            We run our own boxes at Hetzner and OVHcloud. Any other Ubuntu 26.04 or 24.04 server with a public IPv4
-            address, and ports 80 and 443 open, is set up the same way over SSH.
+            We run our own boxes at Hetzner and OVHcloud. Any Ubuntu 26.04 or 24.04 server with a public IPv4 address
+            and ports 80 and 443 open is set up the same way.
           </figcaption>
         </figure>
       </div>

@@ -55,7 +55,7 @@ function BoxDrawing() {
         <li className="tier tier-room">Room for the next one</li>
       </ol>
       <figcaption id="tin-caption" className="tin-caption">
-        Projects share spare capacity. Set a budget for each busy app and check Usage to see when it reaches its limit.
+        Each project gets a limit. Check Usage to see when one is reached.
       </figcaption>
     </figure>
   );
@@ -63,18 +63,18 @@ function BoxDrawing() {
 
 /* What's in the box: the plain name, then what it is underneath. */
 const PARTS = [
-  ["Apps", "Next.js first, Hono, FastAPI and more", "Deploy from GitHub or with git push. Every deploy keeps its own address, and rolling back takes one step."],
-  ["Previews", "Opt in for trusted branches", "Each preview gets its own address and a database branch by default."],
-  ["Database", "Postgres 18", "One for each project, behind a connection pooler, with branches made in milliseconds."],
-  ["KV", "Redis-compatible", "For caches, sessions, rate limits and counters."],
+  ["Apps", "Next.js first, Hono, FastAPI and more", "Deploy from GitHub or with git push, and roll back in one step."],
+  ["Previews", "Opt in for trusted branches", "Every preview gets its own address and its own database branch."],
+  ["Database", "Postgres 18", "Postgres for every project, with a copy for each branch."],
+  ["KV", "Redis-compatible", "Caches, sessions, rate limits and counters, ready to use."],
   ["Files", "S3-compatible", "Private or public buckets, with image resizing."],
-  ["Sign-in", "Better Auth", "Email and password, magic links, passkeys, and Google, GitHub and other providers."],
-  ["Email", "Your own provider", "Send from any app through SendGrid, Resend, Postmark, SES or any SMTP service. Until you connect one, mail waits in a test inbox."],
-  ["Jobs", "Queues, crons and workflows", "The box calls your app with each job and retries until it succeeds."],
-  ["Analytics", "No cookies", "Visits, sources and your own events, counted on the box."],
-  ["Error tracking", "Sentry-compatible", "Point any Sentry SDK at the box. Logs, traces and alerts sit beside it."],
-  ["Backups", "Restore to any moment", "Everything is backed up every 6 hours. Postgres goes back to any second of the last 7 days."],
-  ["Domains and search", "Google and AI search", "Your own domain with HTTPS. Each deploy tells search engines about new pages, and the dashboard shows your Google searches, rankings and visits from AI apps."],
+  ["Sign-in", "Better Auth", "Email and password, magic links, passkeys, Google and GitHub."],
+  ["Email", "Your own provider", "Send through your SendGrid, Resend, Postmark, SES or SMTP account."],
+  ["Jobs", "Queues, crons and workflows", "Your app is called for each job, and it retries until it succeeds."],
+  ["Analytics", "No cookies", "Visits, sources and your own events, with no cookies."],
+  ["Error tracking", "Sentry-compatible", "Use any Sentry SDK you already have."],
+  ["Backups", "Restore to any moment", "Go back to any second of the last 7 days."],
+  ["Domains and search", "Google and AI search", "Your own domain with HTTPS, and your Google searches and AI-app visits in the dashboard."],
 ] as const;
 
 /* What a project's limit holds back, besides its apps. From docs/guide/concepts.md. */
@@ -134,7 +134,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     q: "What happens when one project gets busy?",
     a: (
       <p>
-        Projects can use spare capacity. Set CPU and memory budgets for busy projects and check Usage to see what reached a limit. The disk and network are shared, so heavy use can slow other apps. Our fee stays flat. Your provider can charge for extra capacity or bandwidth.
+        Projects use spare capacity, and CPU and memory limits hold a busy one back. The disk and network are shared, so heavy use can slow other apps. Our fee stays flat. Your provider can charge for extra capacity or bandwidth.
       </p>
     ),
   },
@@ -228,18 +228,10 @@ const LD = [
   },
 ];
 
-/* Plain facts under the hero, each true today. */
-const PROOF = [
-  ["About 5 minutes", "from sign-up to a working box"],
-  ["12 parts", "every app needs, on one server"],
-  ["7 days", "of database history, restorable to the second"],
-  ["AGPL-3.0", "open source; run it yourself for free"],
-] as const;
-
 /* The trust story, short. The long version is /security. Keep each line true to the sign-up flow. */
 const YOURS_POINTS = [
-  ["Your server, any provider", "It runs in your account and your provider bills you for it. Cancel us and it keeps running."],
-  ["No way in for us", "On a server you bring, we never get a login. When we make one at Hetzner, we use your key once, forget it, and list every call we made."],
+  ["Your server, any provider", "It runs in your account and your provider bills you. Cancel us and it keeps running."],
+  ["No way in for us", "On a server you bring, we never get a login. At Hetzner we use your key once, forget it, and list every call we made."],
   ["Open source", "The software on every box is on GitHub under AGPL-3.0. Read it, change it, run it yourself."],
   ["A door out", "Export any project to one file with its code, data and files. Postgres, S3, Redis and SMTP move anywhere."],
 ] as const;
@@ -264,10 +256,10 @@ const PROMPT = readFileSync(join(process.cwd(), "public", "agent-setup.md"), "ut
 /* What the agent stops and asks for, from the prompt's [Me] steps. */
 const YOURS = [
   ["Your account", "Sign in with your email, Google or GitHub."],
-  ["Your server", "One you already have at any provider, or a Hetzner key for a new one."],
+  ["Your server", "One you already have, or a Hetzner key for a new one."],
   ["Your payment", "Review both bills, then pay."],
   ["A passkey", "It lives on your device."],
-  ["The agent's key", "Create it in your dashboard and configure it locally in your agent."],
+  ["The agent's key", "Create it in your dashboard and add it to your agent."],
 ] as const;
 
 export default function Home() {
@@ -281,8 +273,8 @@ export default function Home() {
               Ship your next app on a server <span className="hero-mark">you own</span>.
             </h1>
             <p className="bb-lede">
-              Push from GitHub. Get Postgres, sign-in, jobs and analytics in one dashboard.
-              We handle updates, monitoring and encrypted backups for $19 a month per server, plus your provider’s bill.
+              Run every app you build on one server, with the database, sign-in, jobs and backups included. We keep it
+              updated, watched and backed up for $19 a month, plus your provider’s bill.
             </p>
             <div className="actions bb-actions">
               <Link className="btn btn-primary" href="/start">
@@ -296,7 +288,7 @@ export default function Home() {
               <Link href="/pricing#servers">Compare total costs</Link> or <Link href="/open-source">self-host for free</Link>.
             </p>
             <p className="bb-evidence">
-              <Link href="/guides/how-many-apps-on-an-8gb-vps">How we fit 35 projects on 8 GB · 23 running containers</Link>
+              <Link href="/guides/how-many-apps-on-an-8gb-vps">See 35 projects running on one 8 GB server</Link>
             </p>
           </div>
           <div className="bb-stage">
@@ -305,102 +297,19 @@ export default function Home() {
         </div>
       </section>
 
-      <Ways />
-
-      <section id="deploy-demo" className="band" aria-labelledby="portfolio-title">
-        <div className="wrap deploy-demo-grid">
-          <div>
-            <h2 id="portfolio-title" className="h2">35 projects on one 8 GB server.</h2>
-            <p className="section-sub">
-              We configured 35 projects on our own 4-vCPU Hetzner server. At the time we measured it,
-              23 containers were running alongside sites served as static files.
-            </p>
-            <p className="deploy-guide-link">
-              <Link href="/guides/how-many-apps-on-an-8gb-vps">See what fit on our 8 GB server</Link>
-            </p>
-          </div>
-          <figure className="deploy-demo">
-            <video
-              aria-label="Watch a sample blog deployment"
-              aria-describedby="deploy-caption"
-              controls
-              playsInline
-              preload="none"
-              poster="/demo/deploy.webp"
-              width={1920}
-              height={1080}
-            >
-              <source src="/demo/deploy.mp4" type="video/mp4" />
-              <a href="/demo/deploy.mp4">Download the deployment video</a>
-            </video>
-            <figcaption id="deploy-caption">
-              A sample blog deploys in the dashboard. Watch the build log, the health check and the updated site. 32 seconds, silent.{" "}
-              <Link href="/guides/deploy-nextjs-to-hetzner">Deploy your first Next.js app.</Link>
-            </figcaption>
-          </figure>
-        </div>
-      </section>
-
-      <section className="proof" aria-label="In numbers">
-        <div className="wrap">
-          <dl className="proof-row">
-            {PROOF.map(([k, v]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </section>
-
-      <AnyCloud />
-
       <Compare />
-
-      <section id="box" className="band" aria-labelledby="parts-title">
-        <div className="wrap">
-          <div className="section-head">
-            <h2 id="parts-title" className="h2">
-              Everything&rsquo;s already in the box.
-            </h2>
-            <p className="section-sub">
-              No separate accounts for the database, storage, analytics or error tracking, and no separate bills.
-              Each project gets its own, set up when you ask for it.
-            </p>
-          </div>
-          <div>
-            <dl className="parts">
-              {PARTS.map(([name, tech, text]) => (
-                <div key={name} className="part">
-                  <dt>
-                    {name} <span className="part-tech">{tech}</span>
-                  </dt>
-                  <dd>{text}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        </div>
-      </section>
 
       <section id="limits" className="band limits-band" aria-labelledby="limits-title">
         <div className="wrap limits-grid">
           <div>
             <p className="kicker">A hard limit on every project</p>
             <h2 id="limits-title" className="h2">
-              Ship every side project. No surprise bills.
+              A busy app can&rsquo;t run up your bill
             </h2>
             <div className="prose-lg limits-prose">
               <p>
-                You pay one flat price for the box. Projects share it on their own: each grows into what&rsquo;s
-                free, and slows down rather than failing when the box is busy.
-              </p>
-              <p>
-                Give a project a limit, a share of the box or an amount of memory and CPU, and it&rsquo;s held
-                there. A side project that suddenly gets busy stays inside its limit and can&rsquo;t run up a
-                bill, and neither can an agent that deploys all day. When an app needs more room than its limit
-                gives it, the box tells you.
+                You pay one flat price for the server. Give a project a limit and it stays inside it, whether it
+                gets a traffic spike or an agent deploys all day.
               </p>
             </div>
             <div className="holds">
@@ -421,6 +330,65 @@ export default function Home() {
         </div>
       </section>
 
+      <section id="box" className="band" aria-labelledby="parts-title">
+        <div className="wrap">
+          <div className="section-head">
+            <h2 id="parts-title" className="h2">
+              Everything&rsquo;s already in the box.
+            </h2>
+            <p className="section-sub">
+              No separate accounts or bills. Each project gets its own, set up when you ask for it.
+            </p>
+          </div>
+          <div>
+            <dl className="parts">
+              {PARTS.map(([name, tech, text]) => (
+                <div key={name} className="part">
+                  <dt>
+                    {name} <span className="part-tech">{tech}</span>
+                  </dt>
+                  <dd>{text}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section id="deploy-demo" className="band" aria-labelledby="portfolio-title">
+        <div className="wrap deploy-demo-grid">
+          <div>
+            <h2 id="portfolio-title" className="h2">35 projects on one 8 GB server.</h2>
+            <p className="section-sub">
+              Our own 4-vCPU Hetzner server holds 35 configured projects. When we measured, 23 containers were
+              running beside sites served as static files.
+            </p>
+            <p className="deploy-guide-link">
+              <Link href="/guides/how-many-apps-on-an-8gb-vps">See what fit on our 8 GB server</Link>
+            </p>
+          </div>
+          <figure className="deploy-demo">
+            <video
+              aria-label="Watch a sample blog deployment"
+              aria-describedby="deploy-caption"
+              controls
+              playsInline
+              preload="none"
+              poster="/demo/deploy.webp"
+              width={1920}
+              height={1080}
+            >
+              <source src="/demo/deploy.mp4" type="video/mp4" />
+              <a href="/demo/deploy.mp4">Download the deployment video</a>
+            </video>
+            <figcaption id="deploy-caption">
+              A sample blog deploys in the dashboard: build log, health check, live site. 32 seconds, silent.{" "}
+              <Link href="/guides/deploy-nextjs-to-hetzner">Deploy your first Next.js app.</Link>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
       <section id="how" className="band" aria-labelledby="how-title">
         <div className="wrap how-grid">
           <div>
@@ -431,24 +399,22 @@ export default function Home() {
               <li>
                 <h3>Bring a server, or get a new one.</h3>
                 <p>
-                  Sign in and name your box. Use any Ubuntu server you already have, at any provider, or paste a
-                  Hetzner key and pick a size for a new one. Review the price and pay.
+                  Use any Ubuntu server you already have, or paste a Hetzner key and pick a size for a new one.
+                  Review the price and pay.
                 </p>
               </li>
               <li>
                 <h3>Your box is ready in about 5 minutes.</h3>
                 <p>
-                  On your own server you run one command. At Hetzner we make the server, its disk and its firewall
-                  in your account. Either way every part is installed, and you get a dashboard and a free{" "}
-                  <code>yourname.shiptiffin.app</code> address.
+                  Every part is installed, and you get a dashboard and a free <code>yourname.shiptiffin.app</code>{" "}
+                  address.
                 </p>
               </li>
               <li>
                 <h3>Deploy from GitHub, or let your agent.</h3>
                 <p>
-                  Every push to main goes live, with a preview for each pull request. Or deploy with{" "}
-                  <code>git push</code>, the <code>tiffin</code> command line or your coding agent, and give each
-                  project its limit in <code>tiffin.config.ts</code>.
+                  Every push to main goes live. Or use <code>git push</code>, the <code>tiffin</code> command line or
+                  your coding agent, and set each project&rsquo;s limit in <code>tiffin.config.ts</code>.
                 </p>
               </li>
             </ol>
@@ -474,8 +440,8 @@ export default function Home() {
             </h2>
             <div className="prose-lg agent-intro">
               <p>
-                Give this prompt to Claude Code, Codex or Cursor. It explains each step, connects itself to your box
-                and deploys your first app. It stops and asks you for the parts that are yours:
+                Give this prompt to Claude Code, Codex or Cursor. It sets up your box and deploys your first app, and
+                stops to ask for the parts that are yours:
               </p>
             </div>
             <ul className="agent-yours">
@@ -494,6 +460,10 @@ export default function Home() {
         </div>
       </section>
 
+      <Ways />
+
+      <AnyCloud />
+
       <section id="yours" className="band" aria-labelledby="yours-title">
         <div className="wrap">
           <div className="section-head">
@@ -501,8 +471,7 @@ export default function Home() {
               Your server, your key, your code.
             </h2>
             <p className="section-sub">
-              ShipTiffin sets up the box on your server and then gets out of the way. Everything on it is
-              open source and made of standard parts, so you can always leave.
+              Everything on the box is open source and made of standard parts, so you can always leave.
             </p>
           </div>
           <ul className="yours">
@@ -545,7 +514,7 @@ export default function Home() {
         </div>
       </section>
 
-      <Pricing />
+      <Pricing compact />
 
       <section id="faq" className="band" aria-labelledby="faq-title">
         <div className="wrap two-col">
