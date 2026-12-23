@@ -4,7 +4,7 @@
 // what someone typed. The box adds it to the pages it serves, after the
 // tracker (tracker.js). Leave out a part of a page with data-tiffin-private.
 ;((w, d, loc, nav, history) => {
-  if (w.__tiffinJourney || nav.webdriver || nav.globalPrivacyControl) return
+  if (w.__tiffinJourney || nav.webdriver || nav.globalPrivacyControl || nav.doNotTrack === '1') return
   w.__tiffinJourney = 1
   let page = loc.origin + loc.pathname
   const send = (n, p) => {

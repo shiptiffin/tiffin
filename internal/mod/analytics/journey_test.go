@@ -3,11 +3,14 @@ package analytics
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shiptiffin/tiffin/internal/edge"
 )
 
 func journeyStore(t *testing.T) (Store, time.Time) {
@@ -103,12 +106,15 @@ func TestSiteScriptAndBeacon(t *testing.T) {
 		t.Fatalf("script: %d", w.Code)
 	}
 	host := p.Host("shop")
-	post := func(name string, props map[string]any, ua string) int {
+	post := func(name string, props map[string]any, ua string, header ...string) int {
 		b, _ := json.Marshal(map[string]any{"n": name, "u": "https://" + host + "/pricing", "p": props})
 		r := httptest.NewRequest("POST", "https://"+host+SiteBeacon, strings.NewReader(string(b)))
 		r.Header.Set("User-Agent", ua)
 		r.Header.Set("Accept-Language", "en")
 		r.Header.Set("X-Forwarded-For", "203.0.113.9")
+		if len(header) == 2 {
+			r.Header.Set(header[0], header[1])
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w.Code
@@ -120,9 +126,15 @@ func TestSiteScriptAndBeacon(t *testing.T) {
 	if c := post("$made_up", nil, chrome); c != http.StatusBadRequest {
 		t.Fatalf("made up: %d", c)
 	}
+	// Do Not Track, and the site's own opt-out link.
+	post("$click", map[string]any{"text": "Secretly"}, chrome, "DNT", "1")
+	post("$click", map[string]any{"text": "Secretly"}, chrome, "Cookie", edge.ConsentCookie+"=no")
 	m.pipe.mu.Lock()
 	defer m.pipe.mu.Unlock()
 	last := m.pipe.buf[len(m.pipe.buf)-1]
+	if strings.Contains(fmt.Sprintf("%+v", m.pipe.buf), "Secretly") {
+		t.Fatal("recorded a visitor who opted out")
+	}
 	if last.Kind != kindAuto || last.Name != "$click" || last.Path != "/pricing" {
 		t.Fatalf("%+v", last)
 	}

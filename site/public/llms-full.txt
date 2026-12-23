@@ -6889,7 +6889,8 @@ same filters as the overview, and are under **Analytics › Journeys** in the da
 - A label that repeats what the visitor typed on the page, or a file's name, is not
   recorded. Put `data-tiffin-private` on lists of people or other private data that your
   server sends, to keep clicks inside them out.
-- Browsers sending Global Privacy Control, and test tools, record nothing.
+- Browsers sending Global Privacy Control or Do Not Track, visitors who used the site's
+  opt-out link (`/_tiffin/opt-out`), and test tools record nothing.
 - The script is `/_tiffin/site.js` on the app's own host. The edge adds it only to HTML pages it loads
   for a visitor, and not where the page's content security policy would refuse it. An app
   opts out by answering with the header `X-Tiffin-Scripts: off`.

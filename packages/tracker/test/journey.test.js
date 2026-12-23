@@ -2,14 +2,14 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 
-function setup(code, { gpc } = {}) {
+function setup(code, { gpc, dnt } = {}) {
   const events = [], on = {}
   const listen = (name, fn) => { (on[name] ||= []).push(fn) }
   const location = new URL('https://shop.test/pricing?token=private#x')
   const document = { addEventListener: listen, visibilityState: 'visible', documentElement: { scrollHeight: 2000 } }
   const window = { addEventListener: listen, scrollY: 0, innerHeight: 1000 }
   const history = { pushState(_, __, to) { location.href = new URL(to, location).href }, replaceState() {} }
-  const navigator = { globalPrivacyControl: gpc, sendBeacon: (url, body) => { events.push({ url, ...JSON.parse(body) }); return true } }
+  const navigator = { globalPrivacyControl: gpc, doNotTrack: dnt, sendBeacon: (url, body) => { events.push({ url, ...JSON.parse(body) }); return true } }
   new Function('window', 'document', 'location', 'navigator', 'history', 'fetch', code)(window, document, location, navigator, history)
   return { events, history, window, document, fire: (name, e = {}) => on[name]?.forEach(f => f(e)) }
 }
@@ -65,6 +65,12 @@ for (const path of ['../src/journey.js', '../../../internal/mod/analytics/journe
     fire('error', { message: 'boom', filename: 'https://ads.test/x.js' })
     fire('unhandledrejection', { reason: { name: 'AbortError', message: 'left' } })
     expect(events.map(x => [x.n, x.p.message, x.p.file])).toEqual([['$error', 'TypeError: x is undefined', 'https://shop.test/a.js']])
+  })
+  test(path + ': Do Not Track turns it off', () => {
+    const { events, fire } = setup(code, { dnt: '1' })
+    fire('click', { target: button('Buy') })
+    fire('pagehide')
+    expect(events).toEqual([])
   })
   test(path + ': Global Privacy Control turns it off', () => {
     const { events, fire } = setup(code, { gpc: true })

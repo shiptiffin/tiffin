@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shiptiffin/tiffin/internal/edge"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 )
 
@@ -281,6 +282,12 @@ func (m *Module) beacon(w http.ResponseWriter, r *http.Request) {
 	case name == "pageview":
 		h.Kind = "pageview"
 	case autoEvents[name]:
+		// What a visit did is recorded for nobody who asked not to be tracked,
+		// in the browser (Do Not Track) or with the site's opt-out link.
+		if c, err := r.Cookie(edge.ConsentCookie); r.Header.Get("DNT") == "1" || err == nil && c.Value == "no" {
+			reply(w, http.StatusAccepted, map[string]string{"dropped": "opted out"})
+			return
+		}
 		h.Kind = kindAuto
 		if name == "$error" {
 			m.browserError(r.Context(), h)

@@ -83,7 +83,7 @@ textarea::placeholder,input::placeholder{color:#6a7079}
   const form = el('form', {}, text, go)
   const panel = el('div', { className: 'panel', role: 'dialog', ariaLabel: c.name },
     el('header', {}, el('b', {}, c.name, el('small', { textContent: 'AI assistant' })), close), log, form,
-    el('p', { className: 'note', textContent: 'Conversations are saved so we can help and improve.' }))
+    el('p', { className: 'note', textContent: 'Answered by AI (Claude, from Anthropic). Conversations are saved so we can help and improve.' }))
   const box = el('div', {}, panel, open)
   root.append(box)
 
