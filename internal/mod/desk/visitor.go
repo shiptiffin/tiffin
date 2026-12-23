@@ -277,6 +277,10 @@ func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Messag
 	case errors.Is(err, llm.ErrDeclined):
 		msg.Reply = "I can't help with that one. If it's about " + s.Site + ", leave your email address below and the team will get back to you."
 		return msg
+	case errors.Is(err, llm.ErrUnusable):
+		// Its own problem, which a good answer to the next visitor doesn't close.
+		m.failed(ctx, c.Project, "unusable", err)
+		return msg
 	case err != nil:
 		m.failed(ctx, c.Project, "model", err)
 		return msg

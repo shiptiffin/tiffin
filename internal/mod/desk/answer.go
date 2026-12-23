@@ -77,7 +77,7 @@ func askModel(ctx context.Context, key string, q question) (answer, error) {
 		return a, err
 	}
 	if err := json.Unmarshal([]byte(res.Text), &a); err != nil || strings.TrimSpace(a.Reply) == "" {
-		return answer{micros: res.Micros}, fmt.Errorf("%s: the answer was not usable", q.model.Name)
+		return answer{micros: res.Micros}, fmt.Errorf("%s: %w", q.model.Name, llm.ErrUnusable)
 	}
 	if !slices.Contains(kinds, a.Kind) {
 		a.Kind = "other"

@@ -29,12 +29,13 @@ func TestModelsAreComplete(t *testing.T) {
 
 // Both makers get the same question and give the same reply.
 func TestAsk(t *testing.T) {
-	var status int
+	var status, calls int
 	var answer string
 	var got map[string]any
 	var head http.Header
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		calls++
 		got, head = map[string]any{"path": r.URL.Path}, r.Header
 		_ = json.Unmarshal(b, &got)
 		w.Header().Set("Content-Type", "application/json")
@@ -90,6 +91,21 @@ func TestAsk(t *testing.T) {
 	answer = `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","content":[{"type":"output_text","text":"{\"a"}]}],"usage":{"input_tokens":10,"output_tokens":3000}}`
 	if r, err := ask("gpt-6-luna"); err == nil || r.Text != "" || r.Micros == 0 {
 		t.Errorf("cut off: %+v %v", r, err)
+	}
+
+	// The JSON is the last text, whatever is said before it.
+	answer = `{"id":"m","type":"message","role":"assistant","content":[{"type":"text","text":"Let me look."},{"type":"text","text":"{\"a\":1}"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":20}}`
+	if r, err := ask("claude-sonnet-5-5"); err != nil || r.Text != `{"a":1}` {
+		t.Errorf("Claude, two texts: %+v %v", r, err)
+	}
+	answer = `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Let me look."}]},{"type":"message","content":[{"type":"output_text","text":"{\"a\":1}"}]}],"usage":{"input_tokens":10,"output_tokens":20}}`
+	if r, err := ask("gpt-6-luna"); err != nil || r.Text != `{"a":1}` {
+		t.Errorf("OpenAI, two texts: %+v %v", r, err)
+	}
+	// What can't be used is asked for once more, and both tries are counted.
+	answer, calls = `{"id":"m","type":"message","role":"assistant","content":[{"type":"text","text":"Sorry?"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":20}}`, 0
+	if r, err := ask("claude-sonnet-5-5"); !errors.Is(err, ErrUnusable) || calls != 2 || r.Text != "" || !near(r.Micros, 2*(10*2+20*10)) {
+		t.Errorf("not JSON: %+v %v after %d calls", r, err, calls)
 	}
 
 	// What went wrong is told without the key or the question.

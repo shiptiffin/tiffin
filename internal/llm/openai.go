@@ -86,14 +86,16 @@ func askOpenAI(ctx context.Context, key string, r Request) (Reply, error) {
 	}
 	u := d.Usage // its input counts the cached tokens too
 	out := Reply{Micros: r.Model.cost(max(0, u.In-u.Details.Read-u.Details.Write), u.Out, u.Details.Write, u.Details.Read)}
-	var text strings.Builder
+	// The JSON is the last text; a model may say something before it.
 	for _, o := range d.Output {
 		for _, c := range o.Content {
 			switch c.Type {
 			case "refusal":
 				return out, ErrDeclined
 			case "output_text":
-				text.WriteString(c.Text)
+				if strings.TrimSpace(c.Text) != "" {
+					out.Text = c.Text
+				}
 			}
 		}
 	}
@@ -105,8 +107,7 @@ func askOpenAI(ctx context.Context, key string, r Request) (Reply, error) {
 		if why == "content_filter" {
 			return out, ErrDeclined
 		}
-		return out, fmt.Errorf("%s: the answer was not usable (stopped: %s)", r.Model.Name, why)
+		return out, fmt.Errorf("%s: %w (stopped: %s)", r.Model.Name, ErrUnusable, why)
 	}
-	out.Text = text.String()
 	return out, nil
 }

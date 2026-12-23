@@ -5,6 +5,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -111,8 +112,13 @@ type Reply struct {
 // ErrDeclined means the model refused to answer.
 var ErrDeclined = errors.New("the model declined to answer")
 
-// Ask puts a question to the request's model. A Reply comes with an error
-// too when the answer cost something.
+// ErrUnusable means it answered with something other than the JSON asked
+// for, twice.
+var ErrUnusable = errors.New("the answer was not usable")
+
+// Ask puts a question to the request's model, and once more when the answer
+// can't be used. A Reply comes with an error too when the answer cost
+// something.
 func Ask(ctx context.Context, key string, r Request) (Reply, error) {
 	p, ok := ProviderOf(r.Model.Provider)
 	if !ok {
@@ -120,7 +126,20 @@ func Ask(ctx context.Context, key string, r Request) (Reply, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	return p.ask(ctx, key, r)
+	var micros float64
+	for try := 1; ; try++ {
+		out, err := p.ask(ctx, key, r)
+		if err == nil && !json.Valid([]byte(out.Text)) {
+			err = fmt.Errorf("%s: %w (%d characters that are not JSON)", r.Model.Name, ErrUnusable, len(out.Text))
+		}
+		micros += out.Micros
+		if err != nil {
+			out.Text = ""
+		}
+		if out.Micros = micros; try == 2 || !errors.Is(err, ErrUnusable) {
+			return out, err
+		}
+	}
 }
 
 // cost adds up tokens: in are those neither read from the cache nor written

@@ -45,14 +45,13 @@ func askAnthropic(ctx context.Context, key string, r Request) (Reply, error) {
 	case anthropic.StopReasonRefusal:
 		return out, ErrDeclined
 	default: // cut off, or not the JSON that was asked for
-		return out, fmt.Errorf("%s: the answer was not usable (stopped: %s)", r.Model.Name, res.StopReason)
+		return out, fmt.Errorf("%s: %w (stopped: %s)", r.Model.Name, ErrUnusable, res.StopReason)
 	}
-	var text strings.Builder
+	// The JSON is the last text; a model may say something before it.
 	for _, b := range res.Content {
-		if t, ok := b.AsAny().(anthropic.TextBlock); ok {
-			text.WriteString(t.Text)
+		if t, ok := b.AsAny().(anthropic.TextBlock); ok && strings.TrimSpace(t.Text) != "" {
+			out.Text = t.Text
 		}
 	}
-	out.Text = text.String()
 	return out, nil
 }
