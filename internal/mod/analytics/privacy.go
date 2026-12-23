@@ -31,12 +31,16 @@ type PrivacyView struct {
 // privacyText is the privacy policy text for a project's analytics.
 func privacyText(s Settings, revenue bool) string {
 	var b strings.Builder
+	apart := ""
+	if s.Attribution && (s.FirstVisitCookie == manifest.FirstVisitOutsideEU || s.FirstVisitCookie == manifest.FirstVisitAskEU) {
+		apart = " without the cookie described below"
+	}
 	b.WriteString("### Analytics\n\n")
 	b.WriteString("We count visits to this site with first-party analytics that runs on our own server; nothing is sent to anyone else. " +
 		"For each page view we keep the page's address without its query string, the name of the site that sent you (such as \"news.ycombinator.com\"), " +
 		"your country, the kind of browser, system and device, and the time. We also note which buttons and links are clicked, which forms are started and sent " +
 		"(never what is typed in them), how long and how far a page is read, and errors a page runs into. Visitors are told apart by a code made from the site, your IP address and " +
-		"browser string and a secret that changes every day and is deleted within 48 hours, so visits on different days can't be linked. " +
+		"browser string and a secret that changes every day and is deleted within 48 hours, so visits on different days can't be linked" + apart + ". " +
 		"No IP addresses or browser strings are stored. Bots are not counted, and neither is anyone whose browser sends Global Privacy Control.\n\n")
 	if !s.Attribution {
 		b.WriteString("This analytics uses no cookies and stores nothing on your device.\n")
@@ -64,7 +68,7 @@ func privacyText(s Settings, revenue bool) string {
 	case manifest.FirstVisitOutsideEU, manifest.FirstVisitAskEU:
 		b.WriteString("### Cookies\n\n")
 		b.WriteString("We set one first-party cookie, `tiffin_first_visit`, for 90 days. It holds a random code, no personal details, and lets us see " +
-			"which site first sent you if you later sign up or buy. Only this site can read it; it is never shared or used across sites. ")
+			"which site first sent you if you later sign up or buy, and which visits are by someone who has been here before. Only this site can read it; it is never shared or used across sites. ")
 		if s.FirstVisitCookie == manifest.FirstVisitAskEU {
 			b.WriteString("We don't set it for visitors in the EU, EEA or UK unless they agree, and you can change your mind at any time with the link below. ")
 		} else {

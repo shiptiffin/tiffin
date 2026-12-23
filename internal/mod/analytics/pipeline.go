@@ -54,6 +54,20 @@ type sess struct {
 	id    int64
 	last  time.Time
 	touch Touch
+	// The last page view: one page reported twice, by the edge and by the
+	// script, is one view.
+	page, pageSrc string
+	pageAt        time.Time
+}
+
+// again reports whether a page view is the last one told by the other
+// source. A script that changes the address and then loads the page after
+// all (Astro's router, when it can't swap it in) makes both speak.
+func (s *sess) again(ev *Event) bool {
+	d := ev.TS.Sub(s.pageAt).Abs()
+	was := s.page == ev.Path && s.pageSrc != ev.Src && d <= 2*time.Second
+	s.page, s.pageSrc, s.pageAt = ev.Path, ev.Src, ev.TS
+	return was
 }
 
 // visKey is a visitor of a project, on any of its apps.
@@ -102,7 +116,7 @@ const (
 // size approximates an event's memory.
 func (e *Event) size() int {
 	return 160 + len(e.Project) + len(e.App) + len(e.Name) + len(e.Host) + len(e.Path) + len(e.RefSource) + len(e.RefHost) +
-		len(e.UTMSource) + len(e.UTMMedium) + len(e.UTMCamp) + len(e.Props)
+		len(e.UTMSource) + len(e.UTMMedium) + len(e.UTMCamp) + len(e.Props) + len(e.Person)
 }
 
 // Pipeline enriches hits, assigns visitors and sessions, buffers events and
@@ -263,11 +277,6 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 	if ev.Kind == "pageview" {
 		ev.Name = "pageview"
 	}
-	if u, ok := h.Props["url"].(string); ok && (h.Name == "Outbound Link: Click" || h.Name == "File Download") {
-		// The script's own events keep where a link went, not its query
-		// string or fragment (they can hold tokens).
-		h.Props["url"] = enrich.StripQuery(u)
-	}
 	if len(h.Props) > 0 {
 		clean := map[string]any{}
 		for k, v := range h.Props {
@@ -276,6 +285,12 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 			}
 			switch x := v.(type) {
 			case string:
+				// Addresses lose what a page's own address loses.
+				if strings.HasPrefix(x, "/") || h.Name == "$click" && k == "to" {
+					x = enrich.RedactPath(x)
+				} else if strings.HasPrefix(x, "https://") || strings.HasPrefix(x, "http://") {
+					x = enrich.StripQuery(x)
+				}
 				if len(x) > 500 {
 					x = x[:500]
 				}
@@ -297,6 +312,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 		pl.mu.Unlock()
 		return false, "the store is behind; try again shortly"
 	}
+	twice := false
 	if vis == 0 {
 		// No IP and no user agent (a server event): nothing links it to
 		// other hits, so it is a visitor and a visit of its own.
@@ -332,6 +348,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 			s.last = h.At
 		}
 		ev.Session = s.id
+		twice = ev.Kind == "pageview" && s.again(&ev)
 		if pl.latest == nil {
 			pl.latest = map[visKey]*sess{}
 		}
@@ -343,6 +360,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 		if s := pl.latest[visKey{h.Project, vis}]; s != nil {
 			firstID, first = h.FirstVisit, s.touch
 			first.Session = 0
+			ev.Person = h.FirstVisit
 		}
 	}
 	checkout := ""
@@ -354,9 +372,11 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 			}
 		}
 	}
-	pl.buf = append(pl.buf, ev)
-	pl.bufBytes += ev.size()
-	pl.stats.Accepted++
+	if !twice {
+		pl.buf = append(pl.buf, ev)
+		pl.bufBytes += ev.size()
+		pl.stats.Accepted++
+	}
 	full := len(pl.buf) >= 1000
 	pl.mu.Unlock()
 	if checkout != "" {
@@ -365,7 +385,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 	if firstID != "" {
 		pl.FirstVisit(h.Project, firstID, first)
 	}
-	if pl.RT != nil && ev.Kind != kindAuto {
+	if pl.RT != nil && ev.Kind != kindAuto && !twice {
 		pl.RT.Add(ev)
 	}
 	// One early flush at a time: a flood must not stack up goroutines
@@ -577,13 +597,20 @@ func (pl *Pipeline) Prune() {
 // any app of project, and where it came from. Sign-ups join it this way:
 // the account gets the visit's source.
 func (pl *Pipeline) Visit(ctx context.Context, project, ip, ua string, at time.Time) (Touch, bool) {
+	_, t, ok := pl.going(ctx, project, ip, ua, at)
+	return t, ok
+}
+
+// going is the visit going on now for the person behind ip and ua: its id,
+// and where it came from.
+func (pl *Pipeline) going(ctx context.Context, project, ip, ua string, at time.Time) (int64, Touch, bool) {
 	if at.IsZero() {
 		at = pl.now()
 	}
 	at = at.UTC()
 	vis := pl.visitor(ctx, dayOf(at), project, ip, ua)
 	if vis == 0 {
-		return Touch{}, false
+		return 0, Touch{}, false
 	}
 	keys := []visKey{{project, vis}}
 	if at.Sub(at.Truncate(24*time.Hour)) < SessionIdle {
@@ -595,10 +622,10 @@ func (pl *Pipeline) Visit(ctx context.Context, project, ip, ua string, at time.T
 	defer pl.mu.Unlock()
 	for _, k := range keys {
 		if s := pl.latest[k]; s != nil && at.Sub(s.last) <= SessionIdle {
-			return s.touch, true
+			return s.id, s.touch, true
 		}
 	}
-	return Touch{}, false
+	return 0, Touch{}, false
 }
 
 // Run flushes every second, rolls up every 10 seconds and prunes sessions.

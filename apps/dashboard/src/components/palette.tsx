@@ -51,6 +51,7 @@ import { toast } from "./toast";
 // Box-wide pages, so every area is a keystroke away.
 const box: Array<[string, string, string[]]> = [
   ["Analytics", "/analytics", ["box", "visitors", "pageviews", "traffic", "every project", "all projects"]],
+  ["Journeys", "/analytics/journeys", ["visits", "bounce", "sales", "sign-ups", "paths", "every project"]],
   ["Front Desk", "/front-desk", ["support", "conversations", "chat", "visitors", "reply", "inbox"]],
   ["Usage", "/usage", ["box", "memory", "cpu", "disk", "room", "limits", "share", "sizes"]],
   ["Machine", "/settings/box", ["box", "platform", "services", "carrier"]],

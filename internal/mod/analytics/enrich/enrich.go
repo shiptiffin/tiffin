@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -262,7 +263,66 @@ func RedactEmails(path string) string {
 	return strings.Join(segs, "/")
 }
 
-// StripQuery drops a URL's query string and fragment.
+// PrivateSegment stands for a path segment that lets whoever has it in: a
+// sign-in, invitation or manage link's code.
+const PrivateSegment = "[private]"
+
+var (
+	pathUUID  = regexp.MustCompile(`^(?i)[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$`)
+	pathHex   = regexp.MustCompile(`^(?i)[\da-f]{20,}$`)
+	pathToken = regexp.MustCompile(`^[A-Za-z0-9._~=-]{16,}$`)
+	// Pages whose next segment is a code even when it reads like a word.
+	pathDoor = regexp.MustCompile(`^(?i)(?:auth|magic|magic-link|reset|reset-password|invite|invitation|verify-email|confirm-email|unsubscribe|token)$`)
+)
+
+// RedactPath takes out of a path what must not be kept in statistics or
+// shown to whoever reads them: email addresses, the codes in private links
+// ([private]) and record IDs ([id]). Words, slugs, dates and numbers stay.
+func RedactPath(path string) string {
+	path = RedactEmails(path)
+	if len(path) < 17 {
+		return path
+	}
+	segs := strings.Split(path, "/")
+	for i, s := range segs {
+		d, err := url.PathUnescape(s)
+		switch {
+		case err != nil || !pathToken.MatchString(d):
+		case pathUUID.MatchString(d) || pathHex.MatchString(d) && strings.ContainsAny(d, "0123456789"):
+			segs[i] = "[id]"
+		case randomLooking(d) || i > 0 && pathDoor.MatchString(segs[i-1]) && !strings.Contains(d, "-"):
+			segs[i] = PrivateSegment
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
+// randomLooking tells a random code from words: inside its parts, small
+// letters, capitals and digits keep changing places.
+func randomLooking(s string) bool {
+	const small, capital, digit = 1, 2, 3
+	turns, prev := 0, 0
+	for _, c := range s {
+		kind := 0
+		switch {
+		case c >= 'a' && c <= 'z':
+			kind = small
+		case c >= 'A' && c <= 'Z':
+			kind = capital
+		case c >= '0' && c <= '9':
+			kind = digit
+		}
+		// A capital before small letters begins a word.
+		if prev != 0 && kind != 0 && kind != prev && !(prev == capital && kind == small) {
+			turns++
+		}
+		prev = kind
+	}
+	return turns >= 4 && turns*6 >= len(s)
+}
+
+// StripQuery drops a URL's query string and fragment, and what RedactPath
+// takes out of its path.
 func StripQuery(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -271,13 +331,15 @@ func StripQuery(raw string) string {
 		}
 		return raw
 	}
-	u.RawQuery, u.Fragment, u.RawFragment, u.User = "", "", "", nil
-	return u.String()
+	if u.Host == "" {
+		return RedactPath(u.EscapedPath())
+	}
+	return u.Scheme + "://" + u.Host + RedactPath(u.EscapedPath())
 }
 
 // ParsePage parses a full URL (or a request URI with a separate host).
-// Query strings are dropped except utm_* and ref, and email addresses in
-// the path become [email].
+// Query strings are dropped except utm_* and ref, and what is private in
+// the path goes (RedactPath).
 func ParsePage(rawURL, host string) Page {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -287,7 +349,7 @@ func ParsePage(rawURL, host string) Page {
 	if h == "" {
 		h = host
 	}
-	p := Page{Host: StripPort(strings.ToLower(h)), Path: RedactEmails(u.EscapedPath()), UTM: map[string]string{}, Valid: true}
+	p := Page{Host: StripPort(strings.ToLower(h)), Path: RedactPath(u.EscapedPath()), UTM: map[string]string{}, Valid: true}
 	if p.Path == "" {
 		p.Path = "/"
 	}

@@ -20,7 +20,7 @@ export const accessCrumbs = <Crumbs items={[{ label: "Settings", to: "/settings"
  */
 export function StateLine({ children, danger, className }: { children: ReactNode; danger?: boolean; className?: string }) {
   return (
-    <p className={cn("state-sentence mt-3 max-w-[46rem]", danger ? "text-danger" : "text-ink", className)}>
+    <p className={cn("state-sentence [:where(&)]:mt-3 max-w-[46rem]", danger ? "text-danger" : "text-ink", className)}>
       {children}
     </p>
   );

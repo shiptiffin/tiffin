@@ -95,5 +95,7 @@ visitors can still leave a message.
 
 Conversations are kept for a year after their last message, and deleted with the project
 or with `tiffin desk chat-delete ID`. Visitors are told they are saved. Questions are sent
-to the maker of the model (Anthropic or OpenAI) to be answered; IP addresses are never stored. Say so in your
+to the maker of the model (Anthropic or OpenAI) to be answered; IP addresses are never stored.
+A conversation is linked to the visit it was part of, so [journeys](https://shiptiffin.com/docs/analytics.md#journeys-and-clicks)
+show what led to it, unless the visitor asked not to be tracked. Say so in your
 privacy policy.

@@ -217,7 +217,7 @@ func vitalPath(p string) string {
 	if len(segs) > 8 {
 		segs = append(segs[:8], "…")
 	}
-	return clipString(strings.Join(segs, "/"), 200)
+	return clipString(enrich.RedactPath(strings.Join(segs, "/")), 200)
 }
 
 func clipString(s string, n int) string {

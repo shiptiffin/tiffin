@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/change"
@@ -393,6 +394,34 @@ func TestOlderStoreGetsWaiting(t *testing.T) {
 }
 
 func must[T any](v T, _ error) T { return v }
+
+// The page a private link opens is kept without its code, in older conversations too.
+func TestPagesLoseTheirCodes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desk.db")
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const secret = "/m/8T_GorHXzyWg12KwqMlIwg2kzXtg4yXtCKYMfPzDBSo"
+	c := &Chat{ID: "a", Project: "crisp", App: "web", Host: "h", Page: secret, Visit: "1f"}
+	if err := st.add(t.Context(), c, Message{At: time.Now(), Page: secret, Question: "Hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.chat(t.Context(), "a"); got.Visit != "1f" {
+		t.Fatalf("visit %q", got.Visit)
+	}
+	if _, err := st.db.Exec(`ALTER TABLE chats DROP COLUMN visit`); err != nil {
+		t.Fatal(err)
+	}
+	st.db.Close()
+	if st, err = openStore(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.db.Close()
+	if got, _ := st.chat(t.Context(), "a"); got.Page != "/m/[private]" || got.Messages[0].Page != "/m/[private]" {
+		t.Fatalf("%+v", got)
+	}
+}
 
 func TestLimitsAndFailures(t *testing.T) {
 	f := setup(t)

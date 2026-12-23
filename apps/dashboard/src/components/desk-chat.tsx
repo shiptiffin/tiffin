@@ -95,6 +95,14 @@ export function ChatPanel({ id, first, onClose, onStep }: { id: string; first?: 
               {c.host}
               {c.page === "/" ? "" : c.page}
             </a>
+            {c.visit && (
+              <>
+                {" · "}
+                <Link to="/projects/$project/analytics/journeys" params={{ project: c.project }} search={{ visit: c.visit }} className="text-ink-2 underline decoration-rule-3 underline-offset-[3px] hover:decoration-ink">
+                  See their visit
+                </Link>
+              </>
+            )}
           </p>
         )}
         {wait.isError && <ProblemNote className="mt-3" error={wait.error} />}

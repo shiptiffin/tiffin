@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shiptiffin/tiffin/internal/mod/analytics/enrich"
 	"github.com/shiptiffin/tiffin/internal/page"
 )
 
@@ -20,7 +21,7 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS chats (
 		id TEXT PRIMARY KEY, project TEXT NOT NULL, app TEXT NOT NULL, host TEXT NOT NULL, page TEXT NOT NULL,
 		started INTEGER NOT NULL, last INTEGER NOT NULL, email TEXT NOT NULL DEFAULT '', test INTEGER NOT NULL DEFAULT 0,
-		waiting INTEGER NOT NULL DEFAULT 0)`,
+		waiting INTEGER NOT NULL DEFAULT 0, visit TEXT NOT NULL DEFAULT '')`,
 	`CREATE INDEX IF NOT EXISTS chats_project ON chats(project, last DESC)`,
 	`CREATE TABLE IF NOT EXISTS messages (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, chat TEXT NOT NULL, project TEXT NOT NULL, at INTEGER NOT NULL,
@@ -49,6 +50,40 @@ func addWaiting(db *sql.DB) error {
 	return err
 }
 
+// addVisit gives a store from before v0.42 the column, and takes the codes
+// in private links out of the pages kept until then.
+func addVisit(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name = 'visit'`).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	for _, table := range []string{"chats", "messages"} {
+		rows, err := db.Query(`SELECT DISTINCT page FROM ` + table)
+		if err != nil {
+			return err
+		}
+		var pages []string
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				rows.Close()
+				return err
+			}
+			pages = append(pages, p)
+		}
+		rows.Close()
+		for _, p := range pages {
+			if q := enrich.RedactPath(p); q != p {
+				if _, err := db.Exec(`UPDATE `+table+` SET page = ? WHERE page = ?`, q, p); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	_, err := db.Exec(`ALTER TABLE chats ADD COLUMN visit TEXT NOT NULL DEFAULT ''`)
+	return err
+}
+
 type store struct{ db *sql.DB }
 
 func openStore(path string) (*store, error) {
@@ -73,6 +108,10 @@ func openStore(path string) (*store, error) {
 		}
 	}
 	if err := addWaiting(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := addVisit(db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -132,6 +171,7 @@ type Chat struct {
 	Email     string    `json:"email,omitempty" doc:"Left by the visitor to get a reply"`
 	Test      bool      `json:"test,omitempty" doc:"Asked by the owner with desk ask"`
 	Waiting   bool      `json:"waiting" doc:"The visitor left an address and nobody has written back yet"`
+	Visit     string    `json:"visit,omitempty" doc:"The visit it is part of: analytics journeys --visit shows what they did before and after. Empty when the visitor asked not to be tracked."`
 	Messages  []Message `json:"messages"`
 	Replies   []Reply   `json:"replies" doc:"What the team wrote back by email"`
 	From      string    `json:"from,omitempty" doc:"The address a reply is sent from (one conversation only)"`
@@ -167,8 +207,8 @@ func (m Message) wantsPerson() bool { return !m.Answered || m.Kind == "problem" 
 func (s *store) chat(ctx context.Context, id string) (*Chat, error) {
 	c := &Chat{ID: id, Messages: []Message{}, Replies: []Reply{}}
 	var start, last int64
-	err := s.db.QueryRowContext(ctx, `SELECT project, app, host, page, started, last, email, test, waiting FROM chats WHERE id = ?`, id).
-		Scan(&c.Project, &c.App, &c.Host, &c.Page, &start, &last, &c.Email, &c.Test, &c.Waiting)
+	err := s.db.QueryRowContext(ctx, `SELECT project, app, host, page, started, last, email, test, waiting, visit FROM chats WHERE id = ?`, id).
+		Scan(&c.Project, &c.App, &c.Host, &c.Page, &start, &last, &c.Email, &c.Test, &c.Waiting, &c.Visit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -247,9 +287,9 @@ func (s *store) add(ctx context.Context, c *Chat, m Message) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO chats(id, project, app, host, page, started, last, test) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO chats(id, project, app, host, page, started, last, test, visit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET last = excluded.last, waiting = CASE WHEN email != '' AND ? THEN 1 ELSE waiting END`,
-		c.ID, c.Project, c.App, c.Host, c.Page, m.At.UnixMilli(), m.At.UnixMilli(), c.Test, m.wantsPerson()); err != nil {
+		c.ID, c.Project, c.App, c.Host, c.Page, m.At.UnixMilli(), m.At.UnixMilli(), c.Test, c.Visit, m.wantsPerson()); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO messages(chat, project, at, page, question, reply, answered, kind, topic, test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

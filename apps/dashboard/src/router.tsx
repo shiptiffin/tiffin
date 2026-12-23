@@ -14,6 +14,7 @@ import { observeTab, type ObserveSearch } from "@/components/observe-search";
 import { analyticsSearch, type AnalyticsSearch } from "@/routes/analytics-search";
 import { boxAnalyticsSearch, type BoxPeriod } from "@/routes/box-analytics-search";
 import { deskSearch, type DeskSearch } from "@/routes/front-desk-search";
+import { journeySearch, type JourneyPeriod, type JourneySearch } from "@/routes/journeys-search";
 import { HomePage } from "@/routes/home";
 import { Page } from "@/components/page";
 import { q } from "@/api/queries";
@@ -74,7 +75,8 @@ const SearchSettingsPage = lz(() => import("@/routes/search-settings"), "SearchS
 const WebhooksSettingsPage = lz(() => import("@/routes/webhooks-settings"), "WebhooksSettingsPage");
 const FrontDeskPage = lz<{ project: string; tab: "conversations" | "topics" | "settings"; search: DeskSearch }>(() => import("@/routes/front-desk"), "FrontDeskPage");
 const BoxFrontDeskPage = lz<{ search: DeskSearch }>(() => import("@/routes/front-desk"), "BoxFrontDeskPage");
-const JourneysPage = lz<{ project: string }>(() => import("@/routes/journeys"), "JourneysPage");
+const JourneysPage = lz<{ project: string; search: JourneySearch }>(() => import("@/routes/journeys"), "JourneysPage");
+const BoxJourneysPage = lz<{ period?: JourneyPeriod }>(() => import("@/routes/box-journeys"), "BoxJourneysPage");
 const WebhooksPage = lz<{ project: string }>(() => import("@/routes/webhooks"), "WebhooksPage");
 const DomainsHomePage = lz<{ q?: string; project?: string }>(() => import("@/routes/domains-home"), "DomainsHomePage");
 const PeoplePage = lz(() => import("@/routes/settings"), "PeoplePage");
@@ -203,6 +205,15 @@ const boxAnalytics = createRoute({
   loader: () => void BoxAnalyticsPage.preload(),
   component: function BoxAnalytics() {
     return <BoxAnalyticsPage period={boxAnalytics.useSearch().period} />;
+  },
+});
+const boxJourneys = createRoute({
+  getParentRoute: () => app,
+  path: "/analytics/journeys",
+  validateSearch: (s: Record<string, unknown>) => ({ period: journeySearch(s).period }),
+  loader: () => void BoxJourneysPage.preload(),
+  component: function BoxJourneys() {
+    return <BoxJourneysPage period={boxJourneys.useSearch().period} />;
   },
 });
 const boxRoute = createRoute({ getParentRoute: () => app, path: "/settings/box", loader: () => void BoxPage.preload(), component: BoxPage });
@@ -741,10 +752,11 @@ const frontDeskSettings = createRoute({
 const journeys = createRoute({
   getParentRoute: () => app,
   path: "/projects/$project/analytics/journeys",
+  validateSearch: journeySearch,
   loader: () => void JourneysPage.preload(),
   component: function Journeys() {
     const { project: p } = journeys.useParams();
-    return <JourneysPage key={p} project={p} />;
+    return <JourneysPage key={p} project={p} search={journeys.useSearch()} />;
   },
 });
 const analytics = createRoute({
@@ -982,6 +994,7 @@ const tree = root.addChildren([
     frontDeskTopics,
     frontDeskSettings,
     journeys,
+    boxJourneys,
     protect,
     appsRoute,
     appRoute,

@@ -9,7 +9,7 @@ import { Sparkline } from "@/components/charts/sparkline";
 import { TimeSeries, type Series } from "@/components/charts/time-series";
 import { useTitle } from "@/components/favicon";
 import { InfoTip } from "@/components/info-tip";
-import { Empty, NotOnBox, Page, PageHeader, Skeleton } from "@/components/page";
+import { Empty, NotOnBox, Page, PageHeader, Skeleton, Tabs } from "@/components/page";
 import { ProblemNote } from "@/components/problem";
 import { ProjectIcon } from "@/components/project-icon";
 import { ProjectName, useProjectTitles } from "@/components/project-name";
@@ -51,7 +51,14 @@ export function BoxAnalyticsPage({ period = "7d" }: { period?: BoxPeriod }) {
 
   return (
     <Page wide>
-      <PageHeader title="Analytics" />
+      <PageHeader title="Analytics">
+        <Tabs
+          items={[
+            { to: "/analytics", label: "Traffic", exact: true },
+            { to: "/analytics/journeys", label: "Journeys" },
+          ]}
+        />
+      </PageHeader>
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <Segmented
           label="Period"

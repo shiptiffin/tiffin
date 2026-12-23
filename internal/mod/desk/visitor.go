@@ -17,7 +17,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/shiptiffin/tiffin/internal/edge"
 	"github.com/shiptiffin/tiffin/internal/llm"
+	"github.com/shiptiffin/tiffin/internal/mod/analytics/enrich"
+	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
 // What one visitor and one project may ask. The box's daily spending cap
@@ -173,6 +176,7 @@ func (m *Module) visitor(w http.ResponseWriter, r *http.Request) (c *Chat, in vi
 		in.Page = "/"
 	}
 	in.Page, _, _ = strings.Cut(in.Page, "?")
+	in.Page = enrich.RedactPath(in.Page)
 	if !m.limit.allow(clientIP(r)) {
 		reply(w, http.StatusTooManyRequests, map[string]string{"error": "That's a lot of messages. Please try again in a little while."})
 		return
@@ -191,6 +195,9 @@ func (m *Module) visitor(w http.ResponseWriter, r *http.Request) (c *Chat, in vi
 		id := make([]byte, 16)
 		_, _ = rand.Read(id)
 		c = &Chat{ID: hex.EncodeToString(id), Project: site.Project, App: site.App, Host: strings.ToLower(r.Host), Page: in.Page}
+		if v := m.p.Visits(); v != nil && !optedOut(r) {
+			c.Visit = v.CurrentVisit(r.Context(), site.Project, clientIP(r), r.UserAgent())
+		}
 	}
 	return c, in, true
 }
@@ -219,7 +226,26 @@ func (m *Module) visitorChat(w http.ResponseWriter, r *http.Request) {
 	if err := m.store.add(ctx, c, msg); err != nil {
 		m.failed(ctx, c.Project, "store", err)
 	}
+	m.note(ctx, r, c, in.Page, msg.Topic)
 	reply(w, http.StatusOK, visitorReply{c.ID, msg.Reply, msg.wantsPerson()})
+}
+
+// optedOut: the visitor's browser, or they themself, asked not to be tracked.
+func optedOut(r *http.Request) bool {
+	c, err := r.Cookie(edge.ConsentCookie)
+	return r.Header.Get("Sec-GPC") == "1" || r.Header.Get("DNT") == "1" || err == nil && c.Value == "no"
+}
+
+// note puts the question in the visit it was asked in, so a journey shows
+// what led to it and what came of the answer. What was asked stays in the
+// conversation: the visit has only what it was about.
+func (m *Module) note(ctx context.Context, r *http.Request, c *Chat, page, topic string) {
+	v := m.p.Visits()
+	if v == nil || optedOut(r) {
+		return
+	}
+	v.NoteVisit(ctx, platform.VisitNote{Project: c.Project, App: c.App, URL: "https://" + c.Host + page, IP: clientIP(r), UA: r.UserAgent(),
+		Event: "$ask", Props: map[string]any{"text": topic, "chat": c.ID}})
 }
 
 // respond answers a message, within the limits.
@@ -329,6 +355,7 @@ func (m *Module) visitorContact(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Messages = append(c.Messages, msg)
+		m.note(ctx, r, c, in.Page, msg.Topic)
 	}
 	if err := m.store.setEmail(ctx, c.ID, a.Address); err != nil {
 		m.failed(ctx, c.Project, "store", err)

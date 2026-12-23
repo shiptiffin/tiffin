@@ -202,6 +202,7 @@ func (m *Module) applyRetention(ctx context.Context) {
 	for _, pr := range projects {
 		if spec, ok := m.spec(ctx, pr); ok {
 			_, _ = m.store.Purge(ctx, pr, time.Now().AddDate(0, 0, -spec.RetentionDays))
+			_ = m.store.ForgetPeople(ctx, pr, "", time.Now().Add(-firstVisitKeep))
 		}
 	}
 }
@@ -252,6 +253,11 @@ func (m *Module) Reconcile(ctx context.Context, p *platform.Platform, project, a
 			return err
 		}
 		m.sweepSoon()
+	}
+	if set.FirstVisitCookie == manifest.FirstVisitOff {
+		if err := m.store.ForgetPeople(ctx, project, "", time.Time{}); err != nil {
+			return err
+		}
 	}
 	m.pipe.Revive(project)
 	m.vit.Revive(project)

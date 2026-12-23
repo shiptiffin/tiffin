@@ -21,13 +21,13 @@ test("settings: edits on their way show as the new value", () => {
   expect(withPending(on, [{ kind: "set", path: ["services", "analytics", "retentionDays"], from: 365, to: 90, what: "", undo: "" }]).on).toBe(true);
 });
 
-// The box's own hashes of internal/mod/analytics/privacy.go's text (2026-10-25) for these settings:
+// The box's own hashes of internal/mod/analytics/privacy.go's text (2026-12-23) for these settings:
 // the preview the dashboard shows before a change must be the text the box serves after it.
 test("privacy text: the same text as the box writes", async () => {
-  expect(await privacyHash(privacyText(OFF))).toBe("87f41909ce98");
-  expect(await privacyHash(privacyText({ on: true, campaigns: true, signups: true, cookie: "off" }))).toBe("58a5f7d7d187");
-  expect(await privacyHash(privacyText({ on: true, campaigns: true, signups: true, cookie: "outside-eu" }))).toBe("86b08784e637");
-  expect(await privacyHash(privacyText({ on: true, campaigns: false, signups: true, cookie: "ask-eu" }, true))).toBe("4865f9ede963");
+  expect(await privacyHash(privacyText(OFF))).toBe("3701aa5aea58");
+  expect(await privacyHash(privacyText({ on: true, campaigns: true, signups: true, cookie: "off" }))).toBe("1eb307c115e3");
+  expect(await privacyHash(privacyText({ on: true, campaigns: true, signups: true, cookie: "outside-eu" }))).toBe("f337ed1b69ed");
+  expect(await privacyHash(privacyText({ on: true, campaigns: false, signups: true, cookie: "ask-eu" }, true))).toBe("55d309c84a3c");
 });
 
 test("privacy text: the cookie and the opt-out link only with the cookie", () => {

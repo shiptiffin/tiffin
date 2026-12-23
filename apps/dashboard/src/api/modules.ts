@@ -110,7 +110,8 @@ export type StripeProducts = S["AnalyticsStripeProducts"];
 export type AnalyticsPaths = S["AnalyticsPaths"];
 export type Visit = S["AnalyticsVisit"];
 export type VisitStep = S["AnalyticsStep"];
-export type JourneyOutcome = Visit["outcome"];
+export type BoxJourneys = S["AnalyticsRollup"];
+export type JourneysQuery = { period?: Period; outcome?: string; who?: string; source?: string; utmCampaign?: string; entry?: string; exit?: string; page?: string };
 export type Desk = S["Desk"];
 export type DeskChange = S["DeskChange"];
 export type DeskChat = S["DeskChat"];
@@ -364,9 +365,14 @@ export const mod2 = {
   funnel: (p: string, q: AnalyticsQuery, steps: string) => request<AnalyticsFunnel>("GET", `/v1/analytics/funnel${qs({ project: p, ...q, interval: undefined, steps })}`),
   /** Where visits begin, move and end, and what they click. */
   paths: (p: string, period: Period) => request<AnalyticsPaths>("GET", `/v1/analytics/paths${qs({ project: p, period })}`),
-  /** Single visits, step by step, latest first. */
-  journeys: (p: string, period: Period, outcome?: JourneyOutcome) =>
-    request<S["Analytics-journeysResponse"]>("GET", `/v1/analytics/journeys${qs({ project: p, period, outcome, limit: 50 })}`),
+  /** Single visits, step by step, latest first, a page at a time. */
+  journeys: (p: string, q: JourneysQuery, cursor?: string, signal?: AbortSignal) =>
+    request<S["AnalyticsJourneys"]>("GET", `/v1/analytics/journeys${qs({ project: p, ...q, limit: 30, cursor })}`, undefined, signal).then((r) => ({ items: r.visits ?? [], nextCursor: r.nextCursor, total: r.total })),
+  /** One visit; null once it is no longer kept. */
+  visit: (p: string, id: string) => request<S["AnalyticsJourneys"]>("GET", `/v1/analytics/journeys${qs({ project: p, visit: id })}`).then((r) => r.visits?.[0] ?? null),
+  personVisits: (p: string, person: string) => request<S["AnalyticsJourneys"]>("GET", `/v1/analytics/journeys${qs({ project: p, person, limit: 20 })}`),
+  /** What became of every project's visits. */
+  boxJourneys: (period: "24h" | "7d" | "30d") => request<BoxJourneys>("GET", `/v1/analytics/box/journeys${qs({ period })}`),
   // front desk
   desk: (p: string) => request<Desk>("GET", `${P(p)}/desk`),
   setDesk: (p: string, c: DeskChange) => request<Desk>("PATCH", `${P(p)}/desk`, c),

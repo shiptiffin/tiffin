@@ -65,14 +65,14 @@ func TestJourneys(t *testing.T) {
 	if v := got["1"]; v.Outcome != "bounced" || v.Seconds != 4 || v.Steps[0].Scroll != 30 {
 		t.Errorf("bounce: %+v", v)
 	}
-	if v := got["2"]; v.Outcome != "converted" || v.Goal != "Signup" || v.Landing != "/" || v.Exit != "/pricing" || v.Pages != 2 || v.Seconds != 49 || len(v.Steps) != 6 {
+	if v := got["2"]; v.Outcome != "signed_up" || v.Goal != "Signup" || v.Landing != "/" || v.Exit != "/pricing" || v.Pages != 2 || v.Seconds != 49 || len(v.Steps) != 6 {
 		t.Errorf("conversion: %+v", v)
 	}
 	if v := got["3"]; v.Outcome != "left" || v.Clicks != 1 || !v.Steps[1].Rage || v.Steps[2].Kind != "error" {
 		t.Errorf("gave up: %+v", v)
 	}
 	p := b.done(10)
-	if p.Visits != 3 || p.Bounced != 1 || p.Converted != 1 {
+	if p.Visits != 3 || p.Bounced != 1 || p.SignedUp != 1 || p.Left != 1 {
 		t.Errorf("totals: %+v", p)
 	}
 	if l := p.Landings[0]; l.Page != "/" || l.Visits != 2 || l.BounceRate != 0.5 || len(l.Next) != 1 || l.Next[0] != (Target{"/pricing", 1}) {
@@ -191,6 +191,8 @@ func TestAPagesOwnEventsAreNotActs(t *testing.T) {
 		return Event{TS: at.Add(time.Duration(sec) * time.Second), Session: 1, Kind: kind, Name: name, Path: "/"}
 	}
 	open := ev(0, "pageview", "pageview")
+	next := ev(30, "pageview", "pageview")
+	next.Path = "/next"
 	for name, c := range map[string]struct {
 		evs     []Event
 		outcome string
@@ -199,8 +201,8 @@ func TestAPagesOwnEventsAreNotActs(t *testing.T) {
 		"read and left":     {[]Event{open, ev(1, "event", "funnel_landing"), ev(20, "event", "offer_seen"), ev(60, kindAuto, "$leave")}, "bounced", true},
 		"scraper":           {[]Event{open, ev(1, "event", "study_start")}, "bounced", false},
 		"did something":     {[]Event{open, ev(1, "event", "funnel_landing"), ev(12, "event", "calculated")}, "left", true},
-		"bought at once":    {[]Event{open, ev(1, "event", "Purchase")}, "converted", true},
-		"soon on a 2nd one": {[]Event{open, ev(30, "pageview", "pageview"), ev(31, "event", "study_start")}, "left", false},
+		"bought at once":    {[]Event{open, ev(1, "event", "Purchase")}, "bought", true},
+		"soon on a 2nd one": {[]Event{open, next, ev(31, "event", "study_start")}, "left", false},
 	} {
 		if v := buildVisit(c.evs, ""); v.Outcome != c.outcome || v.seen != c.seen {
 			t.Errorf("%s: %s, seen %t", name, v.Outcome, v.seen)

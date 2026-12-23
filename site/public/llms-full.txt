@@ -6617,7 +6617,9 @@ visitors can still leave a message.
 
 Conversations are kept for a year after their last message, and deleted with the project
 or with `tiffin desk chat-delete ID`. Visitors are told they are saved. Questions are sent
-to the maker of the model (Anthropic or OpenAI) to be answered; IP addresses are never stored. Say so in your
+to the maker of the model (Anthropic or OpenAI) to be answered; IP addresses are never stored.
+A conversation is linked to the visit it was part of, so [journeys](https://shiptiffin.com/docs/analytics.md#journeys-and-clicks)
+show what led to it, unless the visitor asked not to be tracked. Say so in your
 privacy policy.
 
 ---
@@ -6916,18 +6918,37 @@ are recorded without any code or deploy:
 ```sh
 tiffin analytics paths --project shop --period 7d       # landing pages, exits, clicks, forms, sources
 tiffin analytics journeys --project shop --outcome bounced   # single visits, step by step
+tiffin analytics journeys --project shop --who customers     # people who had bought before
+tiffin analytics box-journeys                                # every project, a line each
 ```
 
-`paths` adds the visits up: for each landing page how many bounced, how long it was read,
-how far down it was seen and where people went next; the pages visits end on; the buttons
+`paths` adds the visits up: how far they got and whether they were by new or returning
+people; the same for each landing page, source and campaign; how long pages were read, how
+far down they were seen and where people went next; the pages visits end on; the buttons
 and links clicked, with those clicked again and again because nothing happened; and forms
-begun against forms sent. `journeys` follows single visits from page to page. Both take the
-same filters as the overview, and are under **Analytics › Journeys** in the dashboard.
+begun against forms sent. `journeys` follows single visits from page to page, with the
+details of custom events (which plan, which exam) and questions to the
+[front desk](https://shiptiffin.com/docs/front-desk.md). Both take the same filters as the overview. In the dashboard
+they are under **Analytics › Journeys**, and every project's together under **Journeys**.
 
-- A visit **bounced** when it saw one page and did nothing on it. Events a page sends by
-  itself don't count as doing something: those in its first three seconds, and names such as
-  `offer_seen` or `pricing_view`. It **converted** when it
-  reached a `Signup`, `Purchase` or similar event, or the end of the project's funnel.
+Each visit counts once, at the furthest it got:
+
+| Outcome | Means |
+|---|---|
+| `bounced` | Saw one page and did nothing on it |
+| `left` | Looked around and left |
+| `goal` | Reached the last step of the project's funnel |
+| `signed_up` | Sent a `Signup`, `Subscribe`, `Lead` or similar event |
+| `bought` | Sent a `Purchase` or similar event, or Stripe reported its checkout paid |
+
+- Events a page sends by itself don't count as doing something: those in its first three
+  seconds, and names such as `offer_seen` or `pricing_view`. Loading a page again is
+  still one page.
+- Journeys and [marketing attribution](#marketing-attribution) read the same visits.
+  Attribution says which source, ad or link brought each buyer; journeys say what they did
+  on the way. With the [first-visit cookie](#the-first-visit-cookie) a visit also shows
+  whether its visitor had been here, signed up or bought before. Without it, or for
+  visitors in the EU, EEA and UK, visits on different days stay unlinked.
 - Only visits where a browser said what happened are in them. One that loaded pages and said
   nothing is counted apart, as `silent`: mostly scrapers that call themselves Chrome, with
   the few people who asked not to be tracked. The overview still counts it.
@@ -7175,6 +7196,9 @@ the first visit for 90 days:
 
 - Never with Global Privacy Control. `/_tiffin/opt-out` on every host of the app stops it
   and deletes what it remembered; the privacy text links it.
+- It also tells [journeys](#journeys-and-clicks) which visits are one person's: whether they
+  had been here before, and signed up or bought. Opting out unlinks them, turning the
+  cookie off unlinks everyone, and after 90 days visits are unlinked by themselves.
 - Turning it on needs a person, like attribution itself.
 
 ## Web Vitals
@@ -7412,13 +7436,13 @@ their name and the properties the site's own code sends. Visitors are told apart
 by a code computed from the site, the visitor's IP address and browser string,
 and a secret that changes every day; the code can't be turned back into either,
 and each day's secret is deleted within 48 hours, so visits on different days
-can't be linked, even by us.
+can't be linked, even by us, unless the [first-visit cookie](#the-first-visit-cookie) is on.
 
-**What is not collected.** No cookies, and nothing else is stored on or read
-back from the visitor's device. No IP addresses or browser strings are stored.
+**What is not collected.** Unless you turn the first-visit cookie on, no cookies, and
+nothing else is stored on or read back from the visitor's device. No IP addresses or browser strings are stored.
 No location finer than the country. No names, email addresses or account IDs
-(email addresses in page addresses are replaced with `[email]`; links followed
-out of the site are kept without their query string or fragment). No tracking
+(in page addresses, email addresses become `[email]`, IDs `[id]` and codes in private
+links `[private]`; links followed out of the site are kept without their query string or fragment). No tracking
 across sites: the same person on two sites is two unrelated visitors. Bots are
 not counted, and neither is anyone whose browser sends Global Privacy Control.
 

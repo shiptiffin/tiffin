@@ -90,6 +90,10 @@ func openAttrStore(path string) (*attrStore, error) {
 			return nil, err
 		}
 	}
+	if err := redactLandings(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &attrStore{db: db}, nil
 }
 
@@ -225,7 +229,9 @@ const (
 func (s *attrStore) purge(ctx context.Context, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM checkouts WHERE at < ?`, now.Add(-checkoutKeep).UnixMilli()); err != nil {
+	// A paid checkout stays with its payment: it says which visit bought.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM checkouts WHERE at < ? AND NOT EXISTS
+		(SELECT 1 FROM payments p WHERE p.project = checkouts.project AND p.checkout = checkouts.checkout_id)`, now.Add(-checkoutKeep).UnixMilli()); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM first_visits WHERE at < ?`, now.Add(-firstVisitKeep).UnixMilli())

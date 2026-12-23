@@ -153,7 +153,7 @@ func TestPrivacyText(t *testing.T) {
 		t.Fatalf("basic text:\n%s", basic)
 	}
 	full := privacyText(Settings{Attribution: true, Campaigns: true, Signups: true, FirstVisitCookie: "ask-eu"}, true)
-	for _, want := range []string{"utm_source", "saved with your account", "when you pay", "Article 6(1)(f)", "tiffin_first_visit", "unless they agree", "/_tiffin/opt-out"} {
+	for _, want := range []string{"utm_source", "saved with your account", "when you pay", "Article 6(1)(f)", "tiffin_first_visit", "been here before", "without the cookie described below", "unless they agree", "/_tiffin/opt-out"} {
 		if !strings.Contains(full, want) {
 			t.Errorf("full text lacks %q:\n%s", want, full)
 		}

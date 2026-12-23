@@ -97,6 +97,8 @@ func (m *Module) choose(w http.ResponseWriter, r *http.Request, choice string) {
 			m.attr.mu.Lock()
 			_, _ = m.attr.db.ExecContext(r.Context(), `DELETE FROM first_visits WHERE project = ? AND id = ?`, site.Project, c.Value)
 			m.attr.mu.Unlock()
+			_ = m.pipe.Flush(r.Context())
+			_ = m.store.ForgetPeople(r.Context(), site.Project, c.Value, time.Time{})
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: edge.FirstVisitCookie, Value: "", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
@@ -123,10 +125,10 @@ func (m *Module) optOut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host := html.EscapeString(strings.Split(r.Host, ":")[0])
-	body := `<p>This site can remember, for 90 days, which site first sent you here, with a cookie that holds a random code and nothing else.</p>
+	body := `<p>This site can remember, for 90 days, which site first sent you here and that you have been here before, with a cookie that holds a random code and nothing else.</p>
 <form method="post"><button type="submit">Don't remember me</button></form>`
 	if done {
-		body = `<p><strong>Done.</strong> ` + host + ` won't remember your first visit, and what it had remembered is deleted. This choice is kept in a cookie for a year; clearing your cookies undoes it.</p>`
+		body = `<p><strong>Done.</strong> ` + host + ` won't remember you, and what it had remembered is deleted. This choice is kept in a cookie for a year; clearing your cookies undoes it.</p>`
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = io.WriteString(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Visit tracking on `+host+`</title>

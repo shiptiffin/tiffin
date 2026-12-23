@@ -9,12 +9,15 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/shiptiffin/tiffin/internal/api"
+	"github.com/shiptiffin/tiffin/internal/mod/analytics/enrich"
 	"github.com/shiptiffin/tiffin/internal/mod/observe"
+	"github.com/shiptiffin/tiffin/internal/page"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
@@ -39,6 +42,9 @@ var journeyJS []byte
 
 // autoEvents are the events the journey script sends.
 var autoEvents = map[string]bool{"$click": true, "$leave": true, "$form_start": true, "$form_submit": true, "$form_invalid": true, "$error": true}
+
+// askedEvent is a question to the front desk (NoteVisit). Browsers can't send it.
+const askedEvent = "$ask"
 
 func init() {
 	appPaths = append(appPaths, SiteScriptPath, SiteBeacon)
@@ -95,19 +101,22 @@ func (m *Module) browserError(ctx context.Context, h Hit) {
 	}
 	ag := m.pipe.Agents.Parse(h.UA)
 	m.p.Report(ctx, platform.Problem{Project: h.Project, App: h.App, Source: "browser", Title: clip(msg, 300), Where: observe.RoutePattern(u.Path),
-		Detail: clip(str("stack"), 2000), Tags: map[string]string{"page": u.Path, "browser": ag.Browser, "os": ag.OS, "file": clip(str("file"), 200)}})
+		Detail: clip(str("stack"), 2000), Tags: map[string]string{"page": enrich.RedactPath(u.Path), "browser": ag.Browser, "os": ag.OS, "file": clip(str("file"), 200)}})
 }
 
 // ---- reading journeys back ----
 
 // Visit is one visit from its first page to its last.
 type Visit struct {
-	ID        string    `json:"id" doc:"The visit's ID. Visits on different days can't be linked to one person."`
+	ID        string    `json:"id" doc:"The visit's ID"`
+	Person    string    `json:"person,omitempty" doc:"The same on every visit from one browser, for 90 days. Empty when the visitor isn't remembered: no first-visit cookie on this project, or a visitor in the EU, EEA or UK."`
+	Before    *Before   `json:"before,omitempty" doc:"What this person did on the site before; absent on a first visit and when they aren't remembered"`
 	App       string    `json:"app"`
 	StartedAt time.Time `json:"startedAt"`
 	Seconds   int64     `json:"seconds" doc:"Time spent with the site in view"`
 	Source    string    `json:"source,omitempty" doc:"Where the visit came from; empty for direct"`
-	Campaign  string    `json:"campaign,omitempty"`
+	Medium    string    `json:"medium,omitempty" doc:"The link's utm_medium"`
+	Campaign  string    `json:"campaign,omitempty" doc:"The ad or link's utm_campaign"`
 	Country   string    `json:"country,omitempty"`
 	Device    string    `json:"device,omitempty"`
 	Browser   string    `json:"browser,omitempty"`
@@ -115,30 +124,45 @@ type Visit struct {
 	Exit      string    `json:"exit" doc:"Last page"`
 	Pages     int       `json:"pages"`
 	Clicks    int       `json:"clicks"`
-	Outcome   string    `json:"outcome" enum:"bounced,left,converted" doc:"bounced: one page and nothing done on it. converted: it reached a sign-up or purchase event, or the end of the project's funnel. left: everything else."`
-	Goal      string    `json:"goal,omitempty" doc:"The event that converted it"`
+	Outcome   string    `json:"outcome" enum:"bounced,left,goal,signed_up,bought" doc:"The furthest it got. bounced: one page and nothing done on it. left: looked around. goal: reached the end of the project's funnel. signed_up: made an account, subscribed or left their details. bought: paid."`
+	Goal      string    `json:"goal,omitempty" doc:"The event or page that got it there"`
+	Paid      int64     `json:"paid,omitempty" doc:"What it paid, in the currency's smallest unit, when Stripe is connected"`
+	Currency  string    `json:"currency,omitempty"`
+	Asked     int       `json:"asked,omitempty" doc:"Questions to the front desk"`
 	Steps     []Step    `json:"steps,omitempty" doc:"In order; at most 100"`
 	// seen: a browser said what happened on a page. A scraper that calls
 	// itself Chrome loads pages and says nothing.
-	seen bool
+	seen    bool
+	session int64
 }
 
 // Step is one thing a visit did.
 type Step struct {
 	At      int64  `json:"at" doc:"Seconds since the visit began"`
-	Kind    string `json:"kind" enum:"page,click,form_start,form_submit,form_invalid,error,event"`
+	Kind    string `json:"kind" enum:"page,click,form_start,form_submit,form_invalid,error,event,question"`
 	Page    string `json:"page"`
-	Text    string `json:"text,omitempty" doc:"The button or link's words, the form's name, the error or the event's name"`
+	Text    string `json:"text,omitempty" doc:"The button or link's words, the form's name, the error, the event's name or what was asked about"`
 	To      string `json:"to,omitempty" doc:"Where a clicked link goes"`
 	Rage    bool   `json:"rage,omitempty" doc:"Clicked four times within a second each: it did not do what they expected"`
 	Seconds int64  `json:"seconds,omitempty" doc:"How long the page was in view"`
 	Scroll  int64  `json:"scroll,omitempty" doc:"How far down it was seen, percent"`
+	Loads   int    `json:"loads,omitempty" doc:"Times the page was loaded, when more than once in a row"`
+	Field   string `json:"field,omitempty" doc:"The field a form was begun with"`
+	Shown   bool   `json:"shown,omitempty" doc:"The page sent this event by itself: something appeared, the visitor did nothing"`
+	Chat    string `json:"chat,omitempty" doc:"The front desk conversation the question is in (desk chat)"`
+	// Props are the event's own details: which plan, which exam.
+	Props map[string]any `json:"props,omitempty" doc:"What the site said about the event, such as the plan or exam chosen"`
 }
 
 const maxVisitSteps = 100
 
-// goalNames are events that mean a visit did what the site is for.
-var goalNames = regexp.MustCompile(`(?i)^(?:purchase|purchased|paid|payment|order|subscribe|subscribed|sign[ _-]?up|signed[ _-]?up|account[ _-]?created|checkout[ _-]?(?:complete|completed|success)|lead)$`)
+// boughtNames and signedUpNames are events that mean a visit paid, or left
+// its details. Everything else a site counts is a goal only at the end of
+// its funnel.
+var (
+	boughtNames   = regexp.MustCompile(`(?i)^(?:purchased?|paid|payment|order(?:ed)?|order[ _-]?(?:paid|complete|completed)|checkout[ _-]?(?:complete|completed|success)|subscription[ _-]?started)$`)
+	signedUpNames = regexp.MustCompile(`(?i)^(?:subscribed?|sign(?:ed)?[ _-]?up|account[ _-]?created|lead)$`)
+)
 
 // shownNames are events a page sends when something is shown, not done.
 var shownNames = regexp.MustCompile(`(?i)(?:^|[ _-])(?:seen|views?|viewed|shown|loaded|landing|landed|impressions?)$`)
@@ -154,7 +178,7 @@ func (s *sqliteStore) EachVisit(ctx context.Context, q Query, goal string, fn fu
 	if err != nil {
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT ts, app, kind, name, path, ref_source, utm_campaign, country, device, browser, session, props
+	rows, err := s.db.QueryContext(ctx, `SELECT ts, app, kind, name, path, ref_source, utm_medium, utm_campaign, country, device, browser, session, props
 		FROM events WHERE `+where+` AND session != 0 ORDER BY app, session, ts, id`, args...)
 	if err != nil {
 		return err
@@ -170,7 +194,7 @@ func (s *sqliteStore) EachVisit(ctx context.Context, q Query, goal string, fn fu
 	for rows.Next() {
 		var e Event
 		var ts int64
-		if err := rows.Scan(&ts, &e.App, &e.Kind, &e.Name, &e.Path, &e.RefSource, &e.UTMCamp, &e.Country, &e.Device, &e.Browser, &e.Session, &e.Props); err != nil {
+		if err := rows.Scan(&ts, &e.App, &e.Kind, &e.Name, &e.Path, &e.RefSource, &e.UTMMedium, &e.UTMCamp, &e.Country, &e.Device, &e.Browser, &e.Session, &e.Props); err != nil {
 			return err
 		}
 		e.TS = time.UnixMilli(ts).UTC()
@@ -203,10 +227,12 @@ func buildVisit(evs []Event, goal string) *Visit {
 	}
 	f := &evs[first]
 	start := evs[0].TS
-	v := &Visit{ID: fmt.Sprintf("%x", f.Session), App: f.App, StartedAt: start, Source: f.RefSource, Campaign: f.UTMCamp, Country: f.Country,
+	v := &Visit{ID: fmt.Sprintf("%x", f.Session), session: f.Session, App: f.App, StartedAt: start, Source: f.RefSource, Medium: f.UTMMedium, Campaign: f.UTMCamp, Country: f.Country,
 		Device: f.Device, Browser: f.Browser, Landing: f.Path, Exit: f.Path, Outcome: "left"}
 	did := false
 	opened := f.TS
+	var on, readBefore int64 = -1, 0 // the page step the visit is on; seconds read before it was loaded again
+	rank := map[string]int{"left": 0, "goal": 1, "signed_up": 2, "bought": 3}
 	lastPage := map[string]int{} // path -> its last page step
 	step := func(s Step) {
 		if len(v.Steps) < maxVisitSteps {
@@ -217,9 +243,9 @@ func buildVisit(evs []Event, goal string) *Visit {
 		e := &evs[i]
 		at := int64(e.TS.Sub(start).Seconds())
 		var p struct {
-			Text, To, Form, Message, Field string
-			Seconds, Scroll                float64
-			Rage                           bool
+			Text, To, Form, Message, Field, Chat string
+			Seconds, Scroll                      float64
+			Rage                                 bool
 		}
 		if e.Kind == kindAuto && e.Props != "" {
 			_ = json.Unmarshal([]byte(e.Props), &p)
@@ -228,23 +254,35 @@ func buildVisit(evs []Event, goal string) *Visit {
 		if e.Kind == kindAuto || e.Kind == "event" && later {
 			v.seen = true
 		}
-		reached := ""
+		outcome := ""
 		switch {
 		case e.Kind == "pageview":
-			v.Pages++
 			opened = e.TS
+			if on >= 0 && v.Exit == e.Path {
+				// Loaded again: still the page they were on.
+				p := &v.Steps[on]
+				p.Loads, readBefore = max(p.Loads, 1)+1, p.Seconds
+				break
+			}
+			v.Pages++
 			v.Exit = e.Path
+			on, readBefore = -1, 0
 			if len(v.Steps) < maxVisitSteps {
+				on = int64(len(v.Steps))
 				lastPage[e.Path] = len(v.Steps)
 			}
 			step(Step{At: at, Kind: "page", Page: e.Path})
 			if goal == "page:"+e.Path {
-				reached = goal
+				outcome = "goal"
 			}
 		case e.Kind == kindAuto && e.Name == "$leave":
 			// Sent again when a page is left again: the last one counts.
 			if j, ok := lastPage[e.Path]; ok {
-				if n := int64(p.Seconds); n > v.Steps[j].Seconds {
+				n := int64(p.Seconds)
+				if int64(j) == on {
+					n += readBefore
+				}
+				if n > v.Steps[j].Seconds {
 					v.Steps[j].Seconds = min(n, 24*3600)
 				}
 				v.Steps[j].Scroll = max(v.Steps[j].Scroll, int64(p.Scroll))
@@ -257,16 +295,37 @@ func buildVisit(evs []Event, goal string) *Visit {
 			step(Step{At: at, Kind: "error", Page: e.Path, Text: p.Message})
 		case e.Kind == kindAuto && strings.HasPrefix(e.Name, "$form_"):
 			did = true
-			step(Step{At: at, Kind: e.Name[1:], Page: e.Path, Text: p.Form})
+			step(Step{At: at, Kind: e.Name[1:], Page: e.Path, Text: p.Form, Field: p.Field})
+		case e.Kind == kindAuto && e.Name == askedEvent:
+			v.Asked++
+			did = true
+			step(Step{At: at, Kind: "question", Page: e.Path, Text: p.Text, Chat: p.Chat})
 		case e.Kind == "event":
-			did = did || later && !shownNames.MatchString(e.Name)
-			step(Step{At: at, Kind: "event", Page: e.Path, Text: e.Name})
-			if e.Name == goal || goalNames.MatchString(e.Name) {
-				reached = e.Name
+			shown := !later || shownNames.MatchString(e.Name)
+			st := Step{At: at, Kind: "event", Page: e.Path, Text: e.Name}
+			if e.Props != "" {
+				_ = json.Unmarshal([]byte(e.Props), &st.Props)
 			}
+			switch {
+			case boughtNames.MatchString(e.Name):
+				outcome = "bought"
+			case signedUpNames.MatchString(e.Name):
+				outcome = "signed_up"
+			case e.Name == goal:
+				outcome = "goal"
+			}
+			st.Shown = shown && outcome == ""
+			did = did || !shown
+			step(st)
 		}
-		if reached != "" {
-			v.Outcome, v.Goal, v.seen = "converted", reached, true
+		if outcome != "" {
+			v.seen = true
+			if v.Goal == "" || rank[outcome] > rank[v.Outcome] {
+				v.Outcome, v.Goal = outcome, e.Name
+				if e.Kind == "pageview" {
+					v.Goal = goal
+				}
+			}
 		}
 	}
 	for _, s := range v.Steps {
@@ -283,27 +342,77 @@ func buildVisit(evs []Event, goal string) *Visit {
 
 // Paths is how visits move through a site, added up.
 type Paths struct {
-	Project   string        `json:"project"`
-	From      time.Time     `json:"from"`
-	To        time.Time     `json:"to"`
-	Visits    int64         `json:"visits" doc:"Visits where a browser said what happened"`
-	Silent    int64         `json:"silent" doc:"Left out of everything here: visits that loaded pages and said nothing. Mostly scrapers, with the few people who asked not to be tracked"`
-	Bounced   int64         `json:"bounced" doc:"One page and nothing done on it"`
-	Converted int64         `json:"converted" doc:"Reached a sign-up or purchase event, or the end of the project's funnel"`
+	Project string    `json:"project"`
+	From    time.Time `json:"from"`
+	To      time.Time `json:"to"`
+	Visits  int64     `json:"visits" doc:"Visits where a browser said what happened"`
+	Silent  int64     `json:"silent" doc:"Left out of everything here: visits that loaded pages and said nothing. Mostly scrapers, with the few people who asked not to be tracked"`
+	Outcomes
+	GoalName  string        `json:"goalName,omitempty" doc:"What counts as the goal: the last step of the project's funnel, page:/path or an event"`
+	Seconds   int64         `json:"seconds" doc:"Median seconds a visit had the site in view, of the visits that measured it"`
+	Asked     int64         `json:"asked" doc:"Visits that asked the front desk something"`
+	People    PeopleCount   `json:"people" doc:"Who the visits were by"`
 	Landings  []LandingPage `json:"landings" doc:"The pages visits began on, busiest first"`
 	Exits     []ExitPage    `json:"exits" doc:"The pages visits ended on, most exits first"`
 	Moves     []Move        `json:"moves" doc:"From one page to the next, most taken first"`
 	Clicks    []ClickCount  `json:"clicks" doc:"What was clicked, most visits first"`
 	Forms     []FormCount   `json:"forms" doc:"Forms begun and sent"`
 	Sources   []SourceCount `json:"sources" doc:"What became of the visits from each source"`
+	Campaigns []SourceCount `json:"campaigns" doc:"The same for each ad or tagged link (utm_campaign)"`
+	secs      []int64
+}
+
+// Outcomes is how many visits got how far, each counted once at the furthest.
+type Outcomes struct {
+	Bounced  int64 `json:"bounced" doc:"One page and nothing done on it"`
+	Left     int64 `json:"left" doc:"Looked around and left"`
+	Goal     int64 `json:"goal" doc:"Reached the end of the project's funnel and went no further"`
+	SignedUp int64 `json:"signedUp" doc:"Made an account, subscribed or left their details"`
+	Bought   int64 `json:"bought" doc:"Paid"`
+}
+
+func (o *Outcomes) count(outcome string) {
+	switch outcome {
+	case "bounced":
+		o.Bounced++
+	case "goal":
+		o.Goal++
+	case "signed_up":
+		o.SignedUp++
+	case "bought":
+		o.Bought++
+	default:
+		o.Left++
+	}
+}
+
+// PeopleCount is who a range's visits were by.
+type PeopleCount struct {
+	New       int64 `json:"new" doc:"Visits by someone who had not been here"`
+	Returning int64 `json:"returning" doc:"Visits by someone who had, customers included"`
+	Customers int64 `json:"customers" doc:"Visits by someone who had bought before"`
+	Unknown   int64 `json:"unknown" doc:"Visits by people who aren't remembered: no first-visit cookie"`
+}
+
+func (c *PeopleCount) count(v *Visit) {
+	switch {
+	case v.Person == "":
+		c.Unknown++
+	case v.Before == nil:
+		c.New++
+	default:
+		c.Returning++
+		if v.Before.Bought {
+			c.Customers++
+		}
+	}
 }
 
 // LandingPage is what became of the visits that began on a page.
 type LandingPage struct {
-	Page       string   `json:"page"`
-	Visits     int64    `json:"visits"`
-	Bounced    int64    `json:"bounced"`
-	Converted  int64    `json:"converted"`
+	Page   string `json:"page"`
+	Visits int64  `json:"visits"`
+	Outcomes
 	BounceRate float64  `json:"bounceRate" doc:"0 to 1"`
 	Seconds    int64    `json:"seconds" doc:"Median seconds the page was in view, of the visits that measured it"`
 	Scroll     int64    `json:"scroll" doc:"Median depth it was seen to, percent"`
@@ -353,10 +462,10 @@ type FormCount struct {
 
 // SourceCount is a source of visits and what became of them.
 type SourceCount struct {
-	Source    string `json:"source" doc:"direct when unknown"`
-	Visits    int64  `json:"visits"`
-	Bounced   int64  `json:"bounced"`
-	Converted int64  `json:"converted"`
+	Source   string `json:"source" doc:"direct when unknown"`
+	Campaign string `json:"campaign,omitempty"`
+	Visits   int64  `json:"visits"`
+	Outcomes
 }
 
 type pathsBuilder struct {
@@ -367,6 +476,7 @@ type pathsBuilder struct {
 	clicks   map[[3]string]*ClickCount
 	forms    map[[2]string]*FormCount
 	sources  map[string]*SourceCount
+	ads      map[[2]string]*SourceCount
 }
 
 func entry[K comparable, V any](m map[K]*V, k K, v V) *V {
@@ -379,7 +489,7 @@ func entry[K comparable, V any](m map[K]*V, k K, v V) *V {
 
 func newPathsBuilder() *pathsBuilder {
 	return &pathsBuilder{landings: map[string]*LandingPage{}, exits: map[string]*ExitPage{}, moves: map[[2]string]int64{},
-		clicks: map[[3]string]*ClickCount{}, forms: map[[2]string]*FormCount{}, sources: map[string]*SourceCount{}}
+		clicks: map[[3]string]*ClickCount{}, forms: map[[2]string]*FormCount{}, sources: map[string]*SourceCount{}, ads: map[[2]string]*SourceCount{}}
 }
 
 func (b *pathsBuilder) add(v *Visit) {
@@ -392,15 +502,20 @@ func (b *pathsBuilder) add(v *Visit) {
 	b.out.Visits++
 	l.Visits++
 	s.Visits++
-	switch v.Outcome {
-	case "bounced":
-		b.out.Bounced++
-		l.Bounced++
-		s.Bounced++
-	case "converted":
-		b.out.Converted++
-		l.Converted++
-		s.Converted++
+	b.out.Outcomes.count(v.Outcome)
+	l.Outcomes.count(v.Outcome)
+	s.Outcomes.count(v.Outcome)
+	if v.Campaign != "" {
+		ad := entry(b.ads, [2]string{src, v.Campaign}, SourceCount{Source: src, Campaign: v.Campaign})
+		ad.Visits++
+		ad.Outcomes.count(v.Outcome)
+	}
+	b.out.People.count(v)
+	if v.Asked > 0 {
+		b.out.Asked++
+	}
+	if v.Seconds > 0 {
+		b.out.secs = append(b.out.secs, v.Seconds)
 	}
 	entry(b.exits, v.Exit, ExitPage{Page: v.Exit}).Exits++
 	seen := map[string]bool{} // once per visit
@@ -493,6 +608,8 @@ func (b *pathsBuilder) done(limit int) *Paths {
 		moves[k] = &Move{k[0], k[1], n}
 	}
 	o := &b.out
+	o.Seconds = median(o.secs)
+	o.Campaigns = top(b.ads, limit, func(s *SourceCount) int64 { return s.Visits }, func(s *SourceCount) string { return s.Source + s.Campaign })
 	o.Landings = top(b.landings, limit, func(l *LandingPage) int64 { return l.Visits }, func(l *LandingPage) string { return l.Page })
 	o.Exits = top(b.exits, limit, func(e *ExitPage) int64 { return e.Exits }, func(e *ExitPage) string { return e.Page })
 	o.Moves = top(moves, limit, func(m *Move) int64 { return m.Visits }, func(m *Move) string { return m.From + m.To })
@@ -527,11 +644,20 @@ func (m *Module) visits(ctx context.Context, in *JourneyQuery, fn func(*Visit)) 
 	if err = m.pipe.Flush(ctx); err != nil {
 		return
 	}
-	goal := ""
-	if spec, ok := m.spec(ctx, in.Project); ok && spec.Funnel != nil && len(spec.Funnel.Steps) > 0 {
-		goal = spec.Funnel.Steps[len(spec.Funnel.Steps)-1]
+	f := in.filters()
+	direct := f.Source == "direct" // how paths lists visits without a source
+	if direct {
+		f.Source = ""
 	}
-	err = m.store.EachVisit(ctx, Query{Project: in.Project, App: in.App, From: from, To: to, Filters: in.filters()}, goal, func(v *Visit) {
+	known, err := m.memory(ctx, in.Project)
+	if err != nil {
+		return
+	}
+	err = m.store.EachVisit(ctx, Query{Project: in.Project, App: in.App, From: from, To: to, Filters: f}, m.goal(ctx, in.Project), func(v *Visit) {
+		if direct && v.Source != "" {
+			return
+		}
+		known.add(v, v.session)
 		if v.seen {
 			fn(v)
 		} else {
@@ -541,68 +667,113 @@ func (m *Module) visits(ctx context.Context, in *JourneyQuery, fn func(*Visit)) 
 	return
 }
 
+// goal is what the project's funnel ends with: page:/path, an event or "".
+func (m *Module) goal(ctx context.Context, project string) string {
+	if spec, ok := m.spec(ctx, project); ok && spec.Funnel != nil && len(spec.Funnel.Steps) > 0 {
+		return spec.Funnel.Steps[len(spec.Funnel.Steps)-1]
+	}
+	return ""
+}
+
+// Journeys is one page of visits.
+type Journeys struct {
+	Project    string    `json:"project"`
+	From       time.Time `json:"from"`
+	To         time.Time `json:"to"`
+	Total      int       `json:"total" doc:"Visits that match, on every page"`
+	Silent     int64     `json:"silent" doc:"Visits left out because the browser said nothing: mostly scrapers"`
+	Visits     []*Visit  `json:"visits" nullable:"false"`
+	NextCursor string    `json:"nextCursor,omitempty" doc:"Set when more follow: pass it as cursor"`
+}
+
+func laterVisit(a, b *Visit) bool {
+	x, y := a.StartedAt.UnixMilli(), b.StartedAt.UnixMilli()
+	return x > y || x == y && a.ID > b.ID
+}
+
+func isWho(v *Visit, who string) bool {
+	switch who {
+	case "new":
+		return v.Person != "" && v.Before == nil
+	case "returning":
+		return v.Before != nil
+	case "customers":
+		return v.Before != nil && v.Before.Bought
+	}
+	return true
+}
+
 func (m *Module) registerJourneyAPI(a huma.API) {
 	huma.Register(a, api.Untrusted(api.Op("analytics-journeys", http.MethodGet, "/v1/analytics/journeys", "analytics journeys", api.RiskRead,
 		"Follow single visits from page to page",
-		"The latest visits, each from where it came from to where it ended: pages in order with the time in view and how far down each was seen, "+
-			"clicks with the words clicked, forms begun and sent, errors in the browser and custom events, and whether it bounced, left or converted. "+
+		"Visits, latest first and a page at a time, each from where it came from to where it ended: pages in order with the time in view and how far down each was seen, "+
+			"clicks with the words clicked, forms begun and sent, errors in the browser, questions to the front desk, and custom events with their details; how far it got (outcome); "+
+			"and, when the visitor is remembered, what they did here before (before) and their other visits (person). "+
 			"Visits whose browser said nothing (mostly scrapers) are left out and counted in silent. "+
-			"Filter like analytics overview, or by outcome. For the totals read analytics paths."+untrusted, "analytics")),
+			"Filter like analytics overview, by outcome, or by who. For the totals read analytics paths."+untrusted, "analytics")),
 		api.Wrap(func(ctx context.Context, in *struct {
 			JourneyQuery
-			Outcome string `query:"outcome" enum:"bounced,left,converted" doc:"Only visits that ended this way"`
-			Limit   int    `query:"limit" minimum:"1" maximum:"200" default:"20" doc:"Visits to return, latest first"`
-		}) (*struct {
-			Body struct {
-				Project string    `json:"project"`
-				From    time.Time `json:"from"`
-				To      time.Time `json:"to"`
-				Total   int       `json:"total" doc:"Visits that match"`
-				Silent  int64     `json:"silent" doc:"Visits left out because the browser said nothing: mostly scrapers"`
-				Visits  []*Visit  `json:"visits"`
-			}
-		}, error) {
+			Outcome string `query:"outcome" enum:"bounced,left,goal,signed_up,bought" doc:"Only visits that got this far and no further"`
+			Who     string `query:"who" enum:"new,returning,customers" doc:"Only visits by people who had not been here, who had, or who had bought before"`
+			Person  string `query:"person" maxLength:"64" doc:"Only this person's visits (person of another visit)"`
+			Visit   string `query:"visit" maxLength:"32" doc:"Only this visit"`
+			Limit   int    `query:"limit" minimum:"1" maximum:"200" default:"20" doc:"Visits per page, latest first"`
+			Cursor  string `query:"cursor" maxLength:"512" doc:"nextCursor of the page before, with the same filters"`
+		}) (*struct{ Body *Journeys }, error) {
 			limit := in.Limit
 			if limit <= 0 {
 				limit = 20
 			}
-			total := 0
-			keep := []*Visit{}
-			latest := func() {
-				sort.Slice(keep, func(i, j int) bool { return keep[i].StartedAt.After(keep[j].StartedAt) })
-				keep = keep[:min(limit, len(keep))]
+			after, err := page.Decode(in.Cursor, 2)
+			var cut int64
+			if err == nil && after != nil {
+				cut, err = strconv.ParseInt(after[0], 10, 64)
 			}
-			from, to, silent, err := m.visits(ctx, &in.JourneyQuery, func(v *Visit) {
-				if in.Outcome != "" && v.Outcome != in.Outcome {
+			if err != nil {
+				return nil, api.NewProblem(422, "validation", page.ErrBadCursor.Error())
+			}
+			q := in.JourneyQuery
+			if (in.Visit != "" || in.Person != "") && q.Period == "" && q.From == "" {
+				q.Period = "90d" // as long as people are remembered
+			}
+			out := &Journeys{Project: in.Project, Visits: []*Visit{}}
+			keep := func(n int) {
+				sort.Slice(out.Visits, func(i, j int) bool { return laterVisit(out.Visits[i], out.Visits[j]) })
+				if len(out.Visits) > n {
+					clear(out.Visits[n:])
+					out.Visits = out.Visits[:n]
+				}
+			}
+			out.From, out.To, out.Silent, err = m.visits(ctx, &q, func(v *Visit) {
+				if in.Outcome != "" && v.Outcome != in.Outcome || in.Person != "" && v.Person != in.Person || in.Visit != "" && v.ID != in.Visit || !isWho(v, in.Who) {
 					return
 				}
-				total++
-				if keep = append(keep, v); len(keep) > 4*limit+100 {
-					latest()
+				out.Total++
+				if after != nil {
+					if at := v.StartedAt.UnixMilli(); at > cut || at == cut && v.ID >= after[1] {
+						return
+					}
+				}
+				if out.Visits = append(out.Visits, v); len(out.Visits) > 4*limit+100 {
+					keep(limit + 1)
 				}
 			})
 			if err != nil {
 				return nil, err
 			}
-			latest()
-			out := &struct {
-				Body struct {
-					Project string    `json:"project"`
-					From    time.Time `json:"from"`
-					To      time.Time `json:"to"`
-					Total   int       `json:"total" doc:"Visits that match"`
-					Silent  int64     `json:"silent" doc:"Visits left out because the browser said nothing: mostly scrapers"`
-					Visits  []*Visit  `json:"visits"`
-				}
-			}{}
-			out.Body.Project, out.Body.From, out.Body.To, out.Body.Total, out.Body.Silent, out.Body.Visits = in.Project, from, to, total, silent, keep
-			return out, nil
+			keep(limit + 1)
+			if len(out.Visits) > limit {
+				out.Visits = out.Visits[:limit]
+				last := out.Visits[limit-1]
+				out.NextCursor = page.Encode(strconv.FormatInt(last.StartedAt.UnixMilli(), 10), last.ID)
+			}
+			return &struct{ Body *Journeys }{out}, nil
 		}))
 
 	huma.Register(a, api.Untrusted(api.Op("analytics-paths", http.MethodGet, "/v1/analytics/paths", "analytics paths", api.RiskRead,
 		"See how visits move through a site",
-		"All visits in the range added up: per landing page how many bounced or converted, how long and how far it was read and where people went next; "+
-			"the pages visits end on; the moves between pages; what is clicked (and clicked in vain); which forms are begun and not sent; and what each source's visits come to. "+
+		"All visits in the range added up: how far visits got (bounced, left, goal, signedUp, bought) and whether they were by new or returning people; the same per landing page, source and campaign, how long and how far it was read and where people went next; "+
+			"the pages visits end on; the moves between pages; what is clicked (and clicked in vain); and which forms are begun and not sent. "+
 			"This is where a site loses people. Filter like analytics overview."+untrusted, "analytics")),
 		api.Wrap(func(ctx context.Context, in *struct {
 			JourneyQuery
@@ -618,7 +789,7 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 				limit = 15
 			}
 			p := b.done(limit)
-			p.Project, p.From, p.To, p.Silent = in.Project, from, to, silent
+			p.Project, p.From, p.To, p.Silent, p.GoalName = in.Project, from, to, silent, m.goal(ctx, in.Project)
 			return &struct{ Body *Paths }{p}, nil
 		}))
 }

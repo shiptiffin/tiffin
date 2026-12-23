@@ -5,7 +5,7 @@ import "encoding/json"
 // PrivacyTextVersion names the privacy text the dashboard and
 // `tiffin analytics privacy` show for attribution's settings; a turn-on step
 // records it, so History says which text the person was shown.
-const PrivacyTextVersion = "2026-10-25"
+const PrivacyTextVersion = "2026-12-23"
 
 type attributionOf struct {
 	On     bool

@@ -35,6 +35,13 @@ type Store interface {
 	Next(ctx context.Context, q Query, view *NextView, now time.Time) error
 	Funnel(ctx context.Context, q Query, names []string) ([]FunnelStep, error)
 	EachVisit(ctx context.Context, q Query, goal string, fn func(*Visit)) error
+	// People are the visits of everyone who has the first-visit cookie, and
+	// Named the visits that sent one of the events match picks.
+	People(ctx context.Context, project string) ([]PersonVisit, error)
+	Named(ctx context.Context, project string, match func(string) bool) (map[int64]bool, error)
+	// ForgetPeople unlinks a project's visits from people: one person's, or
+	// with an empty id everyone's from before a time (zero: all).
+	ForgetPeople(ctx context.Context, project, id string, before time.Time) error
 	Recent(ctx context.Context, since time.Time) ([]Event, error)
 	Apps(ctx context.Context, project string) ([]string, error)
 	Purge(ctx context.Context, project string, before time.Time) (int64, error)
@@ -77,6 +84,9 @@ type Event struct {
 	Session   int64
 	Props     string // JSON object, custom events only
 	Src       string // edge | script | server
+	// Person is the first-visit cookie's id, on page views of visitors who
+	// have one: what makes a later visit the same person's.
+	Person string
 }
 
 // Query selects events: one project, optionally one app, a time range and
@@ -176,7 +186,7 @@ var sqliteSchema = []string{
 		host TEXT NOT NULL, path TEXT NOT NULL, ref_source TEXT NOT NULL, ref_host TEXT NOT NULL,
 		utm_source TEXT NOT NULL, utm_medium TEXT NOT NULL, utm_campaign TEXT NOT NULL,
 		country TEXT NOT NULL, browser TEXT NOT NULL, os TEXT NOT NULL, device TEXT NOT NULL,
-		visitor INTEGER NOT NULL, session INTEGER NOT NULL, props TEXT NOT NULL, src TEXT NOT NULL)`,
+		visitor INTEGER NOT NULL, session INTEGER NOT NULL, props TEXT NOT NULL, src TEXT NOT NULL, person TEXT NOT NULL DEFAULT '')`,
 	`CREATE INDEX IF NOT EXISTS events_pa_ts ON events(project, app, ts)`,
 	`CREATE INDEX IF NOT EXISTS events_ts ON events(ts)`,
 	`CREATE TABLE IF NOT EXISTS daily (
@@ -214,6 +224,10 @@ func OpenSQLite(path string) (Store, error) {
 			return nil, fmt.Errorf("analytics db: %w", err)
 		}
 	}
+	if err := upgradeEvents(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("analytics db: %w", err)
+	}
 	if path != ":memory:" {
 		_ = os.Chmod(path, 0o600)
 	}
@@ -236,15 +250,15 @@ func (s *sqliteStore) Insert(ctx context.Context, evs []Event) error {
 	}
 	defer tx.Rollback()
 	st, err := tx.PrepareContext(ctx, `INSERT INTO events(ts, day, project, app, kind, name, host, path, ref_source, ref_host,
-		utm_source, utm_medium, utm_campaign, country, browser, os, device, visitor, session, props, src)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		utm_source, utm_medium, utm_campaign, country, browser, os, device, visitor, session, props, src, person)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 	for _, e := range evs {
 		if _, err := st.ExecContext(ctx, e.TS.UnixMilli(), dayOf(e.TS), e.Project, e.App, e.Kind, e.Name, e.Host, e.Path, e.RefSource, e.RefHost,
-			e.UTMSource, e.UTMMedium, e.UTMCamp, e.Country, e.Browser, e.OS, e.Device, e.Visitor, e.Session, e.Props, e.Src); err != nil {
+			e.UTMSource, e.UTMMedium, e.UTMCamp, e.Country, e.Browser, e.OS, e.Device, e.Visitor, e.Session, e.Props, e.Src, e.Person); err != nil {
 			return err
 		}
 	}
