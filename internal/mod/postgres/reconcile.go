@@ -75,7 +75,8 @@ func ensure(ctx context.Context, p *platform.Platform, project string, s manifes
 	defer admin.Close(ctx)
 
 	var exists bool
-	if err := admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, role).Scan(&exists); err != nil {
+	var stored string
+	if err := admin.QueryRow(ctx, `SELECT count(*) > 0, coalesce(max(rolpassword), '') FROM pg_authid WHERE rolname = $1`, role).Scan(&exists, &stored); err != nil {
 		return err
 	}
 	verb := "ALTER"
@@ -87,8 +88,15 @@ func ensure(ctx context.Context, p *platform.Platform, project string, s manifes
 	if lockedOut(project) {
 		login = "NOLOGIN" // a hold locked it out (readonly.go)
 	}
-	if _, err := admin.Exec(ctx, fmt.Sprintf(`%s ROLE %s WITH %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT %d PASSWORD %s`,
-		verb, quoteIdent(role), login, limits.Connections, quoteLiteral(pw))); err != nil {
+	// Setting even the same password gives it a new salt, and the pooler then
+	// fails to log in for apps that stay connected ("password authentication
+	// failed") until they connect again. So only a different one is set.
+	password := ""
+	if !scramMatches(stored, pw) {
+		password = " PASSWORD " + quoteLiteral(pw)
+	}
+	if _, err := admin.Exec(ctx, fmt.Sprintf(`%s ROLE %s WITH %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT %d%s`,
+		verb, quoteIdent(role), login, limits.Connections, password)); err != nil {
 		return fmt.Errorf("%s role: %w", strings.ToLower(verb), err)
 	}
 	if !exists {
