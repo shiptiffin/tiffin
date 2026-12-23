@@ -107,6 +107,14 @@ export type AnalyticsVitals = S["AnalyticsVitalsView"];
 export type AnalyticsPrivacy = S["AnalyticsPrivacyView"];
 export type StripeStatus = S["AnalyticsStripeStatus"];
 export type StripeProducts = S["AnalyticsStripeProducts"];
+export type AnalyticsPaths = S["AnalyticsPaths"];
+export type Visit = S["AnalyticsVisit"];
+export type VisitStep = S["AnalyticsStep"];
+export type JourneyOutcome = Visit["outcome"];
+export type Desk = S["Desk"];
+export type DeskChange = S["DeskChange"];
+export type DeskChat = S["DeskChat"];
+export type DeskTopic = S["DeskTopic"];
 export type RevenueReport = S["AnalyticsRevenueReport"];
 export type RevenueTotals = S["AnalyticsRevenueTotals"];
 export type RevenueCount = S["AnalyticsRevenueCount"];
@@ -353,6 +361,18 @@ export const mod2 = {
   next: (p: string, q: AnalyticsQuery, after: string, events?: string, signal?: AbortSignal) =>
     request<AnalyticsNext>("GET", `/v1/analytics/next${qs({ project: p, ...q, interval: undefined, page: undefined, after, events })}`, undefined, signal),
   funnel: (p: string, q: AnalyticsQuery, steps: string) => request<AnalyticsFunnel>("GET", `/v1/analytics/funnel${qs({ project: p, ...q, interval: undefined, steps })}`),
+  /** Where visits begin, move and end, and what they click. */
+  paths: (p: string, period: Period) => request<AnalyticsPaths>("GET", `/v1/analytics/paths${qs({ project: p, period })}`),
+  /** Single visits, step by step, latest first. */
+  journeys: (p: string, period: Period, outcome?: JourneyOutcome) =>
+    request<S["Analytics-journeysResponse"]>("GET", `/v1/analytics/journeys${qs({ project: p, period, outcome, limit: 50 })}`),
+  // front desk
+  desk: (p: string) => request<Desk>("GET", `${P(p)}/desk`),
+  setDesk: (p: string, c: DeskChange) => request<Desk>("PATCH", `${P(p)}/desk`, c),
+  deskLearn: (p: string) => request<S["DeskKnowledge"]>("POST", `${P(p)}/desk/learn`, {}),
+  deskTopics: (p: string) => request<S["Desk-topicsResponse"]>("GET", `/v1/desk/topics${qs({ project: p })}`).then((r) => r.topics ?? []),
+  deskChats: (p: string, o: { unanswered?: boolean; contacts?: boolean }) =>
+    request<S["Desk-chatsResponse"]>("GET", `/v1/desk/chats${qs({ project: p, days: 30, unanswered: o.unanswered || undefined, contacts: o.contacts || undefined })}`).then((r) => r.chats ?? []),
   vitals: (p: string, q: AnalyticsQuery) => request<AnalyticsVitals>("GET", `/v1/analytics/vitals${qs({ project: p, period: q.period, from: q.from, to: q.to, app: q.app, page: q.page, limit: 8 })}`),
   analyticsSetup: (p: string) => request<AnalyticsSetup>("GET", `/v1/analytics/setup${qs({ project: p })}`),
   /** The privacy policy text for the project's analytics settings, its version and a hash that changes with it. */

@@ -164,7 +164,7 @@ func (s *sqliteStore) scanNext(ctx context.Context, q Query, view *NextView, now
  CASE WHEN kind='pageview' THEN path ELSE name END,
  CASE WHEN utm_source!='' OR utm_medium!='' OR utm_campaign!='' THEN 'tagged'
       WHEN ref_host!='' OR ref_source!='' THEN 'referred' ELSE 'unknown' END
- FROM events WHERE `+where+` AND session!=0 ORDER BY app,session,ts,id`, args...)
+ FROM events WHERE `+where+` AND session!=0 AND kind!='auto' ORDER BY app,session,ts,id`, args...)
 	if err != nil {
 		return err
 	}

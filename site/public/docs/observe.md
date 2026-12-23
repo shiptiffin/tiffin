@@ -49,7 +49,26 @@ never read another's, whatever the query; metric queries are pinned to the
 token's project. Log lines and error messages are written by apps and visitors:
 agents receive them as untrusted data.
 
-## Errors (Sentry-compatible)
+## Errors
+
+Everything that fails becomes an issue, without code in the app:
+
+| Source | What it catches |
+|---|---|
+| `edge` | Answers with a 5xx, and requests an app never answered |
+| `log` | Crashes, stack traces and error lines an app logs |
+| `email` | Mail that can't be sent, a refused sender, bounces |
+| `job`, `webhook` | Jobs that ran out of attempts, events that can't be delivered |
+| `deploy` | Deploys that failed |
+| `browser` | JavaScript errors in visitors' browsers |
+| `assistant` | The [front desk](https://shiptiffin.com/docs/front-desk.md) couldn't answer, or a visitor reports a problem |
+
+Like failures are one issue with a count. Read them all with
+`tiffin issues list --status unresolved`, resolve one when its fix is live, and it
+reopens by itself if it happens again. Failures the box sees recover (an email domain that
+works again, say) resolve themselves.
+
+### Stack traces (Sentry-compatible)
 
 Every app gets `SENTRY_DSN` (and `TIFFIN_PUBLIC_SENTRY_DSN` for browser code), so
 the official Sentry SDKs report to the box unchanged:

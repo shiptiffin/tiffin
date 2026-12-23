@@ -325,8 +325,17 @@ func (m *Module) willSend(ctx context.Context, p *platform.Platform, project str
 	return d == DeliveryRelay, err
 }
 
-// accept takes a finished raw message from the API or SMTP and routes it.
+// accept takes a finished raw message from the API or SMTP and routes it. A
+// production message it can't take is reported as the project's problem.
 func (m *Module) accept(ctx context.Context, p *platform.Platform, project, preview, source, id, mailFrom string, rcpt []string, raw []byte) (*Result, error) {
+	res, err := m.take(ctx, p, project, preview, source, id, mailFrom, rcpt, raw)
+	if err != nil && preview == "" {
+		m.reportRefused(ctx, p, project, err)
+	}
+	return res, err
+}
+
+func (m *Module) take(ctx context.Context, p *platform.Platform, project, preview, source, id, mailFrom string, rcpt []string, raw []byte) (*Result, error) {
 	if err := ensureSchema(ctx, p.DB.SQL()); err != nil {
 		return nil, err
 	}
@@ -554,6 +563,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 		defer t.Stop()
 		for {
 			m.housekeep(ctx, p)
+			m.checkSenders(ctx, p)
 			select {
 			case <-ctx.Done():
 				return

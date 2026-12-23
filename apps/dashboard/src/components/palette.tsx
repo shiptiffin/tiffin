@@ -83,6 +83,8 @@ const pages: Array<{ label: string; to: string; search?: Record<string, string>;
   { label: "Auth: users", to: "/projects/$project/users", part: "auth", kw: ["users", "sign in", "passkeys", "ban"] },
   { label: "Auth: organizations", to: "/projects/$project/orgs", part: "auth", kw: ["teams", "members", "orgs"] },
   { label: "Analytics", to: "/projects/$project/analytics", part: "analytics", kw: ["visitors", "pageviews", "traffic"] },
+  { label: "Analytics: journeys", to: "/projects/$project/analytics/journeys", part: "analytics", kw: ["clicks", "bounce", "visits", "paths", "forms", "funnel"] },
+  { label: "Front Desk", to: "/projects/$project/front-desk", kw: ["support", "chat", "assistant", "questions", "help", "conversations"] },
   { label: "Jobs", to: "/projects/$project/jobs", part: "jobs", kw: ["runs", "workflows", "progress", "live"], keys: "g j" },
   { label: "Jobs: schedules", to: "/projects/$project/jobs/schedules", part: "jobs", kw: ["cron", "schedule", "timer", "pause"] },
   { label: "Jobs: queues", to: "/projects/$project/jobs/queues", part: "jobs", kw: ["queues", "topics", "concurrency", "rate limit"] },

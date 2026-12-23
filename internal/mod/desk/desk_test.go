@@ -1,0 +1,276 @@
+package desk
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/shiptiffin/tiffin/internal/api"
+	"github.com/shiptiffin/tiffin/internal/change"
+	"github.com/shiptiffin/tiffin/internal/manifest"
+	"github.com/shiptiffin/tiffin/internal/platform"
+	"github.com/shiptiffin/tiffin/internal/state"
+	"github.com/shiptiffin/tiffin/internal/tokens"
+)
+
+type fixture struct {
+	t     *testing.T
+	m     *Module
+	p     *platform.Platform
+	owner string
+	api   http.Handler
+	asked []question
+	says  answer
+	fails error
+}
+
+var site = map[string]string{
+	"/": `<html><head><title>Crisp Hours: time tracking for teams</title><meta name="description" content="Track time."><meta property="og:site_name" content="Crisp Hours"></head><body>
+		<nav><a href="/pricing">Pricing</a><a href="/blog/a">Blog</a><a href="https://elsewhere.test/x">x</a></nav>
+		<main><h1>Track time without the fuss</h1><p>Start a timer, <b>stop</b> it, send an invoice.</p><script>secret()</script><p hidden>not shown</p></main></body></html>`,
+	"/pricing":     `<html><head><title>Pricing</title></head><body><h1>Pricing</h1><p>Teams pay $5 a person each month. The first 30 days are free, and you can cancel whenever you like.</p></body></html>`,
+	"/blog/a":      `<html><head><title>Post</title></head><body><p>Start a timer, stop it, send an invoice.</p><p>` + "A long post about how to bill by the hour, with enough words to be worth keeping around." + `</p></body></html>`,
+	"/sitemap.xml": `<?xml version="1.0"?><urlset><url><loc>https://crisphours.test/blog/a</loc></url><url><loc>https://crisphours.test/pricing</loc></url></urlset>`,
+}
+
+func setup(t *testing.T) *fixture {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	db, err := state.Open(filepath.Join(root, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	tm := tokens.NewManager(db)
+	owner, _, err := tm.Bootstrap(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec, err := platform.OpenSecrets(db, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &platform.Platform{DB: db, Tokens: tm, Engine: change.NewEngine(db), Home: root, DataRoot: root, Domain: "box.test", Secrets: sec,
+		PublicURL: "https://dashboard.box.test", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	man, err := manifest.Parse([]byte(`{"project":"crisp","apps":{"web":{"routes":["crisphours.test"]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := change.Resources(man)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := p.Engine.Plan(ctx, man.Project, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Engine.Apply(ctx, change.ApplyRequest{Plan: plan, Confirm: plan.Hash, Actor: change.Actor{Kind: "system", ID: "test"},
+		Authorize: func(*change.Plan) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := openStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.db.Close() })
+	f := &fixture{t: t, p: p, owner: owner, says: answer{Reply: "It's $5 a person each month. See /pricing.", Answered: true, Kind: "question", Topic: "Price", micros: 2000}}
+	for _, x := range platform.Modules() {
+		if m, ok := x.(*Module); ok {
+			f.m = m
+		}
+	}
+	f.m.setup(p, st)
+	f.m.ask = func(_ context.Context, key string, q question) (answer, error) {
+		if key != "sk-test" {
+			t.Errorf("key %q", key)
+		}
+		f.asked = append(f.asked, q)
+		return f.says, f.fails
+	}
+	f.m.fetch = func(_ context.Context, host, path string) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if body, ok := site[path]; ok && host == "crisphours.test" {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, body)
+		} else {
+			w.WriteHeader(404)
+		}
+		return w.Result(), nil
+	}
+	f.api = api.New(api.Deps{DB: db, Engine: p.Engine, Tokens: tm, Platform: p}).Handler()
+	return f
+}
+
+func (f *fixture) call(method, path string, body any) (int, map[string]any) {
+	f.t.Helper()
+	b, _ := json.Marshal(body)
+	r := httptest.NewRequest(method, path, strings.NewReader(string(b)))
+	r.Header.Set("Authorization", "Bearer "+f.owner)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	f.api.ServeHTTP(w, r)
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+func (f *fixture) visit(path, origin, ip string, body any) (int, map[string]any) {
+	f.t.Helper()
+	b, _ := json.Marshal(body)
+	r := httptest.NewRequest("POST", "https://crisphours.test"+basePath+path, strings.NewReader(string(b)))
+	r.Header.Set("Origin", origin)
+	r.Header.Set("X-Forwarded-For", ip)
+	w := httptest.NewRecorder()
+	f.m.handler().ServeHTTP(w, r)
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+const home = "https://crisphours.test"
+
+func TestReadsTheSite(t *testing.T) {
+	f := setup(t)
+	k, err := f.m.learn(t.Context(), "crisp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(k.Pages, []string{"/", "/pricing", "/blog/a"}) {
+		t.Errorf("pages %v: pricing goes before posts, other sites are left out", k.Pages)
+	}
+	for _, want := range []string{"Start a timer, stop it, send an invoice.", "$5 a person", "Track time."} {
+		if !strings.Contains(k.body, want) {
+			t.Errorf("missing %q in\n%s", want, k.body)
+		}
+	}
+	for _, no := range []string{"secret()", "not shown", "elsewhere"} {
+		if strings.Contains(k.body, no) {
+			t.Errorf("kept %q", no)
+		}
+	}
+	if n := strings.Count(k.body, "Start a timer"); n != 1 {
+		t.Errorf("a line repeated on two pages is there %d times", n)
+	}
+}
+
+func TestVisitorConversation(t *testing.T) {
+	f := setup(t)
+	if hosts := f.m.scriptHosts(); hosts != nil {
+		t.Fatalf("no key, no button: %v", hosts)
+	}
+	if c, _ := f.visit("/chat", home, "1.1.1.1", map[string]any{"text": "hi"}); c != 404 {
+		t.Fatalf("a site without a front desk answered %d", c)
+	}
+	if c, b := f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-test"}); c >= 300 {
+		t.Fatalf("key: %d %v", c, b)
+	}
+	if _, err := f.m.learn(t.Context(), "crisp"); err != nil {
+		t.Fatal(err)
+	}
+	c, d := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true, "notes": "Refunds within 30 days.", "hide": []string{"/app/*"}, "only": []string{"/", "/pricing"}})
+	if c != 200 || d["live"] != true {
+		t.Fatalf("set: %d %v", c, d)
+	}
+	if hosts := f.m.scriptHosts(); !slices.Equal(hosts["crisphours.test"], []string{scriptPath}) {
+		t.Fatalf("hosts %v", hosts)
+	}
+
+	w := httptest.NewRecorder()
+	f.m.handler().ServeHTTP(w, httptest.NewRequest("GET", home+scriptPath, nil))
+	if js := w.Body.String(); !strings.Contains(js, `"name":"Crisp Hours help"`) || !strings.Contains(js, `"hide":["/app/*"],"only":["/","/pricing"]`) || strings.Contains(js, "Refunds") {
+		t.Fatalf("script: %.300s", js)
+	}
+
+	c, r := f.visit("/chat", home, "1.1.1.1", map[string]any{"text": "How much is it?", "page": "/pricing?email=a@b.co"})
+	if c != 200 || r["offer"] != false || !strings.Contains(r["reply"].(string), "$5") {
+		t.Fatalf("chat: %d %v", c, r)
+	}
+	q := f.asked[0]
+	if q.page != "/pricing" || q.site != "Crisp Hours" || q.notes != "Refunds within 30 days." || !strings.Contains(q.knowledge, "$5 a person") {
+		t.Fatalf("asked with %+v", q)
+	}
+	// The next question carries the conversation; one without an answer offers a reply by email.
+	f.says = answer{Reply: "I don't know.", Kind: "request", Topic: "Jira integration", micros: 500}
+	c, r = f.visit("/chat", home, "1.1.1.1", map[string]any{"chat": r["chat"], "text": "Does it work with Jira?", "page": "/"})
+	if c != 200 || r["offer"] != true || len(f.asked[1].history) != 1 {
+		t.Fatalf("second: %d %v", c, r)
+	}
+	if c, _ := f.visit("/contact", home, "1.1.1.1", map[string]any{"chat": r["chat"], "email": "nope"}); c != 400 {
+		t.Fatalf("a bad address: %d", c)
+	}
+	if c, _ := f.visit("/contact", home, "1.1.1.1", map[string]any{"chat": r["chat"], "email": "jane@example.com"}); c != 200 {
+		t.Fatalf("contact: %d", c)
+	}
+
+	_, out := f.call("GET", "/v1/desk/chats?unanswered=true", nil)
+	chats := out["chats"].([]any)
+	if len(chats) != 1 || chats[0].(map[string]any)["email"] != "jane@example.com" || len(chats[0].(map[string]any)["messages"].([]any)) != 2 {
+		t.Fatalf("chats: %v", out)
+	}
+	_, out = f.call("GET", "/v1/desk/topics?project=crisp", nil)
+	if ts := out["topics"].([]any); len(ts) != 2 || ts[0].(map[string]any)["example"] != "Does it work with Jira?" {
+		t.Fatalf("topics: %v", out)
+	}
+	_, out = f.call("GET", "/v1/desk", nil)
+	if out["spentToday"].(float64) != 0.0025 || out["keySet"] != true || strings.Contains(string(must(json.Marshal(out))), "sk-test") {
+		t.Fatalf("status: %v", out)
+	}
+	// Deleted when a visitor asks.
+	if c, b := f.call("DELETE", "/v1/desk/chats/"+r["chat"].(string), nil); c >= 300 {
+		t.Fatalf("delete: %d %v", c, b)
+	}
+	if _, out = f.call("GET", "/v1/desk/chats", nil); len(out["chats"].([]any)) != 0 {
+		t.Fatalf("still there: %v", out)
+	}
+}
+
+func must[T any](v T, _ error) T { return v }
+
+func TestLimitsAndFailures(t *testing.T) {
+	f := setup(t)
+	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-test"})
+	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true})
+	ask := func(ip string) (int, map[string]any) {
+		return f.visit("/chat", home, ip, map[string]any{"text": "hi"})
+	}
+	if c, _ := f.visit("/chat", "https://elsewhere.test", "2.2.2.2", map[string]any{"text": "hi"}); c != 403 {
+		t.Fatalf("another site's page: %d", c)
+	}
+	for i := range visitorPerMinute {
+		if c, _ := ask("3.3.3.3"); c != 200 {
+			t.Fatalf("message %d: %d", i, c)
+		}
+	}
+	if c, _ := ask("3.3.3.3"); c != 429 {
+		t.Fatalf("one too many: %d", c)
+	}
+	if c, _ := ask("4.4.4.4"); c != 200 {
+		t.Fatalf("someone else: %d", c)
+	}
+	// Claude is down: the visitor can leave a message, and what they asked is kept.
+	f.fails = errors.New("Claude answered 529 overloaded_error")
+	if c, r := ask("5.5.5.5"); c != 200 || r["offer"] != true || strings.Contains(r["reply"].(string), "529") {
+		t.Fatalf("down: %d %v", c, r)
+	}
+	f.fails = nil
+	// The day's money is spent: nothing more is asked.
+	f.call("PUT", "/v1/desk/limits", map[string]any{"dailyDollars": 0.001})
+	n := len(f.asked)
+	if c, r := ask("6.6.6.6"); c != 200 || r["offer"] != true || len(f.asked) != n {
+		t.Fatalf("over the cap: %d %v, asked %d", c, r, len(f.asked)-n)
+	}
+	// Off means off.
+	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": false})
+	if c, _ := ask("7.7.7.7"); c != 404 || len(f.m.scriptHosts()) != 0 {
+		t.Fatalf("off: %d", c)
+	}
+}

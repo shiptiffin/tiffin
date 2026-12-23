@@ -107,6 +107,8 @@ func Deliver(ctx context.Context, p *platform.Platform, id string) (time.Time, e
 	return mod.deliverOne(ctx, p, id)
 }
 
+var errAllRefused = errors.New("the relay refused every recipient")
+
 func (m *Module) deliverOne(ctx context.Context, p *platform.Platform, id string) (time.Time, error) {
 	db := p.DB.SQL()
 	rec, err := scanRecord(db.QueryRowContext(ctx, `SELECT `+cols+` FROM email_messages WHERE id = ?`, id))
@@ -139,6 +141,8 @@ func (m *Module) deliverOne(ctx context.Context, p *platform.Platform, id string
 		}
 		if status == StatusQueued {
 			m.enqueue(ctx, id, next)
+		} else {
+			m.reportFailed(ctx, p, rec.Project, cause.Error(), errors.Is(cause, errAllRefused))
 		}
 		return next, cause
 	}
@@ -178,7 +182,7 @@ func (m *Module) deliverOne(ctx context.Context, p *platform.Platform, id string
 	}
 	sort.Strings(bounced)
 	if len(res.Accepted) == 0 {
-		return fail(fmt.Errorf("the relay refused every recipient (now suppressed): %s", strings.Join(bounced, ", ")), true)
+		return fail(fmt.Errorf("%w (now suppressed): %s", errAllRefused, strings.Join(bounced, ", ")), true)
 	}
 	note := ""
 	if len(bounced) > 0 {

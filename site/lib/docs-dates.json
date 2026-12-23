@@ -24,8 +24,8 @@
     "updated": "2026-12-12"
   },
   "limits": {
-    "sha": "fdf77517c60246b9",
-    "updated": "2026-12-12"
+    "sha": "40f426970f18d4eb",
+    "updated": "2026-12-23"
   },
   "security": {
     "sha": "1d7dabe3ea26eb3c",
@@ -67,13 +67,17 @@
     "sha": "75e8a008195b102e",
     "updated": "2026-12-12"
   },
+  "front-desk": {
+    "sha": "7190aa22904199d0",
+    "updated": "2026-12-23"
+  },
   "observe": {
-    "sha": "db19d13fcc3995c5",
-    "updated": "2026-12-12"
+    "sha": "974d6a6933919744",
+    "updated": "2026-12-23"
   },
   "analytics": {
-    "sha": "f5251e6994451bba",
-    "updated": "2026-12-14"
+    "sha": "f4d2c1bc48187a3d",
+    "updated": "2026-12-23"
   },
   "protection": {
     "sha": "2aea4db4b540e2fe",

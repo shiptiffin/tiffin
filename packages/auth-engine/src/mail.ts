@@ -44,10 +44,18 @@ export async function send(project: string, smtpUrl: string, from: string, m: Ma
     // bounce or complaint, say). The request that sent it still answers as
     // usual, so nobody learns from it whether an address is refused; the
     // box's log says what happened. Temporary failures still fail the request.
+    // A sender the box won't take is the app's own fault and the same for
+    // every address, so that fails the request too: people see that no email
+    // is coming instead of waiting for one.
     const code = refusal(err);
-    if (code === null) throw err;
+    if (code === null || senderRefused(err)) throw err;
     console.log(JSON.stringify({ level: "warn", msg: "mail server refused the recipient; email not sent", project, kind: m.kind, to: m.to.replace(/^[^@]*/, "…"), code }));
   }
+}
+
+/** The box won't send as this app's sender (its domain is not verified). */
+export function senderRefused(err: unknown): boolean {
+  return /\bmay not send as\b/.test(String((err as { response?: unknown } | null)?.response ?? ""));
 }
 
 /** The SMTP reply code when the server refused for good (5xx), else null. */

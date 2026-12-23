@@ -277,8 +277,18 @@ func (m *Module) beacon(w http.ResponseWriter, r *http.Request) {
 	h := Hit{Project: site.Project, App: site.App, Kind: "event", Name: name, URL: b.U, Referrer: b.R,
 		IP: clientIP(r), UA: r.Header.Get("User-Agent"), Props: b.P, Src: "script", GPC: r.Header.Get("Sec-GPC") == "1",
 		Lang: r.Header.Get("Accept-Language") != ""}
-	if name == "pageview" {
+	switch {
+	case name == "pageview":
 		h.Kind = "pageview"
+	case autoEvents[name]:
+		h.Kind = kindAuto
+		if name == "$error" {
+			m.browserError(r.Context(), h)
+			delete(h.Props, "stack")
+		}
+	case strings.HasPrefix(name, "$"):
+		reply(w, http.StatusBadRequest, map[string]string{"error": "names starting with $ are the box's own"})
+		return
 	}
 	if ok, why := m.pipe.Add(r.Context(), h); !ok {
 		reply(w, http.StatusAccepted, map[string]string{"dropped": why})

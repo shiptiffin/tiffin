@@ -31,7 +31,7 @@ function smtp(): Promise<{ server: Server; url: string }> {
           }
           const cmd = line.slice(0, 4).toUpperCase();
           if (cmd === "EHLO" || cmd === "HELO") sock.write("250-test\r\n250 OK\r\n");
-          else if (cmd === "MAIL") sock.write("250 OK\r\n");
+          else if (cmd === "MAIL") sock.write(/<nosender/.test(line) ? "550 5.7.1 from: shop may not send as nosender@example.com\r\n" : "250 OK\r\n");
           else if (cmd === "RCPT") {
             if (/<blocked/i.test(line)) sock.write("550 5.7.1 Recipient is on the suppression list\r\n");
             else if (/<busy/i.test(line)) sock.write("451 4.3.0 Try again later\r\n");
@@ -77,6 +77,8 @@ describe("a refused recipient", () => {
     await send("shop", mail.url, "shop@example.com", { ...MAIL, to: "ok@example.com" });
     await send("shop", mail.url, "shop@example.com", { ...MAIL, to: "blocked@example.com" });
     await expect(send("shop", mail.url, "shop@example.com", { ...MAIL, to: "busy@example.com" })).rejects.toBeDefined();
+    // The app's own sender refused: nobody would get the mail, so say so.
+    await expect(send("shop", mail.url, "nosender@example.com", { ...MAIL, to: "ok@example.com" })).rejects.toBeDefined();
   });
 
   test("magic link, OTP and reset answer the same for a refused address as for any other", async () => {

@@ -397,6 +397,12 @@ func (r *rt) safePipeline(ctx context.Context, d *Deploy, src, kind string, log 
 	return r.pipeline(ctx, d, src, kind, log)
 }
 
+// deployProblem names an app's failing deploys: the next one that goes live
+// resolves it.
+func deployProblem(d *Deploy) platform.Problem {
+	return platform.Problem{Project: d.Project, App: d.App, Source: "deploy", Group: "deploy", Where: "deploy"}
+}
+
 func (r *rt) fail(ctx context.Context, d *Deploy, err error, hint string, log io.Writer) {
 	var oe *overtakenError
 	if errors.As(err, &oe) {
@@ -413,6 +419,11 @@ func (r *rt) fail(ctx context.Context, d *Deploy, err error, hint string, log io
 	fmt.Fprintf(log, "==> FAILED: %s\n", err)
 	if hint != "" {
 		fmt.Fprintf(log, "    hint: %s\n", hint)
+	}
+	if d.Preview == "" {
+		pr := deployProblem(d)
+		pr.Title, pr.Detail, pr.Tags = "A deploy failed; the version before it keeps serving", strings.TrimSpace(err.Error()+"\n"+hint), map[string]string{"deploy": d.ID, "commit": d.Commit}
+		r.p.Report(ctx, pr)
 	}
 	r.p.Log.Info("deploy failed", "deploy", d.ID, "project", d.Project, "app", d.App, "err", err)
 }
@@ -683,6 +694,9 @@ func (r *rt) promoteLocked(ctx context.Context, d *Deploy, spec *manifest.App, m
 			d.TotalSecs = round1(now.Sub(d.CreatedAt).Seconds())
 		}
 		_ = r.st.putDeploy(ctx, d)
+		if d.Preview == "" {
+			r.p.Solved(ctx, deployProblem(d))
+		}
 	}
 	if len(prev.Instances) > 0 {
 		old := prev.Instances

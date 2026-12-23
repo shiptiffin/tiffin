@@ -105,6 +105,9 @@ function AnalyticsTabs({ project, tab }: { project: string; tab: PageTab }) {
           {t.label}
         </button>
       ))}
+      <Link to="/projects/$project/analytics/journeys" params={{ project }} className="flex h-10 shrink-0 items-center px-3 text-[0.875rem] text-ink-3 transition-colors hover:text-ink">
+        Journeys
+      </Link>
     </nav>
   );
 }

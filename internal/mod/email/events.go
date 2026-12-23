@@ -266,6 +266,9 @@ func (m *Module) applyEvents(ctx context.Context, p *platform.Platform, provider
 		if isNew {
 			matched++
 			touched[id] = project
+			if st := eventStatus(ev); st == StatusBounced || st == StatusFailed {
+				m.reportFailed(ctx, p, project, ev.Detail, st == StatusBounced)
+			}
 		}
 	}
 	_, h := m.state()

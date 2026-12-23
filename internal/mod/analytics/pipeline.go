@@ -365,7 +365,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 	if firstID != "" {
 		pl.FirstVisit(h.Project, firstID, first)
 	}
-	if pl.RT != nil {
+	if pl.RT != nil && ev.Kind != kindAuto {
 		pl.RT.Add(ev)
 	}
 	// One early flush at a time: a flood must not stack up goroutines

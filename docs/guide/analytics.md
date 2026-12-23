@@ -1,7 +1,7 @@
 # Analytics
 
 The box counts visits to every app of every project: analytics is always there
-(list it in `services` only to set `retentionDays`). No script is needed for page views, nothing is sent to anyone else,
+(list it in `services` only to set `retentionDays`). Page views need no script, nothing is sent to anyone else,
 and no cookie banner is needed for it: there are no cookies.
 
 ```ts
@@ -72,6 +72,33 @@ connected, of each payment: see [Marketing attribution](#marketing-attribution).
   [DB-IP Lite](https://db-ip.com) (IP Geolocation by DB-IP, CC BY 4.0); browsers,
   systems and devices from [uap-core](https://github.com/ua-parser/uap-core).
 - Days are UTC.
+
+## Journeys and clicks
+
+The edge adds one small script to every app's pages, so clicks, forms and time on a page
+are recorded without any code or deploy:
+
+```sh
+tiffin analytics paths --project shop --period 7d       # landing pages, exits, clicks, forms, sources
+tiffin analytics journeys --project shop --outcome bounced   # single visits, step by step
+```
+
+`paths` adds the visits up: for each landing page how many bounced, how long it was read,
+how far down it was seen and where people went next; the pages visits end on; the buttons
+and links clicked, with those clicked again and again because nothing happened; and forms
+begun against forms sent. `journeys` follows single visits from page to page. Both take the
+same filters as the overview, and are under **Analytics › Journeys** in the dashboard.
+
+- A visit **bounced** when it saw one page and did nothing on it. It **converted** when it
+  reached a `Signup`, `Purchase` or similar event, or the end of the project's funnel.
+- Recorded: the words on a button or link (long numbers and email addresses masked), where a link goes, a
+  form's name, seconds in view, scroll depth and errors in the browser, which also become
+  [issues](observe.md#errors). Never recorded: what people type, or the page's content.
+- Put `data-tiffin-private` on an element to keep clicks inside it out.
+- Browsers sending Global Privacy Control, and test tools, record nothing.
+- The script is `/_tiffin/site.js` on the app's own host. The edge adds it only to HTML pages it loads
+  for a visitor, and not where the page's content security policy would refuse it. An app
+  opts out by answering with the header `X-Tiffin-Scripts: off`.
 
 ## The script (optional)
 

@@ -21,15 +21,18 @@ import (
 
 // Event is the part of a Sentry event Tiffin keeps.
 type Event struct {
-	EventID     string            `json:"event_id"`
-	Timestamp   time.Time         `json:"timestamp"`
-	Level       string            `json:"level"`
-	Platform    string            `json:"platform,omitempty"`
-	Release     string            `json:"release,omitempty"`
-	Environment string            `json:"environment,omitempty"`
-	ServerName  string            `json:"server_name,omitempty"`
-	Message     string            `json:"message,omitempty"`
-	Exceptions  []Exception       `json:"exceptions,omitempty"`
+	EventID     string      `json:"event_id"`
+	Timestamp   time.Time   `json:"timestamp"`
+	Level       string      `json:"level"`
+	Platform    string      `json:"platform,omitempty"`
+	Release     string      `json:"release,omitempty"`
+	Environment string      `json:"environment,omitempty"`
+	ServerName  string      `json:"server_name,omitempty"`
+	Message     string      `json:"message,omitempty"`
+	Exceptions  []Exception `json:"exceptions,omitempty"`
+	// Detail is the error text, stack or log lines of a problem the box
+	// noticed itself (platform.Problem).
+	Detail      string            `json:"detail,omitempty"`
 	Tags        map[string]string `json:"tags,omitempty"`
 	URL         string            `json:"url,omitempty"`
 	Transaction string            `json:"transaction,omitempty"`
@@ -164,7 +167,7 @@ func ParseEvent(b []byte) (*Event, error) {
 	if e.Message == "" && len(e.Exceptions) == 0 {
 		return nil, errors.New("event has neither a message nor an exception")
 	}
-	e.bound()
+	e.Bound()
 	return e, nil
 }
 
@@ -179,8 +182,8 @@ const (
 	maxURL        = 2048
 )
 
-// bound clips every field so a stored event is at most a few hundred KB.
-func (e *Event) bound() {
+// Bound clips every field so a stored event is at most a few hundred KB.
+func (e *Event) Bound() {
 	e.EventID = trunc(e.EventID, 64)
 	e.Level = trunc(e.Level, 32)
 	e.Platform = trunc(e.Platform, 64)
@@ -189,6 +192,7 @@ func (e *Event) bound() {
 	}
 	e.URL = trunc(e.URL, maxURL)
 	e.Message = trunc(e.Message, maxMessage)
+	e.Detail = trunc(e.Detail, maxMessage)
 	if n := len(e.Exceptions); n > maxExceptions {
 		e.Exceptions = e.Exceptions[n-maxExceptions:]
 	}
@@ -376,6 +380,10 @@ var (
 	reQuoted = regexp.MustCompile(`'[^']*'|"[^"]*"`)
 	reURL    = regexp.MustCompile(`https?://\S+`)
 )
+
+// Normalize strips the variable parts of a message, so repeats of one
+// problem read the same.
+func Normalize(s string) string { return normalizeMessage(s) }
 
 // normalizeMessage strips the variable parts of a message (ids, numbers,
 // quoted values, URLs) so "user 42 not found" and "user 7 not found" group.

@@ -350,6 +350,7 @@ func (m *Module) runAppLogs(ctx context.Context, root string) {
 			running[path] = cancel
 			path := path
 			var tenant Tenant // a tailer calls Line from one goroutine
+			errs := &logErrors{m: m, l: l}
 			tl := &logtail.Tailer{Path: path, FromStart: true,
 				Load: func() (logtail.Position, bool) { return m.store.loadPos(path) },
 				Save: func(p logtail.Position) { m.store.savePos(path, p) },
@@ -367,7 +368,9 @@ func (m *Module) runAppLogs(ctx context.Context, root string) {
 						m.batch.Add(t, "source,app,env", buildLogRecord(line, l))
 						return
 					}
-					m.batch.Add(t, "source,app,env", appLogRecord(line, l))
+					rec := appLogRecord(line, l)
+					errs.add(rec)
+					m.batch.Add(t, "source,app,env", rec)
 				}}
 			go tl.Run(tctx)
 		}
@@ -501,4 +504,7 @@ func (m *Module) handleAccess(ctx context.Context, line []byte) {
 		}
 	}
 	m.batch.Add(t, stream, rec)
+	if mapped && e.Status >= 500 {
+		m.edgeProblem(ctx, site, &e, path)
+	}
 }

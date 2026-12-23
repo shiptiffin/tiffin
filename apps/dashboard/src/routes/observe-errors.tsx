@@ -77,7 +77,7 @@ export function ErrorsPage({ project, status = "unresolved" }: { project?: strin
       />
       {list.isSuccess && <StateLine>{line}</StateLine>}
       <p className="mt-2 max-w-[40rem] text-[0.875rem] text-ink-3">
-        Exceptions your apps report, grouped into issues by where they happen. Any Sentry SDK works: every app already has <code className="ident text-ink-2">SENTRY_DSN</code>.
+        Everything that fails, recorded by the box without any setup: crashes and error lines in your logs, answers with a 5xx, emails that can’t be sent, jobs that give up and errors in visitors’ browsers. Like ones are grouped. With <code className="ident text-ink-2">SENTRY_DSN</code> and any Sentry SDK you get stack traces too.
       </p>
 
       <nav className="mt-8 flex gap-1 border-b border-rule" aria-label="Which issues">
@@ -104,7 +104,7 @@ export function ErrorsPage({ project, status = "unresolved" }: { project?: strin
         {list.isSuccess && issues.length === 0 &&
           (st === "unresolved" ? (
             <Calm art="errors" title={`No open errors${project ? ` in ${project}` : ""}.`} className="mt-4">
-              When an app throws, the error lands here, grouped with others like it. Quiet is the goal.
+              When something fails, it lands here, grouped with others like it. Quiet is the goal.
             </Calm>
           ) : (
             <p className="py-8 text-[0.875rem] text-ink-3">{st === "resolved" ? "Nothing resolved yet." : "Nothing ignored."}</p>
@@ -312,7 +312,8 @@ export function IssuePage({ id }: { id: string }) {
             {(e.exceptions ?? []).map((x, xi) => (
               <Exception key={xi} type={x.type} value={x.value} frames={x.frames ?? []} />
             ))}
-            {!e.exceptions?.length && e.message && <p className="px-4 py-3 font-mono text-[0.8125rem] text-ink-2">{e.message}</p>}
+            {!e.exceptions?.length && e.message && <p className="px-4 py-3 font-mono text-[0.8125rem] text-ink-2 [overflow-wrap:anywhere]">{e.message}</p>}
+            {e.detail && <pre className="max-h-96 overflow-auto border-t border-rule px-4 py-3 font-mono text-[0.75rem] leading-5 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{e.detail}</pre>}
           </Untrusted>
           {e.tags && Object.keys(e.tags).length > 0 && (
             <p className="label mt-7 mb-2">Tags</p>

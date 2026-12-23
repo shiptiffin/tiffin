@@ -99,6 +99,8 @@ func (m *Module) process(ctx context.Context, rec *record) {
 			return
 		}
 		rec.Status, rec.Error = StatusFailed, "gave up after "+strconv.Itoa(rec.RouteTries)+" tries: "+err.Error()
+		m.p.Report(ctx, platform.Problem{Project: rec.Project, Source: "webhook", Group: rec.Source, Where: rec.Type,
+			Title: "A webhook from " + rec.Source + " could not be handed to the app", Detail: rec.Error})
 	}
 	if err := m.st.routed(ctx, rec); err != nil {
 		m.p.Log.Error("hooks: save routing", "event", PublicID(rec.ID), "err", err)

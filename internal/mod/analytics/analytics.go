@@ -143,6 +143,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 		go func() { <-ctx.Done(); _ = srv.Close() }()
 	}
 	edge.SetFirstVisitSource(m.firstVisitHosts)
+	edge.SetPageScriptsSource("analytics", m.pageScriptHosts)
 	go m.pipe.Run(ctx)
 	go m.vit.Run(ctx)
 	tl := &logtail.Tailer{Path: filepath.Join(root, "logs", "access.log"), FromStart: true,

@@ -34,6 +34,7 @@ type Store interface {
 	CustomEvents(ctx context.Context, q Query, limit int) ([]EventSummary, error)
 	Next(ctx context.Context, q Query, view *NextView, now time.Time) error
 	Funnel(ctx context.Context, q Query, names []string) ([]FunnelStep, error)
+	EachVisit(ctx context.Context, q Query, goal string, fn func(*Visit)) error
 	Recent(ctx context.Context, since time.Time) ([]Event, error)
 	Apps(ctx context.Context, project string) ([]string, error)
 	Purge(ctx context.Context, project string, before time.Time) (int64, error)
@@ -593,7 +594,7 @@ func (s *sqliteStore) CustomEvents(ctx context.Context, q Query, limit int) ([]E
 
 func (s *sqliteStore) Recent(ctx context.Context, since time.Time) ([]Event, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT ts, project, app, kind, name, path, ref_source, country, visitor, session
-		FROM events WHERE ts >= ? ORDER BY ts`, since.UnixMilli())
+		FROM events WHERE ts >= ? AND kind != 'auto' ORDER BY ts`, since.UnixMilli())
 	if err != nil {
 		return nil, err
 	}

@@ -423,6 +423,7 @@ func (m *Module) verified(ctx context.Context, p *platform.Platform, sd *Sending
 		sd.VerifiedAt = now
 	}
 	sd.State, sd.NextCheckAt, sd.Hint = SendingVerified, time.Time{}, ""
+	p.Solved(ctx, platform.Problem{Project: sd.Project, Source: "email", Group: senderProblem})
 	for i := range sd.Records {
 		if sd.Records[i].Purpose != "dmarc" {
 			sd.Records[i].Status, sd.Records[i].Detail = "ok", ""

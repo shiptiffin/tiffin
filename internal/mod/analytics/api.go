@@ -351,6 +351,7 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 	m.registerRevenueAPI(a)
 	m.registerBoxAPI(a)
 	m.registerFunnelAPI(a)
+	m.registerJourneyAPI(a)
 	m.registerNextAPI(a)
 	huma.Register(a, api.Untrusted(api.Op("analytics-overview", http.MethodGet, "/v1/analytics/overview", "analytics overview", api.RiskRead,
 		"Show web analytics",

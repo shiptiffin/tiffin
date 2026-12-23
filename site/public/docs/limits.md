@@ -507,6 +507,7 @@ including memory use, build times and when to give an app its own box.
 | A delivery the SDK reads | 2 MB for a job or cron call; 64 MB for a workflow turn, which carries the run's whole history (each step's result up to 1 MB); more answers 413 and retries | `maxBytes` on `defineHandler`, `workflow.handler()` or `verifyRequest` |
 | `sendTx` outbox rows | payload 1 MB, options 16 KB; a larger row goes to the dead-letter queue without its payload | |
 | Live progress streams | 200 open per project | |
+| Front desk | $2 a day for all of them; 6 messages a minute and 40 a day per visitor, 400 a day per project, 30 per conversation | `tiffin desk limits` (the dollars) |
 | Email | 300 messages an hour | `tiffin email rate-limit set` |
 | Rollbacks and version addresses | the last 3 production deploys, 0 to 20 per project (at most 1 while the data disk is past the disk guard's warning level); previews keep none | `keepVersions` in `tiffin.config.ts`, or Settings › General |
 | Earlier versions awake at their own addresses | 2 per project; each sleeps after 5 idle minutes | |
@@ -688,7 +689,7 @@ Router, TanStack Start) cover the files the build wrote, as they are:
 
 ## Analytics
 
-Not yet: funnels and retention, goals, share links, excluding your own visits, and
+Not yet: retention, goals, share links, excluding your own visits, and
 automatic events from deploys.
 
 - **Sign-ups join a visit by browser and network.** The sign-in engine reports the

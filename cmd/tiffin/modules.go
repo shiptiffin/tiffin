@@ -8,6 +8,7 @@ import (
 	_ "github.com/shiptiffin/tiffin/internal/mod/base"
 	_ "github.com/shiptiffin/tiffin/internal/mod/box"
 	_ "github.com/shiptiffin/tiffin/internal/mod/budget"
+	_ "github.com/shiptiffin/tiffin/internal/mod/desk"
 	_ "github.com/shiptiffin/tiffin/internal/mod/domains"
 	_ "github.com/shiptiffin/tiffin/internal/mod/email"
 	_ "github.com/shiptiffin/tiffin/internal/mod/hooks"

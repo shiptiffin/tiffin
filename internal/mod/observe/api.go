@@ -394,7 +394,7 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 
 	huma.Register(a, api.Untrusted(api.Op("issues-list", http.MethodGet, "/v1/observe/issues", "issues list", api.RiskRead,
 		"List error issues",
-		"Errors your apps reported (Sentry SDKs or SENTRY_DSN), grouped into issues by fingerprint, most recently seen first, a page at a time: "+
+		"Everything that failed, grouped into issues, most recently seen first: 5xx answers, crashes and error lines in logs, emails that can't be sent, jobs and webhooks that gave up, failed deploys, errors in visitors' browsers, and what Sentry SDKs report. The source tag says which. A page at a time: "+
 			"more follow when nextCursor is set; pass it as cursor with the same filters."+untrusted, "observe")),
 		api.Wrap(func(ctx context.Context, in *struct {
 			Project string `query:"project" doc:"Only this project"`

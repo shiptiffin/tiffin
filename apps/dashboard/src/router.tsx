@@ -71,6 +71,8 @@ const DomainsPage = lz<{ project: string }>(() => import("@/routes/domains"), "D
 const DnsSettingsPage = lz(() => import("@/routes/dns-settings"), "DnsSettingsPage");
 const SearchSettingsPage = lz(() => import("@/routes/search-settings"), "SearchSettingsPage");
 const WebhooksSettingsPage = lz(() => import("@/routes/webhooks-settings"), "WebhooksSettingsPage");
+const FrontDeskPage = lz<{ project: string }>(() => import("@/routes/front-desk"), "FrontDeskPage");
+const JourneysPage = lz<{ project: string }>(() => import("@/routes/journeys"), "JourneysPage");
 const WebhooksPage = lz<{ project: string }>(() => import("@/routes/webhooks"), "WebhooksPage");
 const DomainsHomePage = lz<{ q?: string; project?: string }>(() => import("@/routes/domains-home"), "DomainsHomePage");
 const PeoplePage = lz(() => import("@/routes/settings"), "PeoplePage");
@@ -697,6 +699,24 @@ const projectWebhooks = createRoute({
     return <WebhooksPage key={p} project={p} />;
   },
 });
+const frontDesk = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/front-desk",
+  loader: () => void FrontDeskPage.preload(),
+  component: function FrontDesk() {
+    const { project: p } = frontDesk.useParams();
+    return <FrontDeskPage key={p} project={p} />;
+  },
+});
+const journeys = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/analytics/journeys",
+  loader: () => void JourneysPage.preload(),
+  component: function Journeys() {
+    const { project: p } = journeys.useParams();
+    return <JourneysPage key={p} project={p} />;
+  },
+});
 const analytics = createRoute({
   getParentRoute: () => app,
   path: "/projects/$project/analytics",
@@ -927,6 +947,8 @@ const tree = root.addChildren([
     oldRun,
     analytics,
     projectWebhooks,
+    frontDesk,
+    journeys,
     protect,
     appsRoute,
     appRoute,

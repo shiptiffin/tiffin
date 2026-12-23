@@ -1838,6 +1838,7 @@ including memory use, build times and when to give an app its own box.
 | A delivery the SDK reads | 2 MB for a job or cron call; 64 MB for a workflow turn, which carries the run's whole history (each step's result up to 1 MB); more answers 413 and retries | `maxBytes` on `defineHandler`, `workflow.handler()` or `verifyRequest` |
 | `sendTx` outbox rows | payload 1 MB, options 16 KB; a larger row goes to the dead-letter queue without its payload | |
 | Live progress streams | 200 open per project | |
+| Front desk | $2 a day for all of them; 6 messages a minute and 40 a day per visitor, 400 a day per project, 30 per conversation | `tiffin desk limits` (the dollars) |
 | Email | 300 messages an hour | `tiffin email rate-limit set` |
 | Rollbacks and version addresses | the last 3 production deploys, 0 to 20 per project (at most 1 while the data disk is past the disk guard's warning level); previews keep none | `keepVersions` in `tiffin.config.ts`, or Settings › General |
 | Earlier versions awake at their own addresses | 2 per project; each sleeps after 5 idle minutes | |
@@ -2019,7 +2020,7 @@ Router, TanStack Start) cover the files the build wrote, as they are:
 
 ## Analytics
 
-Not yet: funnels and retention, goals, share links, excluding your own visits, and
+Not yet: retention, goals, share links, excluding your own visits, and
 automatic events from deploys.
 
 - **Sign-ups join a visit by browser and network.** The sign-in engine reports the
@@ -6516,6 +6517,74 @@ around the drop.
 
 ---
 
+Source: https://shiptiffin.com/docs/front-desk.md
+
+# Front desk
+
+A support assistant for your apps' pages: a chat button in the corner that answers
+visitors from what your site says, day and night, and keeps every question so you
+learn what people want. It answers with Claude Haiku and needs an
+[Anthropic API key](https://platform.claude.com/settings/keys).
+
+```sh
+tiffin desk key --key "$ANTHROPIC_API_KEY"   # once for the box; or --from PROJECT to copy that project's
+tiffin desk set shop --enabled               # the button is on; the site is being read
+tiffin desk ask shop --question "How much does it cost?"
+```
+
+No code or deploy is needed: the edge adds the button to the project's pages.
+
+## What it knows
+
+It reads up to 40 of the site's public pages (pricing, help and similar first), and again
+every three days. Run `tiffin desk learn shop` after changing prices. Add what the pages
+don't say with `--notes`: how to do things in the product, policies, answers to common
+questions. Visitors can get it to repeat the notes, so keep secrets out of them.
+
+It answers only from these. When it doesn't know, it says so and offers a reply by email;
+an address left there is sent to the box's owner as a notification.
+
+## Making it yours
+
+```sh
+tiffin desk set shop --name "Shop help" --greeting "Hi! What are you looking for?" \
+  --suggestions "Do you ship abroad?","How do returns work?" --color "#0f766e" --side left \
+  --hide "/app/*",/checkout
+```
+
+`--only /,/pricing,/guides/*` keeps the button to those pages, for sites where the other
+pages belong to your customers and their guests.
+
+Without settings it uses the site's name and the page's `theme-color`. The same settings,
+and everything below, are on the project's **Front Desk** page in the dashboard.
+
+## What people ask
+
+```sh
+tiffin desk topics --project shop            # what they ask about, and what had no answer
+tiffin desk chats --project shop --unanswered   # word for word
+tiffin desk chats --project shop --contacts     # who wants a reply
+```
+
+Each message is sorted into a question, a problem, a request, feedback or other. A problem
+a visitor reports also becomes an [issue](https://shiptiffin.com/docs/observe.md#errors).
+
+## Limits and cost
+
+A question costs a fraction of a cent. All front desks together spend at most $2 a day
+(`tiffin desk limits --daily-dollars 5`); each visitor gets 6 messages a minute and 40 a
+day, each project 400 a day, each conversation 30. Past a limit, and whenever Claude can't be reached,
+visitors can still leave a message.
+
+## Privacy
+
+Conversations are kept for a year after their last message, and deleted with the project
+or with `tiffin desk chat-delete ID`. Visitors are told they are saved. Questions are sent
+to Anthropic to be answered; IP addresses are never stored. Say so in your
+privacy policy.
+
+---
+
 Source: https://shiptiffin.com/docs/observe.md
 
 # Logs, metrics, errors and alerts
@@ -6569,7 +6638,26 @@ never read another's, whatever the query; metric queries are pinned to the
 token's project. Log lines and error messages are written by apps and visitors:
 agents receive them as untrusted data.
 
-## Errors (Sentry-compatible)
+## Errors
+
+Everything that fails becomes an issue, without code in the app:
+
+| Source | What it catches |
+|---|---|
+| `edge` | Answers with a 5xx, and requests an app never answered |
+| `log` | Crashes, stack traces and error lines an app logs |
+| `email` | Mail that can't be sent, a refused sender, bounces |
+| `job`, `webhook` | Jobs that ran out of attempts, events that can't be delivered |
+| `deploy` | Deploys that failed |
+| `browser` | JavaScript errors in visitors' browsers |
+| `assistant` | The [front desk](https://shiptiffin.com/docs/front-desk.md) couldn't answer, or a visitor reports a problem |
+
+Like failures are one issue with a count. Read them all with
+`tiffin issues list --status unresolved`, resolve one when its fix is live, and it
+reopens by itself if it happens again. Failures the box sees recover (an email domain that
+works again, say) resolve themselves.
+
+### Stack traces (Sentry-compatible)
 
 Every app gets `SENTRY_DSN` (and `TIFFIN_PUBLIC_SENTRY_DSN` for browser code), so
 the official Sentry SDKs report to the box unchanged:
@@ -6705,7 +6793,7 @@ Source: https://shiptiffin.com/docs/analytics.md
 # Analytics
 
 The box counts visits to every app of every project: analytics is always there
-(list it in `services` only to set `retentionDays`). No script is needed for page views, nothing is sent to anyone else,
+(list it in `services` only to set `retentionDays`). Page views need no script, nothing is sent to anyone else,
 and no cookie banner is needed for it: there are no cookies.
 
 ```ts
@@ -6776,6 +6864,33 @@ connected, of each payment: see [Marketing attribution](#marketing-attribution).
   [DB-IP Lite](https://db-ip.com) (IP Geolocation by DB-IP, CC BY 4.0); browsers,
   systems and devices from [uap-core](https://github.com/ua-parser/uap-core).
 - Days are UTC.
+
+## Journeys and clicks
+
+The edge adds one small script to every app's pages, so clicks, forms and time on a page
+are recorded without any code or deploy:
+
+```sh
+tiffin analytics paths --project shop --period 7d       # landing pages, exits, clicks, forms, sources
+tiffin analytics journeys --project shop --outcome bounced   # single visits, step by step
+```
+
+`paths` adds the visits up: for each landing page how many bounced, how long it was read,
+how far down it was seen and where people went next; the pages visits end on; the buttons
+and links clicked, with those clicked again and again because nothing happened; and forms
+begun against forms sent. `journeys` follows single visits from page to page. Both take the
+same filters as the overview, and are under **Analytics › Journeys** in the dashboard.
+
+- A visit **bounced** when it saw one page and did nothing on it. It **converted** when it
+  reached a `Signup`, `Purchase` or similar event, or the end of the project's funnel.
+- Recorded: the words on a button or link (long numbers and email addresses masked), where a link goes, a
+  form's name, seconds in view, scroll depth and errors in the browser, which also become
+  [issues](https://shiptiffin.com/docs/observe.md#errors). Never recorded: what people type, or the page's content.
+- Put `data-tiffin-private` on an element to keep clicks inside it out.
+- Browsers sending Global Privacy Control, and test tools, record nothing.
+- The script is `/_tiffin/site.js` on the app's own host. The edge adds it only to HTML pages it loads
+  for a visitor, and not where the page's content security policy would refuse it. An app
+  opts out by answering with the header `X-Tiffin-Scripts: off`.
 
 ## The script (optional)
 

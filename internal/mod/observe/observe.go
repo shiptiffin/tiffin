@@ -46,6 +46,7 @@ type Module struct {
 	traces    *TraceStore
 	sampler   *Sampler
 	history   historyCache
+	problems  problems
 
 	pushErr    atomic.Value // string: last metrics push error
 	journalErr atomic.Value // string
@@ -85,6 +86,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 	go m.metricsLoop(ctx)
 	go m.alertLoop(ctx)
 	go m.traceLoop(ctx)
+	go m.problemLoop(ctx)
 	go m.runJournal(ctx)
 	go m.runAppLogs(ctx, filepath.Join(root, "logs", "apps"))
 	go m.accessTailer(ctx, filepath.Join(root, "logs", "access.log")).Run(ctx)

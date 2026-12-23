@@ -608,7 +608,45 @@ func (e *Engine) finish(ctx context.Context, rj *river.Job[deliverArgs], j *jobR
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	e.outcomeNotice(ctx, j.ID, oc)
+	return nil
+}
+
+// jobName is what people call a job: its cron, topic or queue.
+func jobName(j *jobRow) string {
+	switch {
+	case j.Cron != nil:
+		return "cron " + *j.Cron
+	case j.Kind == kindWorkflow:
+		return "workflow on " + j.Path
+	case j.Topic != nil:
+		return "topic " + *j.Topic
+	}
+	return "queue " + j.Queue
+}
+
+// outcomeNotice passes on that a job was given up on, or that a cron ran.
+func (e *Engine) outcomeNotice(ctx context.Context, id int64, oc outcome) {
+	if e.cfg.GaveUp == nil || oc.kind == outcomeInterrupted {
+		return
+	}
+	j, err := e.loadJob(ctx, e.pool, id)
+	if err != nil {
+		return
+	}
+	switch {
+	case j.State == stateDead:
+		why := oc.err
+		if j.LastError != nil {
+			why = *j.LastError
+		}
+		e.cfg.GaveUp(ctx, j.Project, j.App, jobName(j), j.Path, why)
+	case oc.kind == outcomeOK && j.Cron != nil && e.cfg.Recovered != nil:
+		e.cfg.Recovered(ctx, j.Project, j.App, jobName(j))
+	}
 }
 
 // failLost finishes a running attempt nobody is delivering any more.
@@ -627,10 +665,15 @@ func (e *Engine) failLost(ctx context.Context, id int64, reason string) error {
 	if err != nil {
 		return err
 	}
-	if err := e.finishTx(ctx, tx, id, total, outcome{kind: outcomeRetry, err: reason, started: started, finished: e.now()}); err != nil {
+	oc := outcome{kind: outcomeRetry, err: reason, started: started, finished: e.now()}
+	if err := e.finishTx(ctx, tx, id, total, oc); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	e.outcomeNotice(ctx, id, oc)
+	return nil
 }
 
 func (e *Engine) finishTx(ctx context.Context, tx pgx.Tx, id int64, attemptID int, oc outcome) error {

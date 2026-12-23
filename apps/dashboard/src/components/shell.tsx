@@ -374,6 +374,7 @@ function ProjectNav({ project, path }: { project: string; path: string }) {
       {!noApps && item("auth", at("users") || at("orgs"))}
       {item("jobs", at("queues") || at("workflows") || at("jobs") || at("schedules"))}
       <NavItem to="/projects/$project/webhooks" params={params} label="Webhooks" active={at("webhooks")} />
+      {!noApps && <NavItem to="/projects/$project/front-desk" params={params} label="Front Desk" active={at("front-desk")} />}
       <div className="my-2 h-px bg-rule" aria-hidden />
       <NavItem to="/projects/$project/history" params={params} label="Activity" />
       <NavItem to="/projects/$project/settings" params={params} label="Settings" active={at("settings")} />

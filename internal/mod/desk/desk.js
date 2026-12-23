@@ -1,0 +1,218 @@
+// The front desk's chat button. It lives in a shadow root, so the page's
+// styles and its own never meet, and styles itself without inline CSS, so a
+// strict content security policy allows it.
+;(() => {
+  const c = window.__tiffinDesk, d = document
+  if (!c || window.__tiffinDeskOn || !d.body || window.top !== window) return
+  window.__tiffinDeskOn = 1
+  const on = p => p.endsWith('/*')
+    ? location.pathname === p.slice(0, -2) || location.pathname.startsWith(p.slice(0, -1))
+    : location.pathname.replace(/(.)\/$/, '$1') === p.replace(/(.)\/$/, '$1')
+  const hidden = () => (c.hide || []).some(on) || (c.only?.length && !c.only.some(on))
+  const hex = v => /^#[0-9a-f]{6}$/i.test(v || '') ? v : ''
+  let color = hex(c.color) || hex(d.querySelector('meta[name=theme-color]')?.content) || '#1f2937'
+  const lum = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    .reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0)
+  // A button nearly as light as the page would not be seen.
+  if (!hex(c.color) && lum(color) > .75) color = '#1f2937'
+  const ink = lum(color) > .32 ? '#111' : '#fff'
+  const side = c.side === 'left' ? 'left' : 'right'
+
+  const css = `
+:host{all:initial;position:fixed;z-index:2147483000;bottom:max(18px,env(safe-area-inset-bottom));${side}:18px;font:15px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#1a1a1a}
+:host([hidden]){display:none}
+*{box-sizing:border-box;font:inherit;letter-spacing:normal}
+button{cursor:pointer;border:0;background:none;color:inherit}
+:focus-visible{outline:2px solid ${color};outline-offset:2px}
+.open{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;background:${color};color:${ink};box-shadow:0 4px 16px rgb(0 0 0/.22);margin-${side}:0;margin-${side === 'left' ? 'right' : 'left'}:auto}
+.open:focus-visible{outline-color:#fff;box-shadow:0 0 0 4px ${color}}
+.open svg{width:24px;height:24px}
+.panel{display:none;flex-direction:column;width:min(370px,calc(100vw - 36px));height:min(560px,calc(100vh - 36px));height:min(560px,calc(100dvh - 36px));background:#fff;border-radius:14px;box-shadow:0 12px 44px rgb(0 0 0/.26);overflow:hidden}
+.on .panel{display:flex}.on .open{display:none}
+header{display:flex;align-items:center;gap:8px;padding:12px 8px 12px 16px;background:${color};color:${ink}}
+header b{flex:1;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header small{display:block;font-size:12px;font-weight:400;opacity:.82}
+.x{width:40px;height:40px;display:grid;place-items:center;border-radius:8px}.x svg{width:18px;height:18px}
+.x:focus-visible{outline-color:${ink}}
+.log{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:16px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:86%;padding:9px 12px;border-radius:12px;background:#f1f2f4;white-space:pre-wrap;overflow-wrap:anywhere;align-self:flex-start}
+.m a{color:inherit;text-decoration:underline}
+.me{align-self:flex-end;background:${color};color:${ink}}
+.err{background:#fdecec;color:#8a1c1c}
+.wait{display:flex;gap:4px;padding:14px}.wait i{width:6px;height:6px;border-radius:50%;background:#80868f;animation:b 1s infinite alternate}.wait i:nth-child(2){animation-delay:.2s}.wait i:nth-child(3){animation-delay:.4s}
+@keyframes b{to{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.wait i{animation:none}}
+.sug{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.sug button{border:1px solid #cfd3d8;border-radius:10px;padding:8px 12px;text-align:left}.sug button:hover{background:#f6f7f8}
+form{display:flex;gap:8px;padding:10px 12px;border-top:1px solid #e4e6e9}
+.mail{border:1px solid #dfe2e6;border-radius:12px;padding:10px;flex-wrap:wrap}
+.mail label{width:100%;font-size:13.5px;color:#444}
+textarea,input{flex:1;min-width:0;min-height:42px;border:1px solid #b9bec5;border-radius:10px;padding:9px 11px;background:#fff;color:#1a1a1a;font-size:16px;resize:none}
+textarea::placeholder,input::placeholder{color:#6a7079}
+.go{min-height:42px;padding:0 14px;border-radius:10px;background:${color};color:${ink};font-weight:600}
+.go:disabled{opacity:.55;cursor:default}
+.note{margin:0;padding:0 14px 10px;font-size:11.5px;color:#666c75}
+@media(max-width:480px){.on{position:fixed;inset:0}.on .panel{width:100vw;height:100vh;height:100dvh;border-radius:0}}
+@media print{:host{display:none}}`
+
+  const host = d.createElement('div')
+  host.setAttribute('data-tiffin-private', '')
+  const root = host.attachShadow({ mode: 'open' })
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync(css)
+  root.adoptedStyleSheets = [sheet]
+  const el = (tag, props, ...kids) => {
+    const n = Object.assign(d.createElement(tag), props)
+    n.append(...kids)
+    return n
+  }
+  const icon = path => {
+    const s = d.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) s.setAttribute(k, v)
+    const p = d.createElementNS('http://www.w3.org/2000/svg', 'path')
+    p.setAttribute('d', path)
+    s.append(p)
+    return s
+  }
+
+  const open = el('button', { className: 'open', type: 'button', ariaLabel: 'Ask a question' }, icon('M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z'))
+  const close = el('button', { className: 'x', type: 'button', ariaLabel: 'Close' }, icon('M6 6l12 12M18 6L6 18'))
+  const log = el('div', { className: 'log', role: 'log', tabIndex: 0, ariaLabel: 'Conversation' })
+  const text = el('textarea', { rows: 1, maxLength: 1000, placeholder: 'Your question', ariaLabel: 'Your question' })
+  const go = el('button', { className: 'go', type: 'submit', textContent: 'Send' })
+  const form = el('form', {}, text, go)
+  const panel = el('div', { className: 'panel', role: 'dialog', ariaLabel: c.name },
+    el('header', {}, el('b', {}, c.name, el('small', { textContent: 'AI assistant' })), close), log, form,
+    el('p', { className: 'note', textContent: 'Conversations are saved so we can help and improve.' }))
+  const box = el('div', {}, panel, open)
+  root.append(box)
+
+  // The conversation stays with the tab while the visitor moves between pages.
+  const key = 'tiffin-desk'
+  let state = { log: [] }
+  try { state = JSON.parse(sessionStorage.getItem(key)) || state } catch {}
+  const save = () => { try { sessionStorage.setItem(key, JSON.stringify(state)) } catch {} }
+
+  // Paths and addresses of this site in an answer become links.
+  const linked = s => s.split(/((?:https?:\/\/[^\s)]+|(?<![\w/.])\/[a-z0-9][\w/-]*))/i).map((p, i) => {
+    if (i % 2 === 0) return p
+    let u
+    try { u = new URL(p.replace(/[.,;:!?]+$/, ''), location.origin) } catch { return p }
+    if (u.origin !== location.origin) return p
+    const tail = p.match(/[.,;:!?]+$/)?.[0] || ''
+    const f = d.createDocumentFragment()
+    f.append(el('a', { href: u.pathname, textContent: p.slice(0, p.length - tail.length) }), tail)
+    return f
+  })
+  const say = (who, s, cls) => {
+    const n = el('div', { className: 'm ' + (who === 'me' ? 'me' : cls || '') }, ...(who === 'me' ? [s] : linked(s)))
+    log.append(n)
+    log.scrollTop = log.scrollHeight
+    return n
+  }
+  const post = async (path, body) => {
+    const r = await fetch('/_tiffin/desk/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat: state.chat, page: location.pathname, ...body }) })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw Error(j.error || 'Something went wrong. Please try again.')
+    state.chat = j.chat
+    return j
+  }
+  const problem = e => e instanceof TypeError ? 'No connection. Please try again.' : e.message
+
+  let offered
+  const offer = pending => {
+    if (state.email || offered?.isConnected) return
+    const mail = el('input', { type: 'email', required: true, autocomplete: 'email', placeholder: 'you@example.com', id: 'mail' })
+    const send = el('button', { className: 'go', type: 'submit', textContent: 'Send' })
+    const label = el('label', { htmlFor: 'mail', textContent: 'Get a reply by email' })
+    offered = el('form', { className: 'mail' }, label, mail, send)
+    offered.addEventListener('submit', async e => {
+      e.preventDefault()
+      send.disabled = true
+      try {
+        const j = await post('contact', { email: mail.value, text: pending })
+        offered.remove()
+        say('desk', j.reply)
+        state.email = 1
+        state.log.push(['desk', j.reply])
+        save()
+        track('Left an email at the front desk')
+      } catch (e) {
+        send.disabled = false
+        label.textContent = problem(e)
+      }
+    })
+    log.append(offered)
+    log.scrollTop = log.scrollHeight
+  }
+  const track = n => { try { window.tiffin?.track?.(n) } catch {} }
+
+  let busy, sug
+  const ask = async q => {
+    q = q.trim()
+    if (!q || busy) return
+    busy = go.disabled = true
+    sug?.remove()
+    text.value = ''
+    if (!state.log.length) track('Asked the front desk')
+    say('me', q)
+    const wait = el('div', { className: 'm wait', ariaLabel: 'Writing' }, el('i'), el('i'), el('i'))
+    log.append(wait)
+    log.scrollTop = log.scrollHeight
+    try {
+      const j = await post('chat', { text: q })
+      wait.remove()
+      say('desk', j.reply)
+      state.log.push(['me', q], ['desk', j.reply])
+      state.log = state.log.slice(-60)
+      if (j.offer) offer()
+      save()
+    } catch (e) {
+      wait.remove()
+      say('desk', problem(e), 'err')
+      text.value = q
+    }
+    busy = go.disabled = false
+  }
+  form.addEventListener('submit', e => { e.preventDefault(); ask(text.value) })
+  text.addEventListener('keydown', e => {
+    // The page's own shortcuts stay out of what is typed here.
+    e.stopPropagation()
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(text.value) }
+  })
+
+  let begun
+  const show = on => {
+    box.className = on ? 'on' : ''
+    state.open = on
+    save()
+    if (!on) return open.focus()
+    if (!begun) {
+      begun = 1
+      say('desk', c.greeting)
+      for (const [who, s] of state.log) say(who, s)
+      if (!state.log.length && c.suggestions?.length) {
+        sug = el('div', { className: 'sug' }, ...c.suggestions.map(s => {
+          const b = el('button', { type: 'button', textContent: s })
+          b.addEventListener('click', () => ask(s))
+          return b
+        }))
+        log.append(sug)
+      }
+    }
+    text.focus()
+  }
+  open.addEventListener('click', () => { show(true); track('Opened the front desk') })
+  close.addEventListener('click', () => show(false))
+  root.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); show(false) } })
+
+  const place = () => { host.hidden = hidden() }
+  place()
+  for (const k of ['pushState', 'replaceState']) {
+    const orig = history[k]
+    history[k] = function (...a) { const r = orig.apply(this, a); place(); return r }
+  }
+  addEventListener('popstate', place)
+  d.body.append(host)
+  if (state.open && innerWidth > 480) show(true)
+})()

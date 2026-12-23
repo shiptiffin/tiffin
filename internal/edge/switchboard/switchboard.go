@@ -374,6 +374,7 @@ func (b *Board) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		woke, err := b.ctl.Wake(req.Context(), key)
 		if err != nil {
 			w.Header().Set("Retry-After", "5")
+			w.Header().Set(boxError, "cannot-start")
 			http.Error(w, "the app could not start: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
@@ -435,6 +436,7 @@ var errTooLong = errors.New("the request reached its time limit")
 func (b *Board) serveApp(w http.ResponseWriter, req *http.Request, key string) {
 	st, in, done, ok := b.acquire(key)
 	if !ok {
+		w.Header().Set(boxError, "no-instances")
 		http.Error(w, "this app has no running instances right now", http.StatusServiceUnavailable)
 		return
 	}
@@ -450,6 +452,11 @@ func (b *Board) serveApp(w http.ResponseWriter, req *http.Request, key string) {
 		defer cancel()
 	}
 	req = req.WithContext(ctx)
+	var sent *visitorBody
+	if req.Body != nil && req.Body != http.NoBody {
+		sent = &visitorBody{ReadCloser: req.Body}
+		req.Body = sent
+	}
 	target := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(in.Port)}
 	transport := b.proxy
 	if in.FreshConns {
@@ -488,13 +495,21 @@ func (b *Board) serveApp(w http.ResponseWriter, req *http.Request, key string) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
 			if errors.Is(context.Cause(req.Context()), errTooLong) {
+				w.Header().Set(boxError, "time-limit")
 				http.Error(w, tooLong(limit), http.StatusGatewayTimeout)
+				return
+			}
+			// The visitor closed the page or lost their connection: nobody
+			// reads this answer, and the app did nothing wrong.
+			if errors.Is(context.Cause(req.Context()), context.Canceled) || sent != nil && sent.broke.Load() {
+				w.WriteHeader(statusVisitorLeft)
 				return
 			}
 			var fe *peer.ForeignError
 			if errors.As(err, &fe) {
 				b.log.Warn("switchboard: an app's port is answered by another project's process", "host", req.Host, "addr", fe.Addr, "project", st.Project)
 			}
+			w.Header().Set(boxError, "no-answer")
 			http.Error(w, "the app did not answer: "+err.Error(), http.StatusBadGateway)
 		},
 	}
@@ -553,6 +568,29 @@ type bufferPool struct{ p sync.Pool }
 
 func (b *bufferPool) Get() []byte  { return *b.p.Get().(*[]byte) }
 func (b *bufferPool) Put(x []byte) { b.p.Put(&x) }
+
+// statusVisitorLeft is what the access log shows for a request the visitor
+// gave up on before the app answered (nginx's 499).
+const statusVisitorLeft = 499
+
+// visitorBody notes when a visitor's connection broke while they were still
+// sending.
+type visitorBody struct {
+	io.ReadCloser
+	broke atomic.Bool
+}
+
+func (b *visitorBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF && !errors.Is(err, http.ErrBodyReadAfterClose) {
+		b.broke.Store(true)
+	}
+	return n, err
+}
+
+// boxError marks an answer the box gave because the app couldn't, for the
+// access log (edgelog.BoxErrorHeader): the app may answer 502 itself.
+const boxError = "X-Tiffin-Error"
 
 func tooLong(limit time.Duration) string {
 	return fmt.Sprintf("the app took longer than its time limit for one request (%s), so the box stopped waiting. "+

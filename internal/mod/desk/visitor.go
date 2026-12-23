@@ -1,0 +1,341 @@
+package desk
+
+import (
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/mail"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// What one visitor and one project may ask. The box's daily spending cap
+// (Limits) holds over all of them.
+const (
+	visitorPerMinute = 6
+	visitorPerDay    = 40
+	projectPerDay    = 400
+	maxQuestion      = 1000 // characters
+	maxTurns         = 30   // in one conversation
+	sentTurns        = 12   // of them, sent along as context
+)
+
+//go:embed desk.js
+var widgetJS []byte
+
+// limiter counts per visitor address in memory: nothing about who asked is
+// written down. It starts over every UTC day.
+type limiter struct {
+	mu     sync.Mutex
+	day    string
+	minute int64
+	perDay map[string]int
+	perMin map[string]int
+}
+
+func (l *limiter) reset() {
+	l.day, l.minute = today(), time.Now().Unix()/60
+	l.perDay, l.perMin = map[string]int{}, map[string]int{}
+}
+
+func (l *limiter) allow(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.day != today() {
+		l.reset()
+	}
+	if m := time.Now().Unix() / 60; m != l.minute {
+		l.minute, l.perMin = m, map[string]int{}
+	}
+	if l.perMin[ip] >= visitorPerMinute || l.perDay[ip] >= visitorPerDay {
+		return false
+	}
+	l.perMin[ip]++
+	l.perDay[ip]++
+	return true
+}
+
+func (m *Module) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc(scriptPath, m.script)
+	mux.HandleFunc(basePath+"/chat", m.visitorChat)
+	mux.HandleFunc(basePath+"/contact", m.visitorContact)
+	return mux
+}
+
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+type widgetConfig struct {
+	Name        string   `json:"name"`
+	Greeting    string   `json:"greeting"`
+	Suggestions []string `json:"suggestions,omitempty"`
+	Color       string   `json:"color,omitempty"`
+	Side        string   `json:"side,omitempty"`
+	Hide        []string `json:"hide,omitempty"`
+	Only        []string `json:"only,omitempty"`
+}
+
+// script is the chat button, with the settings of the site asking for it.
+func (m *Module) script(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	site, ok := m.sites.Lookup(r.Context(), r.Host, "/")
+	var s Settings
+	if ok {
+		s, _ = m.settings(r.Context(), site.Project)
+	}
+	if !s.Enabled {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		return
+	}
+	s = m.filled(r.Context(), site.Project, s)
+	cfg, _ := json.Marshal(widgetConfig{s.Name, s.Greeting, s.Suggestions, s.Color, s.Side, s.Hide, s.Only})
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = io.WriteString(w, "window.__tiffinDesk="+string(cfg)+";\n")
+	_, _ = w.Write(widgetJS)
+}
+
+// filled gives the settings their defaults.
+func (m *Module) filled(ctx context.Context, project string, s Settings) Settings {
+	if s.Site == "" {
+		if k, err := m.store.knowledge(ctx, project); err == nil && k.Title != "" {
+			// "Crisp Hours: time tracking for teams" is Crisp Hours.
+			s.Site = strings.TrimSpace(strings.FieldsFunc(strings.NewReplacer(" - ", "|", " – ", "|", " — ", "|", ": ", "|", " · ", "|").Replace(k.Title), func(r rune) bool { return r == '|' })[0])
+		}
+		if s.Site == "" {
+			s.Site = m.mainHost(ctx, project)
+		}
+	}
+	if s.Name == "" {
+		s.Name = s.Site + " help"
+	}
+	if s.Greeting == "" {
+		s.Greeting = "Hi! Ask me anything about " + s.Site + "."
+	}
+	return s
+}
+
+type visitorMessage struct {
+	Chat  string `json:"chat"`
+	Page  string `json:"page"`
+	Text  string `json:"text"`
+	Email string `json:"email"`
+}
+
+// visitor checks a request from a page: which project it is for, that it
+// came from that project's own page, and that the visitor isn't over limit.
+func (m *Module) visitor(w http.ResponseWriter, r *http.Request) (c *Chat, in visitorMessage, ok bool) {
+	if r.Method != http.MethodPost {
+		reply(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	o, err := url.Parse(r.Header.Get("Origin"))
+	if err != nil || !strings.EqualFold(o.Host, r.Host) {
+		reply(w, http.StatusForbidden, map[string]string{"error": "ask from the site's own page"})
+		return
+	}
+	site, found := m.sites.Lookup(r.Context(), r.Host, "/")
+	if found {
+		s, err := m.settings(r.Context(), site.Project)
+		found = err == nil && s.Enabled
+	}
+	if !found {
+		reply(w, http.StatusNotFound, map[string]string{"error": "no front desk here"})
+		return
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&in); err != nil {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "the body must be JSON"})
+		return
+	}
+	in.Text = strings.TrimSpace(in.Text)
+	if utf8.RuneCountInString(in.Text) > maxQuestion {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "That's a bit long. Please keep it under 1,000 characters."})
+		return
+	}
+	if !strings.HasPrefix(in.Page, "/") || len(in.Page) > 300 {
+		in.Page = "/"
+	}
+	in.Page, _, _ = strings.Cut(in.Page, "?")
+	if !m.limit.allow(clientIP(r)) {
+		reply(w, http.StatusTooManyRequests, map[string]string{"error": "That's a lot of messages. Please try again in a little while."})
+		return
+	}
+	if in.Chat != "" {
+		if c, err = m.store.chat(r.Context(), in.Chat); err != nil {
+			m.failed(r.Context(), site.Project, "store", err)
+			reply(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong. Please try again."})
+			return
+		}
+		if c != nil && c.Project != site.Project {
+			c = nil
+		}
+	}
+	if c == nil {
+		id := make([]byte, 16)
+		_, _ = rand.Read(id)
+		c = &Chat{ID: hex.EncodeToString(id), Project: site.Project, App: site.App, Host: strings.ToLower(r.Host), Page: in.Page}
+	}
+	return c, in, true
+}
+
+type visitorReply struct {
+	Chat  string `json:"chat"`
+	Reply string `json:"reply"`
+	// Offer: show the form to leave an email address.
+	Offer bool `json:"offer"`
+}
+
+const cantAnswer = "I can't answer right now. Leave your email address below and the team will get back to you."
+
+func (m *Module) visitorChat(w http.ResponseWriter, r *http.Request) {
+	c, in, ok := m.visitor(w, r)
+	if !ok {
+		return
+	}
+	if in.Text == "" {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "Type a question first."})
+		return
+	}
+	// The answer is kept even when the visitor leaves before it is written.
+	ctx := context.WithoutCancel(r.Context())
+	msg := m.respond(ctx, c, in.Page, in.Text)
+	if err := m.store.add(ctx, c, msg); err != nil {
+		m.failed(ctx, c.Project, "store", err)
+	}
+	reply(w, http.StatusOK, visitorReply{c.ID, msg.Reply, !msg.Answered || msg.Kind == "problem" || msg.Kind == "request"})
+}
+
+// respond answers a message, within the limits.
+func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Message {
+	msg := Message{At: time.Now().UTC(), Page: page, Question: text, Reply: cantAnswer, Kind: "other", Topic: "not answered"}
+	if len(c.Messages) >= maxTurns {
+		msg.Reply = "We've covered a lot here. Leave your email address below and the team will take it from there."
+		return msg
+	}
+	all, err := m.store.spent(ctx, "", today())
+	if err == nil {
+		var own usage
+		own, err = m.store.spent(ctx, c.Project, today())
+		if own.Calls >= projectPerDay || all.Dollars >= m.limits(ctx).DailyDollars {
+			m.failed(ctx, c.Project, "limit", errors.New("today's limit for the front desk is reached: visitors can only leave a message until midnight UTC (tiffin desk status shows the spending)"))
+			return msg
+		}
+	}
+	if err != nil {
+		m.failed(ctx, c.Project, "store", err)
+		return msg
+	}
+	s, err := m.settings(ctx, c.Project)
+	if err != nil {
+		m.failed(ctx, c.Project, "store", err)
+		return msg
+	}
+	key, err := m.key(ctx)
+	if err != nil || key == "" {
+		m.failed(ctx, c.Project, "key", errors.New("no Anthropic API key is set (tiffin desk key)"))
+		return msg
+	}
+	k, err := m.store.knowledge(ctx, c.Project)
+	if err != nil {
+		m.failed(ctx, c.Project, "store", err)
+		return msg
+	}
+	s = m.filled(ctx, c.Project, s)
+	history := []Message{}
+	for _, h := range c.Messages {
+		if h.Reply != "" && h.Question != "" {
+			history = append(history, h)
+		}
+	}
+	history = history[max(0, len(history)-sentTurns):]
+	a, err := m.ask(ctx, key, question{site: s.Site, host: m.mainHost(ctx, c.Project), name: s.Name, notes: s.Notes, knowledge: k.body, history: history, page: page, text: text})
+	if a.micros > 0 {
+		if err := m.store.spend(ctx, c.Project, a.micros); err != nil {
+			m.failed(ctx, c.Project, "store", err)
+		}
+	}
+	switch {
+	case errors.Is(err, errDeclined):
+		msg.Reply = "I can't help with that one. If it's about " + s.Site + ", leave your email address below and the team will get back to you."
+		return msg
+	case err != nil:
+		m.failed(ctx, c.Project, "claude", err)
+		return msg
+	}
+	m.p.Solved(ctx, problem(c.Project, "claude", "", ""))
+	msg.Reply, msg.Answered, msg.Kind, msg.Topic = strings.TrimSpace(a.Reply), a.Answered, a.Kind, clip(strings.TrimSpace(a.Topic), 80)
+	if msg.Kind == "problem" && !c.Test {
+		pr := problem(c.Project, "visitor/"+strings.ToLower(msg.Topic), "A visitor reports a problem: "+msg.Topic, "Read it in their words: tiffin desk chat "+c.ID)
+		pr.App, pr.Where, pr.Level = c.App, page, "warning"
+		m.p.Report(ctx, pr)
+	}
+	return msg
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+// failed files what keeps the front desk from answering, so it is never
+// only the visitor who knows.
+func (m *Module) failed(ctx context.Context, project, group string, err error) {
+	m.p.Log.Warn("front desk", "project", project, "what", group, "err", err)
+	m.p.Report(ctx, problem(project, group, "The front desk can't answer visitors", err.Error()))
+}
+
+// visitorContact takes an email address to reply to and tells the owner.
+func (m *Module) visitorContact(w http.ResponseWriter, r *http.Request) {
+	c, in, ok := m.visitor(w, r)
+	if !ok {
+		return
+	}
+	a, err := mail.ParseAddress(strings.TrimSpace(in.Email))
+	if err != nil || len(a.Address) > 254 || !strings.Contains(a.Address[strings.LastIndexByte(a.Address, '@'):], ".") {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "That email address doesn't look right."})
+		return
+	}
+	ctx := context.WithoutCancel(r.Context())
+	if in.Text != "" || len(c.Messages) == 0 {
+		msg := Message{At: time.Now().UTC(), Page: in.Page, Question: in.Text, Kind: "other", Topic: "left a message"}
+		if err := m.store.add(ctx, c, msg); err != nil {
+			m.failed(ctx, c.Project, "store", err)
+			reply(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong. Please try again."})
+			return
+		}
+		c.Messages = append(c.Messages, msg)
+	}
+	if err := m.store.setEmail(ctx, c.ID, a.Address); err != nil {
+		m.failed(ctx, c.Project, "store", err)
+		reply(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong. Please try again."})
+		return
+	}
+	last := c.Messages[len(c.Messages)-1].Question
+	go m.p.Notify(ctx, c.Project, "A visitor on "+c.Host+" wants a reply at "+a.Address+". They wrote: \""+clip(last, 400)+"\" (tiffin desk chat "+c.ID+")")
+	reply(w, http.StatusOK, visitorReply{Chat: c.ID, Reply: "Thank you! We'll write to you at " + a.Address + "."})
+}
+
+// clientIP is the visitor's address: the edge appends it to X-Forwarded-For.
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		return strings.TrimSpace(parts[len(parts)-1])
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return host
+}

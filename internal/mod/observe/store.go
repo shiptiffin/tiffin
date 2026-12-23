@@ -257,8 +257,14 @@ const keptEvents = 20
 
 // RecordEvent groups an event into its issue. A resolved issue that sees a
 // new event is unresolved again (a regression). It returns the issue and
-// whether it is new.
+// whether it is new or back.
 func (s *Store) RecordEvent(ctx context.Context, project, app string, e *sentry.Event) (*Issue, bool, error) {
+	return s.RecordEvents(ctx, project, app, e, 1)
+}
+
+// RecordEvents is RecordEvent for n occurrences of which e is the last. The
+// second result is true for a new issue and for a resolved one that is back.
+func (s *Store) RecordEvents(ctx context.Context, project, app string, e *sentry.Event, n int64) (*Issue, bool, error) {
 	fp := sentry.Fingerprint(e)
 	at := e.Timestamp.UTC()
 	if at.IsZero() || at.After(time.Now().Add(5*time.Minute)) {
@@ -279,21 +285,22 @@ func (s *Store) RecordEvent(ctx context.Context, project, app string, e *sentry.
 		return nil, false, err
 	}
 	defer tx.Rollback()
-	var id string
+	var id, status string
 	created := false
-	err = tx.QueryRowContext(ctx, `SELECT id FROM issues WHERE project = ? AND app = ? AND fingerprint = ?`, project, app, fp).Scan(&id)
+	err = tx.QueryRowContext(ctx, `SELECT id, status FROM issues WHERE project = ? AND app = ? AND fingerprint = ?`, project, app, fp).Scan(&id, &status)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		id, created = ids.New("iss"), true
 		_, err = tx.ExecContext(ctx, `INSERT INTO issues(id, project, app, fingerprint, title, culprit, level, platform, status, count, first_seen, last_seen, last_release)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unresolved', 1, ?, ?, ?)`,
-			id, project, app, fp, sentry.Title(e), sentry.Culprit(e), e.Level, e.Platform, at.Format(time.RFC3339Nano), at.Format(time.RFC3339Nano), e.Release)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unresolved', ?, ?, ?, ?)`,
+			id, project, app, fp, sentry.Title(e), sentry.Culprit(e), e.Level, e.Platform, n, at.Format(time.RFC3339Nano), at.Format(time.RFC3339Nano), e.Release)
 	case err == nil:
-		_, err = tx.ExecContext(ctx, `UPDATE issues SET count = count + 1, title = ?, culprit = ?, level = ?,
+		created = status == "resolved"
+		_, err = tx.ExecContext(ctx, `UPDATE issues SET count = count + ?, title = ?, culprit = ?, level = ?,
 			last_seen = MAX(last_seen, ?), last_release = CASE WHEN ? != '' THEN ? ELSE last_release END,
 			status = CASE WHEN status = 'resolved' THEN 'unresolved' ELSE status END,
 			resolved_at = CASE WHEN status = 'resolved' THEN NULL ELSE resolved_at END
-			WHERE id = ?`, sentry.Title(e), sentry.Culprit(e), e.Level, at.Format(time.RFC3339Nano), e.Release, e.Release, id)
+			WHERE id = ?`, n, sentry.Title(e), sentry.Culprit(e), e.Level, at.Format(time.RFC3339Nano), e.Release, e.Release, id)
 	}
 	if err != nil {
 		return nil, false, err
@@ -306,8 +313,8 @@ func (s *Store) RecordEvent(ctx context.Context, project, app string, e *sentry.
 		return nil, false, err
 	}
 	minute := time.Now().Unix() / 60
-	if _, err := tx.ExecContext(ctx, `INSERT INTO error_counts(project, minute, n) VALUES (?, ?, 1)
-		ON CONFLICT(project, minute) DO UPDATE SET n = n + 1`, project, minute); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO error_counts(project, minute, n) VALUES (?, ?, ?)
+		ON CONFLICT(project, minute) DO UPDATE SET n = n + excluded.n`, project, minute, n); err != nil {
 		return nil, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM error_counts WHERE minute < ?`, minute-24*60); err != nil {
@@ -323,6 +330,45 @@ func (s *Store) RecordEvent(ctx context.Context, project, app string, e *sentry.
 		return nil, false, err
 	}
 	return &is, created, nil
+}
+
+// issueMaxAge is how long an issue nobody saw again is kept; maxIssues is
+// how many a project keeps.
+const (
+	issueMaxAge = 90 * 24 * time.Hour
+	maxIssues   = 500
+)
+
+// PruneIssues drops issues not seen for issueMaxAge.
+func (s *Store) PruneIssues(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := time.Now().Add(-issueMaxAge).UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM issue_events WHERE issue_id IN (SELECT id FROM issues WHERE last_seen < ?)`, before); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM issues WHERE last_seen < ?`, before)
+	return err
+}
+
+// roomFor reports whether project may open the issue fingerprint names: one
+// it has, or a new one while it has fewer than maxIssues.
+func (s *Store) roomFor(ctx context.Context, project, app, fingerprint string) bool {
+	var known, total int
+	if s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(app = ? AND fingerprint = ?), 0), COUNT(*) FROM issues WHERE project = ?`,
+		app, fingerprint, project).Scan(&known, &total) != nil {
+		return false
+	}
+	return known > 0 || total < maxIssues
+}
+
+// ResolveFingerprint marks an unresolved issue resolved.
+func (s *Store) ResolveFingerprint(ctx context.Context, project, app, fingerprint string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `UPDATE issues SET status = 'resolved', resolved_at = ? WHERE project = ? AND app = ? AND fingerprint = ? AND status = 'unresolved'`,
+		now(), project, app, fingerprint)
+	return err
 }
 
 // ErrorCount returns error events per project over the last window.

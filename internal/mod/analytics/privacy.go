@@ -34,7 +34,8 @@ func privacyText(s Settings, revenue bool) string {
 	b.WriteString("### Analytics\n\n")
 	b.WriteString("We count visits to this site with first-party analytics that runs on our own server; nothing is sent to anyone else. " +
 		"For each page view we keep the page's address without its query string, the name of the site that sent you (such as \"news.ycombinator.com\"), " +
-		"your country, the kind of browser, system and device, and the time. Visitors are told apart by a code made from the site, your IP address and " +
+		"your country, the kind of browser, system and device, and the time. We also note which buttons and links are clicked, which forms are started and sent " +
+		"(never what is typed in them), how long and how far a page is read, and errors a page runs into. Visitors are told apart by a code made from the site, your IP address and " +
 		"browser string and a secret that changes every day and is deleted within 48 hours, so visits on different days can't be linked. " +
 		"No IP addresses or browser strings are stored. Bots are not counted, and neither is anyone whose browser sends Global Privacy Control.\n\n")
 	if !s.Attribution {

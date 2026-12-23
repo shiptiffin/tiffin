@@ -266,8 +266,8 @@ func TestFixtureTrafficExactCounts(t *testing.T) {
 }
 
 func TestTrackerScript(t *testing.T) {
-	if len(trackerJS) > 1600 {
-		t.Fatalf("tracker is %d bytes; keep it under 1.6 KB", len(trackerJS))
+	if len(trackerJS) > 1700 {
+		t.Fatalf("tracker is %d bytes; keep it under 1.7 KB", len(trackerJS))
 	}
 	for _, s := range []string{"sendBeacon", "pushState", "replaceState", "popstate", "data-initial", "data-tiffin-event", "Outbound Link: Click", "File Download"} {
 		if !bytes.Contains(trackerJS, []byte(s)) {

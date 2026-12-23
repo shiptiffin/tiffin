@@ -171,8 +171,15 @@ var trailingArg = map[string]string{"sql": "sql", "sql-write": "sql", "kv-get": 
 // examples replace a generated command's example where a sample reads
 // better than the bare command (a JSON body, say).
 var examples = map[string]string{
-	"analytics-next":   "  tiffin analytics next --project shop --app web --after page:/pricing --period 7d",
-	"analytics-funnel": "  tiffin analytics funnel --project shop --steps page:/,page:/pricing,Signup --period 7d",
+	"analytics-next":     "  tiffin analytics next --project shop --app web --after page:/pricing --period 7d",
+	"analytics-journeys": "  tiffin analytics journeys --project shop --period 24h --outcome bounced",
+	"analytics-paths":    "  tiffin analytics paths --project shop --period 7d --device mobile",
+	"desk-set":           "  tiffin desk set shop --enabled --notes \"Refunds within 30 days.\"\n  tiffin desk set shop --hide /app/*,/checkout",
+	"desk-ask":           "  tiffin desk ask shop --question \"How much does it cost?\"",
+	"desk-key":           "  tiffin desk key --key \"$ANTHROPIC_API_KEY\"\n  tiffin desk key --from shop",
+	"desk-limits":        "  tiffin desk limits --daily-dollars 5",
+	"desk-chats":         "  tiffin desk chats --project shop --unanswered",
+	"analytics-funnel":   "  tiffin analytics funnel --project shop --steps page:/,page:/pricing,Signup --period 7d",
 	"dns-records-delete": "  tiffin dns records delete --records '[{\"type\":\"A\",\"name\":\"old.example.com\"}]'\n" +
 		"  tiffin dns records delete --records '[{\"type\":\"TXT\",\"name\":\"example.com\",\"value\":\"google-site-verification=abc\"}]'",
 }
