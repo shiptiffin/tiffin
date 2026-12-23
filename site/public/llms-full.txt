@@ -6883,6 +6883,9 @@ same filters as the overview, and are under **Analytics › Journeys** in the da
 
 - A visit **bounced** when it saw one page and did nothing on it. It **converted** when it
   reached a `Signup`, `Purchase` or similar event, or the end of the project's funnel.
+- Only visits where a browser said what happened are in them. One that loaded pages and said
+  nothing is counted apart, as `silent`: mostly scrapers that call themselves Chrome, with
+  the few people who asked not to be tracked. The overview still counts it.
 - Recorded: the words on a button or link (long numbers and email addresses masked), where a link goes, a
   form's name, seconds in view, scroll depth and errors in the browser, which also become
   [issues](https://shiptiffin.com/docs/observe.md#errors). Never recorded: what people type, or the page's content.

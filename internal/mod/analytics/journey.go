@@ -118,6 +118,9 @@ type Visit struct {
 	Outcome   string    `json:"outcome" enum:"bounced,left,converted" doc:"bounced: one page and nothing done on it. converted: it reached a sign-up or purchase event, or the end of the project's funnel. left: everything else."`
 	Goal      string    `json:"goal,omitempty" doc:"The event that converted it"`
 	Steps     []Step    `json:"steps,omitempty" doc:"In order; at most 100"`
+	// seen: a browser said what happened on a page. A scraper that calls
+	// itself Chrome loads pages and says nothing.
+	seen bool
 }
 
 // Step is one thing a visit did.
@@ -213,6 +216,9 @@ func buildVisit(evs []Event, goal string) *Visit {
 		if e.Kind == kindAuto && e.Props != "" {
 			_ = json.Unmarshal([]byte(e.Props), &p)
 		}
+		if e.Kind != "pageview" {
+			v.seen = true
+		}
 		reached := ""
 		switch {
 		case e.Kind == "pageview":
@@ -270,7 +276,8 @@ type Paths struct {
 	Project   string        `json:"project"`
 	From      time.Time     `json:"from"`
 	To        time.Time     `json:"to"`
-	Visits    int64         `json:"visits"`
+	Visits    int64         `json:"visits" doc:"Visits where a browser said what happened"`
+	Silent    int64         `json:"silent" doc:"Left out of everything here: visits that loaded pages and said nothing. Mostly scrapers, with the few people who asked not to be tracked"`
 	Bounced   int64         `json:"bounced" doc:"One page and nothing done on it"`
 	Converted int64         `json:"converted" doc:"Reached a sign-up or purchase event, or the end of the project's funnel"`
 	Landings  []LandingPage `json:"landings" doc:"The pages visits began on, busiest first"`
@@ -494,8 +501,10 @@ type JourneyQuery struct {
 	FilterQuery
 }
 
-// visits walks a query's visits after writing what is still buffered.
-func (m *Module) visits(ctx context.Context, in *JourneyQuery, fn func(*Visit)) (from, to time.Time, err error) {
+// visits walks a query's visits after writing what is still buffered, and
+// counts the silent ones: a page most scrapers leave at once is not a page
+// people leave.
+func (m *Module) visits(ctx context.Context, in *JourneyQuery, fn func(*Visit)) (from, to time.Time, silent int64, err error) {
 	if err = m.ready(ctx, in.Project); err != nil {
 		return
 	}
@@ -512,7 +521,13 @@ func (m *Module) visits(ctx context.Context, in *JourneyQuery, fn func(*Visit)) 
 	if spec, ok := m.spec(ctx, in.Project); ok && spec.Funnel != nil && len(spec.Funnel.Steps) > 0 {
 		goal = spec.Funnel.Steps[len(spec.Funnel.Steps)-1]
 	}
-	err = m.store.EachVisit(ctx, Query{Project: in.Project, App: in.App, From: from, To: to, Filters: in.filters()}, goal, fn)
+	err = m.store.EachVisit(ctx, Query{Project: in.Project, App: in.App, From: from, To: to, Filters: in.filters()}, goal, func(v *Visit) {
+		if v.seen {
+			fn(v)
+		} else {
+			silent++
+		}
+	})
 	return
 }
 
@@ -521,6 +536,7 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 		"Follow single visits from page to page",
 		"The latest visits, each from where it came from to where it ended: pages in order with the time in view and how far down each was seen, "+
 			"clicks with the words clicked, forms begun and sent, errors in the browser and custom events, and whether it bounced, left or converted. "+
+			"Visits whose browser said nothing (mostly scrapers) are left out and counted in silent. "+
 			"Filter like analytics overview, or by outcome. For the totals read analytics paths."+untrusted, "analytics")),
 		api.Wrap(func(ctx context.Context, in *struct {
 			JourneyQuery
@@ -532,6 +548,7 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 				From    time.Time `json:"from"`
 				To      time.Time `json:"to"`
 				Total   int       `json:"total" doc:"Visits that match"`
+				Silent  int64     `json:"silent" doc:"Visits left out because the browser said nothing: mostly scrapers"`
 				Visits  []*Visit  `json:"visits"`
 			}
 		}, error) {
@@ -545,7 +562,7 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 				sort.Slice(keep, func(i, j int) bool { return keep[i].StartedAt.After(keep[j].StartedAt) })
 				keep = keep[:min(limit, len(keep))]
 			}
-			from, to, err := m.visits(ctx, &in.JourneyQuery, func(v *Visit) {
+			from, to, silent, err := m.visits(ctx, &in.JourneyQuery, func(v *Visit) {
 				if in.Outcome != "" && v.Outcome != in.Outcome {
 					return
 				}
@@ -564,10 +581,11 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 					From    time.Time `json:"from"`
 					To      time.Time `json:"to"`
 					Total   int       `json:"total" doc:"Visits that match"`
+					Silent  int64     `json:"silent" doc:"Visits left out because the browser said nothing: mostly scrapers"`
 					Visits  []*Visit  `json:"visits"`
 				}
 			}{}
-			out.Body.Project, out.Body.From, out.Body.To, out.Body.Total, out.Body.Visits = in.Project, from, to, total, keep
+			out.Body.Project, out.Body.From, out.Body.To, out.Body.Total, out.Body.Silent, out.Body.Visits = in.Project, from, to, total, silent, keep
 			return out, nil
 		}))
 
@@ -581,7 +599,7 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 			Limit int `query:"limit" minimum:"1" maximum:"100" default:"15" doc:"Rows per table"`
 		}) (*struct{ Body *Paths }, error) {
 			b := newPathsBuilder()
-			from, to, err := m.visits(ctx, &in.JourneyQuery, b.add)
+			from, to, silent, err := m.visits(ctx, &in.JourneyQuery, b.add)
 			if err != nil {
 				return nil, err
 			}
@@ -590,7 +608,7 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 				limit = 15
 			}
 			p := b.done(limit)
-			p.Project, p.From, p.To = in.Project, from, to
+			p.Project, p.From, p.To, p.Silent = in.Project, from, to, silent
 			return &struct{ Body *Paths }{p}, nil
 		}))
 }

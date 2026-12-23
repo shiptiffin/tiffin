@@ -49,11 +49,12 @@ export function JourneysPage({ project }: { project: string }) {
       {p && p.visits > 0 && (
         <StateLine>
           {countWords(p.visits, "visit", "visits", true)}: {pct(p.bounced / p.visits)} left without doing anything, {pct(p.converted / p.visits)} converted.
+          {p.silent > 0 && ` ${countWords(p.silent, "more visit", "more visits", true)} said nothing about what they did, mostly scrapers, and ${p.silent === 1 ? "is" : "are"} left out.`}
         </StateLine>
       )}
       {paths.isPending && <Skeleton className="mt-8 h-60" />}
       {paths.isError && <ProblemNote className="mt-8" error={paths.error} />}
-      {p && p.visits === 0 && <p className="mt-8 text-[0.875rem] text-ink-3">No visits in this period.</p>}
+      {p && p.visits === 0 && <p className="mt-8 text-[0.875rem] text-ink-3">{p.silent > 0 ? `No visits to follow in this period. ${countWords(p.silent, "visit", "visits", true)} loaded pages and said nothing: mostly scrapers.` : "No visits in this period."}</p>}
 
       {p && p.visits > 0 && (
         <div className="grid gap-x-12 lg:grid-cols-2">

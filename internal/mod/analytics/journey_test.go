@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/edge"
 )
 
@@ -140,5 +141,44 @@ func TestSiteScriptAndBeacon(t *testing.T) {
 	}
 	if hosts := m.pageScriptHosts(); len(hosts[host]) != 1 {
 		t.Fatalf("hosts with the script: %v", hosts)
+	}
+}
+
+// A scraper that calls itself Chrome loads pages and says nothing. It must
+// not make a page look like one people leave.
+func TestSilentVisitsAreLeftOut(t *testing.T) {
+	m, p, owner, _ := filterFixture(t)
+	at := time.Now().UTC().Add(-time.Hour)
+	ev := func(sess int64, sec int, kind, name, props string) Event {
+		return Event{TS: at.Add(time.Duration(sec) * time.Second), Project: "shop", App: "web", Kind: kind, Name: name, Path: "/", Props: props, Session: sess, Visitor: sess}
+	}
+	if err := m.store.Insert(context.Background(), []Event{
+		ev(901, 0, "pageview", "pageview", ""),
+		ev(902, 0, "pageview", "pageview", ""),
+		ev(903, 0, "pageview", "pageview", ""),
+		ev(903, 9, kindAuto, "$leave", `{"seconds":9,"scroll":40}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := api.New(api.Deps{DB: p.DB, Engine: p.Engine, Tokens: p.Tokens, Platform: p, PublicURL: p.PublicURL}).Handler()
+	for _, what := range []string{"paths", "journeys"} {
+		r := httptest.NewRequest("GET", "/v1/analytics/"+what+"?project=shop&period=24h", nil)
+		r.Header.Set("Authorization", "Bearer "+owner)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var got struct {
+			Visits        any
+			Total, Silent int
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		n := got.Total
+		if v, ok := got.Visits.(float64); ok {
+			n = int(v)
+		}
+		if w.Code != 200 || n != 1 || got.Silent != 2 {
+			t.Fatalf("%s: %d %s", what, w.Code, w.Body)
+		}
 	}
 }
