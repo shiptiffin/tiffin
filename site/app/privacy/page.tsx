@@ -97,6 +97,7 @@ const sections: Section[] = [
         <p>
           We set one first-party cookie, <code>tiffin_first_visit</code>, for 90 days. It holds a random code and no personal details. It shows us which site or campaign first sent you and when you come back, so we can tell new visitors from returning ones. Only this site can read it. It is never shared or used across sites, and we don&rsquo;t set it for visitors in the EU, EEA or UK. To opt out, turn on Global Privacy Control in your browser or use the <a href="/_tiffin/opt-out">opt-out page</a>.
         </p>
+        <p>If you ask a question in the chat, an AI assistant from Anthropic answers it. We keep the conversation so we can answer you and improve the site.</p>
       </>
     ),
   },
