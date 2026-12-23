@@ -3223,7 +3223,8 @@ apps: {
 Rapid pushes to one branch coalesce: while one builds, only the newest waiting push is
 built next (the ones in between show as *skipped*). A push is checked against its branch
 on GitHub before it deploys: one that arrives after the branch moved on (a late or replayed
-delivery) is skipped, so an older commit never replaces a newer one. A commit message with `[skip deploy]`
+delivery) is skipped, so an older commit never replaces a newer one. Newer commits that change
+nothing under the app's `watch` paths don't count: the older one still deploys. A commit message with `[skip deploy]`
 or `[skip ci]` deploys nothing. On the app's page: the connected repository and branch,
 each version's commit (message, author, SHA), **Redeploy** and **Disconnect repo**.
 
