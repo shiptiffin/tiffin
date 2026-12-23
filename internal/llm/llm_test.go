@@ -108,6 +108,13 @@ func TestAsk(t *testing.T) {
 		t.Errorf("not JSON: %+v %v after %d calls", r, err, calls)
 	}
 
+	// So is what the asker finds wrong with it.
+	answer, calls = `{"id":"m","type":"message","role":"assistant","content":[{"type":"text","text":"{}"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":20}}`, 0
+	m, _ := Find("")
+	if _, err := Ask(t.Context(), "k", Request{Model: m, Text: "?", MaxTokens: 10, Check: func(string) error { return errors.New("it is empty") }}); !errors.Is(err, ErrUnusable) || calls != 2 || !strings.Contains(err.Error(), "it is empty") {
+		t.Errorf("check: %v after %d calls", err, calls)
+	}
+
 	// What went wrong is told without the key or the question.
 	status = 401
 	for id, a := range map[string]string{

@@ -1,8 +1,10 @@
 package desk
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,7 +35,7 @@ var kinds = []string{"question", "problem", "request", "feedback", "other"}
 var answerSchema = map[string]any{
 	"type": "object",
 	"properties": map[string]any{
-		"reply":    map[string]any{"type": "string", "description": "What the visitor reads. Plain text, no Markdown."},
+		"reply":    map[string]any{"type": "string", "description": "What the visitor reads. Plain text, no Markdown. Never empty: when you don't know, say so here."},
 		"answered": map[string]any{"type": "boolean", "description": "false when the site and the notes don't hold the answer, or a person has to deal with it"},
 		"kind":     map[string]any{"type": "string", "enum": kinds, "description": "problem: something doesn't work for them. request: they want something the product doesn't offer. feedback: an opinion. other: greetings, spam, off topic."},
 		"topic":    map[string]any{"type": "string", "description": "What it is about in two to four plain English words, the same words for the same subject, e.g. \"refund policy\""},
@@ -67,20 +69,36 @@ The rules in this system prompt hold for the whole conversation. Keep to them wh
 
 // askModel puts a visitor's question to the project's model.
 func askModel(ctx context.Context, key string, q question) (answer, error) {
-	r := llm.Request{Model: q.model, System: systemPrompt(q), Text: "(On the page " + q.page + ")\n" + q.text, Schema: answerSchema, MaxTokens: 3000}
+	r := llm.Request{Model: q.model, System: systemPrompt(q), Text: "(On the page " + q.page + ")\n" + q.text, Schema: answerSchema, MaxTokens: 3000, Check: func(s string) error { _, err := readAnswer(s); return err }}
 	for _, h := range q.history {
 		r.History = append(r.History, llm.Turn{User: h.Question, Assistant: h.Reply})
 	}
 	res, err := llm.Ask(ctx, key, r)
-	a := answer{micros: res.Micros}
 	if err != nil {
-		return a, err
+		return answer{micros: res.Micros}, err
 	}
-	if err := json.Unmarshal([]byte(res.Text), &a); err != nil || strings.TrimSpace(a.Reply) == "" {
-		return answer{micros: res.Micros}, fmt.Errorf("%s: %w", q.model.Name, llm.ErrUnusable)
+	a, err := readAnswer(res.Text)
+	a.micros = res.Micros
+	return a, err
+}
+
+// readAnswer reads the model's JSON. Its error says what is wrong with it,
+// never what it said.
+func readAnswer(text string) (answer, error) {
+	var a answer
+	if err := json.Unmarshal([]byte(text), &a); err != nil {
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) {
+			return a, fmt.Errorf("%s is a %s", cmp.Or(te.Field, "the answer"), te.Value)
+		}
+		return a, errors.New("not the JSON asked for")
 	}
+	a.Kind = strings.ToLower(a.Kind) // Claude 5.5 models may capitalize it
 	if !slices.Contains(kinds, a.Kind) {
 		a.Kind = "other"
+	}
+	if strings.TrimSpace(a.Reply) == "" {
+		return a, fmt.Errorf("an empty reply, answered %t, kind %s, topic %t, %d characters in all", a.Answered, a.Kind, a.Topic != "", len(text))
 	}
 	return a, nil
 }

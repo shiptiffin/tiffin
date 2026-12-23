@@ -99,7 +99,8 @@ type Request struct {
 	System    string // kept in the maker's cache between questions
 	History   []Turn
 	Text      string
-	Schema    map[string]any // the JSON the reply must be
+	Schema    map[string]any          // the JSON the reply must be
+	Check     func(text string) error // what else must be right about it; optional
 	MaxTokens int
 }
 
@@ -131,6 +132,11 @@ func Ask(ctx context.Context, key string, r Request) (Reply, error) {
 		out, err := p.ask(ctx, key, r)
 		if err == nil && !json.Valid([]byte(out.Text)) {
 			err = fmt.Errorf("%s: %w (%d characters that are not JSON)", r.Model.Name, ErrUnusable, len(out.Text))
+		}
+		if err == nil && r.Check != nil {
+			if bad := r.Check(out.Text); bad != nil {
+				err = fmt.Errorf("%s: %w (%v)", r.Model.Name, ErrUnusable, bad)
+			}
 		}
 		micros += out.Micros
 		if err != nil {

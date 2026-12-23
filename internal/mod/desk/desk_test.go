@@ -325,3 +325,20 @@ func TestChoosingAModel(t *testing.T) {
 		t.Fatalf("gone: %s", got)
 	}
 }
+
+func TestReadingAnAnswer(t *testing.T) {
+	a, err := readAnswer(`{"reply":"It is free.","answered":true,"kind":"Question","topic":"price"}`)
+	if err != nil || a.Reply != "It is free." || !a.Answered || a.Kind != "question" {
+		t.Errorf("%+v %v", a, err)
+	}
+	for text, want := range map[string]string{
+		`{"reply":"","answered":false,"kind":"question","topic":"price"}`:       "an empty reply, answered false",
+		`{"reply":{"text":"secret"},"answered":true,"kind":"other","topic":""}`: "reply is a object",
+		`["secret"]`: "the answer is a array",
+		`secret`:     "not the JSON asked for",
+	} {
+		if _, err := readAnswer(text); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+}
