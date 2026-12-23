@@ -9,8 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/cli"
@@ -36,6 +39,11 @@ func TestAllModulesRegister(t *testing.T) {
 			t.Errorf("CLI path %q used by %s and %s", cli, prev, o.OperationID)
 		}
 		seen[cli] = o.OperationID
+		// An unexported embedded struct silently loses its parameters.
+		if strings.HasPrefix(o.OperationID, "analytics-") && strings.Contains(o.Path, "/v1/analytics/") && o.Method == "GET" &&
+			!strings.Contains(o.Path, "{project}") && !slices.ContainsFunc(o.Parameters, func(p *huma.Param) bool { return p.Name == "project" }) && !strings.Contains(o.OperationID, "box") {
+			t.Errorf("%s: can't be asked for one project", o.OperationID)
+		}
 		if o.Summary == "" || o.Description == "" {
 			t.Errorf("%s: missing summary/description", o.OperationID)
 		}

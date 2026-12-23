@@ -369,6 +369,7 @@ export const mod2 = {
   // front desk
   desk: (p: string) => request<Desk>("GET", `${P(p)}/desk`),
   setDesk: (p: string, c: DeskChange) => request<Desk>("PATCH", `${P(p)}/desk`, c),
+  setDeskKey: (key: string) => request<unknown>("PUT", "/v1/desk/key", { key }),
   deskLearn: (p: string) => request<S["DeskKnowledge"]>("POST", `${P(p)}/desk/learn`, {}),
   deskTopics: (p: string) => request<S["Desk-topicsResponse"]>("GET", `/v1/desk/topics${qs({ project: p })}`).then((r) => r.topics ?? []),
   deskChats: (p: string, o: { unanswered?: boolean; contacts?: boolean }) =>

@@ -73,7 +73,7 @@ func (m *Module) senderFault(ctx context.Context, p *platform.Platform, project,
 	}
 	_, domain, _ := strings.Cut(a.Address, "@")
 	return fmt.Sprintf("services.email.from is %s, but %s is not verified for this project, so every email it sends is refused, sign-in links included. "+
-		"Run `tiffin email sending-domain set %s --project %s` and add the records it lists", a.Address, domain, domain, project)
+		"Run `tiffin email sending-domain set %s --domain %s` and add the records it lists", a.Address, domain, project, domain)
 }
 
 // checkSenders reports every project whose configured sender would be

@@ -6527,7 +6527,7 @@ learn what people want. It answers with Claude Haiku and needs an
 [Anthropic API key](https://platform.claude.com/settings/keys).
 
 ```sh
-tiffin desk key --key "$ANTHROPIC_API_KEY"   # once for the box; or --from PROJECT to copy that project's
+tiffin desk key --key "$ANTHROPIC_API_KEY"   # once for the box; or --from PROJECT to copy that project's (or paste it on the project's Front desk page)
 tiffin desk set shop --enabled               # the button is on; the site is being read
 tiffin desk ask shop --question "How much does it cost?"
 ```

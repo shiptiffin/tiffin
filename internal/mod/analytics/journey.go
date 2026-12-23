@@ -485,7 +485,7 @@ func (b *pathsBuilder) done(limit int) *Paths {
 	return o
 }
 
-type journeyQuery struct {
+type JourneyQuery struct {
 	Project string `query:"project" required:"true" doc:"Project"`
 	App     string `query:"app" doc:"One app (default all apps)"`
 	Period  string `query:"period" enum:"today,yesterday,24h,7d,30d,90d,12mo" doc:"Default 7d. Days are UTC. Ignored when from is set."`
@@ -495,7 +495,7 @@ type journeyQuery struct {
 }
 
 // visits walks a query's visits after writing what is still buffered.
-func (m *Module) visits(ctx context.Context, in *journeyQuery, fn func(*Visit)) (from, to time.Time, err error) {
+func (m *Module) visits(ctx context.Context, in *JourneyQuery, fn func(*Visit)) (from, to time.Time, err error) {
 	if err = m.ready(ctx, in.Project); err != nil {
 		return
 	}
@@ -523,7 +523,7 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 			"clicks with the words clicked, forms begun and sent, errors in the browser and custom events, and whether it bounced, left or converted. "+
 			"Filter like analytics overview, or by outcome. For the totals read analytics paths."+untrusted, "analytics")),
 		api.Wrap(func(ctx context.Context, in *struct {
-			journeyQuery
+			JourneyQuery
 			Outcome string `query:"outcome" enum:"bounced,left,converted" doc:"Only visits that ended this way"`
 			Limit   int    `query:"limit" minimum:"1" maximum:"200" default:"20" doc:"Visits to return, latest first"`
 		}) (*struct {
@@ -545,7 +545,7 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 				sort.Slice(keep, func(i, j int) bool { return keep[i].StartedAt.After(keep[j].StartedAt) })
 				keep = keep[:min(limit, len(keep))]
 			}
-			from, to, err := m.visits(ctx, &in.journeyQuery, func(v *Visit) {
+			from, to, err := m.visits(ctx, &in.JourneyQuery, func(v *Visit) {
 				if in.Outcome != "" && v.Outcome != in.Outcome {
 					return
 				}
@@ -577,11 +577,11 @@ func (m *Module) registerJourneyAPI(a huma.API) {
 			"the pages visits end on; the moves between pages; what is clicked (and clicked in vain); which forms are begun and not sent; and what each source's visits come to. "+
 			"This is where a site loses people. Filter like analytics overview."+untrusted, "analytics")),
 		api.Wrap(func(ctx context.Context, in *struct {
-			journeyQuery
+			JourneyQuery
 			Limit int `query:"limit" minimum:"1" maximum:"100" default:"15" doc:"Rows per table"`
 		}) (*struct{ Body *Paths }, error) {
 			b := newPathsBuilder()
-			from, to, err := m.visits(ctx, &in.journeyQuery, b.add)
+			from, to, err := m.visits(ctx, &in.JourneyQuery, b.add)
 			if err != nil {
 				return nil, err
 			}

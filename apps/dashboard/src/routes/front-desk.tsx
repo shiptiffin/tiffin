@@ -59,9 +59,7 @@ export function FrontDeskPage({ project }: { project: string }) {
         <>
           <StateLine danger={d.settings.enabled && !d.live}>{sentence(d)}</StateLine>
           {d.settings.enabled && !d.live && (
-            <p className="mt-2 max-w-[40rem] text-[0.875rem] text-ink-3">
-              The box owner sets one key for every front desk: <code className="ident text-ink-2">tiffin desk key</code>.
-            </p>
+            <KeyForm onDone={() => qc.invalidateQueries({ queryKey: ["desk"] })} />
           )}
 
           <Group label="What visitors ask" aside="30 days">
@@ -187,6 +185,39 @@ function ChatRow({ c }: { c: DeskChat }) {
 const area =
   "mt-1 block w-full resize-y rounded-md border border-rule bg-paper px-3 py-2 text-base text-ink transition-[border-color,box-shadow] outline-hidden placeholder:text-ink-4 hover:border-rule-2 focus-visible:border-brass focus-visible:shadow-[0_0_0_3px_var(--brass-wash)]";
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
+
+/** One Claude API key serves every front desk on the box; only its owner can set it. */
+function KeyForm({ onDone }: { onDone: () => void }) {
+  const [key, setKey] = useState("");
+  const save = useMutation({
+    mutationFn: () => mod2.setDeskKey(key.trim()),
+    onSuccess: () => {
+      setKey("");
+      toast({ title: "Key saved. Every front desk on this box can answer now." });
+      onDone();
+    },
+  });
+  return (
+    <form
+      className="mt-3 max-w-[40rem]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <label htmlFor="desk-key" className="text-[0.875rem] text-ink-2">
+        Claude API key, once for every front desk on this box. It is stored encrypted and never shown again.
+      </label>
+      <div className="mt-2 flex gap-2">
+        <Input id="desk-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-…" />
+        <Button type="submit" variant="primary" disabled={!key.trim() || save.isPending}>
+          Save key
+        </Button>
+      </div>
+      {save.isError && <ProblemNote className="mt-3" error={save.error} />}
+    </form>
+  );
+}
 
 function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolean; busy: boolean; onSave: (c: DeskChange) => void }) {
   const s = d.settings;
