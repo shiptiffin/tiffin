@@ -80,7 +80,7 @@ const sections: Section[] = [
         <p>What you send us, and our replies.</p>
         <h3>This website</h3>
         <p>
-          shiptiffin.com runs on a Tiffin box. It counts visits the way every Tiffin box does: without analytics cookies. Requests count page loads. First-party browser code counts page changes, demo playback, setup choices, completed estimates, quickstart opens and command copies, and reports performance measurements. After a matched quickstart opens, the tab keeps its source and opening time to count the first new live deployment you check. We exclude calculator inputs, feature selections and deployment details from these counts. The status line stays in your browser. A visitor is a hash of the IP address and browser with a salt that
+          shiptiffin.com runs on a Tiffin box. It counts visits the way every Tiffin box does. Requests count page loads. First-party browser code counts page changes, demo playback, setup choices, completed estimates, quickstart opens and command copies, and reports performance measurements. After a matched quickstart opens, the tab keeps its source and opening time to count the first new live deployment you check. We exclude calculator inputs, feature selections and deployment details from these counts. The status line stays in your browser. A visitor is a hash of the IP address and browser with a salt that
           changes daily and is deleted after 48 hours; the IP address and browser are not stored with the count.
           Browsers that send Global Privacy Control are not counted.
         </p>
@@ -92,7 +92,10 @@ const sections: Section[] = [
           your account. We use this only to understand our own marketing, never for ads or to follow you on other
           sites, and we share it with no one; our legitimate interest in knowing what brings us customers is the
           legal basis (GDPR Article 6(1)(f)). To object, turn on Global Privacy Control in your browser, or ask us
-          to delete it. It is deleted with your account. None of this uses a cookie.
+          to delete it. It is deleted with your account.
+        </p>
+        <p>
+          We set one first-party cookie, <code>tiffin_first_visit</code>, for 90 days. It holds a random code and no personal details. It shows us which site or campaign first sent you and when you come back, so we can tell new visitors from returning ones. Only this site can read it. It is never shared or used across sites, and we don&rsquo;t set it for visitors in the EU, EEA or UK. To opt out, turn on Global Privacy Control in your browser or use the <a href="/_tiffin/opt-out">opt-out page</a>.
         </p>
       </>
     ),
@@ -116,7 +119,7 @@ const sections: Section[] = [
         <p>
           To stop people signing up in bulk, your IP address is held in memory for up to 10 minutes; it is not
           stored with your answers. Like every visit, the request appears in the website&rsquo;s request log (kept
-          30 days), which does not contain what you typed. Sign-ups are counted as events in our cookieless visit
+          30 days), which does not contain what you typed. Sign-ups are counted as events in our visit
           counts, without your email address. A copy of each email we send you is kept for 7 days and a log entry
           for 30 days, as for all mail sent from a box.
         </p>
@@ -439,7 +442,10 @@ const sections: Section[] = [
         <p>
           The box dashboard uses a session cookie for up to seven days. This website uses cookies to keep you signed in and complete authentication. Stripe may use cookies to process payments and prevent fraud.
         </p>
-        <p>Our visit counts use no advertising cookies or third-party analytics.</p>
+        <p>
+          A first-visit cookie, <code>tiffin_first_visit</code>, lasts 90 days and tells new visitors from returning
+          ones. We don&rsquo;t set it in the EU, EEA or UK. We use no advertising cookies or third-party analytics.
+        </p>
         <p>
           Apps that customers host on ShipTiffin may set their own cookies. Those are the customer&rsquo;s, under
           the customer&rsquo;s own policy.
@@ -458,8 +464,8 @@ const sections: Section[] = [
           Mail your apps send through your mail provider: the full message for 7 days, a log entry for 30 days.
         </li>
         <li>
-          Visit counts: 365 days by default (you can change it per project). They hold no IP addresses and no
-          cookies; the daily salt behind them is deleted after 48 hours.
+          Visit counts: 365 days by default (you can change it per project). They hold no IP addresses. The
+          first-visit code is unlinked after 90 days, and the daily salt behind them is deleted after 48 hours.
         </li>
         <li>App data stays on your server and any volumes you keep. Retained volumes may continue to incur provider charges.</li>
         <li>Managed encrypted backups are kept for 30 days. We schedule removal 30 days after service ends, or seven days after confirmed box deletion. Copies in your own bucket follow your settings.</li>
@@ -552,8 +558,8 @@ export default function Privacy() {
   return (
     <LegalPage
       title="Privacy policy"
-      updated="17 December 2026"
-      updatedIso="2026-12-17"
+      updated="23 December 2026"
+      updatedIso="2026-12-23"
       intro="What we collect, why, how we handle Google user data, who helps us run the service, and how to have it deleted. In plain words, because you should be able to read it."
       sections={sections}
     />
