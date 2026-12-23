@@ -165,8 +165,9 @@ var urgentSources = map[string]string{"email": "Email is failing", "job": "A job
 // noticeEvery spaces the notices of one kind for one project.
 const noticeEvery = 6 * time.Hour
 
-// tellOwner sends a notice about a new urgent issue. The others wait in the
-// list: their rate has its own alert (error-spike).
+// tellOwner sends a notice about a new urgent issue, by email only when
+// error emails are on (SettingEmailErrors). The others wait in the list:
+// their rate has its own alert (error-spike).
 func (m *Module) tellOwner(ctx context.Context, is *Issue, source string) {
 	what, ok := urgentSources[source]
 	if !ok {
@@ -183,7 +184,7 @@ func (m *Module) tellOwner(ctx context.Context, is *Issue, source string) {
 	}
 	m.problems.noticed[k] = time.Now()
 	m.problems.mu.Unlock()
-	go m.Notify(ctx, is.Project, fmt.Sprintf("%s for %s: %s (tiffin issues get %s)", what, is.Project, is.Title, is.ID))
+	go m.notice(ctx, kindProblem, is.Project, fmt.Sprintf("%s for %s: %s (tiffin issues get %s)", what, is.Project, is.Title, is.ID))
 }
 
 // ---- requests answered with a 5xx ----

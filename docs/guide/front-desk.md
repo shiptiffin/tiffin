@@ -28,7 +28,7 @@ an address left there is sent to the box's owner as a notification.
 
 ```sh
 tiffin desk models --project shop            # what there is, and roughly what an answer costs here
-tiffin desk set shop --model claude-sonnet-5-6
+tiffin desk set shop --set-model claude-sonnet-5-6
 ```
 
 | Model | Good for |
@@ -61,12 +61,28 @@ and everything below, are on the project's **Front Desk** page in the dashboard.
 
 ```sh
 tiffin desk topics --project shop            # what they ask about, and what had no answer
-tiffin desk chats --project shop --unanswered   # word for word
-tiffin desk chats --project shop --contacts     # who wants a reply
+tiffin desk chats --project shop --show unanswered   # word for word; --search and --kind narrow it
+tiffin desk chats --show waiting             # who wants a reply, on every site
 ```
 
 Each message is sorted into a question, a problem, a request, feedback or other. A problem
 a visitor reports also becomes an [issue](observe.md#errors).
+
+## Answering people yourself
+
+**Front Desk** in the dashboard's main menu lists the conversations of every project; each
+project's own Front Desk lists its own. Search them, filter them, and open one to read it
+and write back by email. From the command line:
+
+```sh
+tiffin desk reply ID --text "It's fixed. Thank you for telling us."
+tiffin desk chat-set ID --waiting=false      # done, without an email
+```
+
+The email comes from the project's own [sender](email.md), quotes the question, and shows
+whether it was delivered. The visitor's answer goes to that address, so it has to be a
+mailbox you read; if it isn't, name one with `tiffin desk set shop --reply-to you@example.com`.
+Their answer arrives there, not in the Front Desk.
 
 ## Limits and cost
 

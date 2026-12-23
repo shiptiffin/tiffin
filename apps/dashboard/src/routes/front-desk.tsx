@@ -1,12 +1,14 @@
-// Front desk: the support assistant on a project's pages. What visitors ask
-// (most asked first, and word for word), then how it looks and what it knows.
+// Front Desk: the support assistant on a project's pages. Conversations to
+// read and answer, what people ask most, and how it looks and what it knows.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { notOnBox } from "@/api/client";
-import { mod2, type Desk, type DeskChange, type DeskChat, type DeskModel } from "@/api/modules";
+import { mod2, mq, type Desk, type DeskChange, type DeskModel } from "@/api/modules";
+import { Inbox } from "@/components/desk-inbox";
 import { useTitle } from "@/components/favicon";
-import { Facts, Group, Segmented, StateLine } from "@/components/health-kit";
-import { Crumbs, NotOnBox, Page, PageHeader, Skeleton, Untrusted } from "@/components/page";
+import { Facts, Group, StateLine } from "@/components/health-kit";
+import { Crumbs, NotOnBox, Page, PageHeader, Skeleton, Tabs } from "@/components/page";
 import { ProblemNote } from "@/components/problem";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
@@ -16,138 +18,162 @@ import { cn } from "@/lib/cn";
 import { countWords, int } from "@/lib/format";
 import { useMe } from "@/lib/me";
 import { full, relative } from "@/lib/time";
+import type { DeskSearch } from "@/routes/front-desk-search";
 
-type Show = "all" | "unanswered" | "contacts";
+type Tab = "conversations" | "topics" | "settings";
 
-export function FrontDeskPage({ project }: { project: string }) {
-  useTitle(`${project} · Front desk`);
+/** Every site's conversations in one list: where to answer people without opening each project. */
+export function BoxFrontDeskPage({ search }: { search: DeskSearch }) {
+  useTitle("Front Desk");
+  const navigate = useNavigate();
+  const status = useQuery(mq.deskStatus);
+  if (status.isError && notOnBox(status.error)) return <NotOnBox what="The Front Desk" />;
+  const waiting = (status.data?.desks ?? []).reduce((n, d) => n + d.waiting, 0);
+  return (
+    <div className={cn(search.chat && "xl:pr-[29rem]")}>
+      <Page full>
+        <PageHeader title="Front Desk" lede={status.data ? (waiting ? `${countWords(waiting, "visitor is", "visitors are", true)} waiting for a reply.` : "What visitors ask on every site. Nobody is waiting for a reply.") : undefined} />
+        <Inbox waiting={waiting} search={search} go={(patch, replace) => void navigate({ to: "/front-desk", search: { ...search, ...patch }, replace, resetScroll: false })} />
+      </Page>
+    </div>
+  );
+}
+
+export function FrontDeskPage({ project, tab, search }: { project: string; tab: Tab; search: DeskSearch }) {
+  useTitle(`${project} · Front Desk`);
+  const navigate = useNavigate();
+  const desk = useQuery({ queryKey: ["desk", project], queryFn: () => mod2.desk(project) });
+  if (desk.isError && notOnBox(desk.error)) return <NotOnBox what="The Front Desk" />;
+  const d = desk.data;
+  const params = { project };
+  return (
+    <div className={cn(search.chat && "xl:pr-[29rem]")}>
+      <Page full={tab === "conversations"} wide>
+        <PageHeader eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params }, { label: "Front Desk" }]} />} title="Front Desk">
+          <Tabs
+            items={[
+              { to: "/projects/$project/front-desk", params, label: "Conversations", exact: true },
+              { to: "/projects/$project/front-desk/topics", params, label: "What people ask" },
+              { to: "/projects/$project/front-desk/settings", params, label: "Settings" },
+            ]}
+          />
+        </PageHeader>
+        {desk.isError && <ProblemNote className="mt-8" error={desk.error} />}
+        {d && !d.live && tab === "conversations" && (
+          <p className="mt-6 text-[0.875rem] text-ink-2">
+            {sentence(d)}{" "}
+            <Link to="/projects/$project/front-desk/settings" params={params} className="text-brass-ink underline decoration-brass/40 underline-offset-[3px] hover:decoration-brass">
+              {d.settings.enabled ? "Add the key" : "Turn it on"}
+            </Link>
+          </p>
+        )}
+        {tab === "conversations" && (
+          <Inbox project={project} waiting={d?.waiting} search={search} go={(patch, replace) => void navigate({ to: "/projects/$project/front-desk", params, search: { ...search, ...patch }, replace, resetScroll: false })} />
+        )}
+        {tab === "topics" && <Topics project={project} />}
+        {tab === "settings" && (d ? <Setup project={project} d={d} /> : desk.isPending && <Skeleton className="mt-8 h-60" />)}
+      </Page>
+    </div>
+  );
+}
+
+function Topics({ project }: { project: string }) {
+  const topics = useQuery({ queryKey: ["desk", project, "topics"], queryFn: () => mod2.deskTopics(project) });
+  const list = topics.data ?? [];
+  const most = Math.max(1, ...list.map((t) => t.messages));
+  return (
+    <Group label="The last 30 days, most asked first" className="mt-8">
+      {topics.isPending && <Skeleton className="h-40" />}
+      {topics.isError && <ProblemNote error={topics.error} />}
+      {topics.isSuccess && list.length === 0 && <p className="border-t border-rule py-4 text-[0.875rem] text-ink-3">Nobody has asked anything yet.</p>}
+      {list.length > 0 && (
+        <ul className="divide-y divide-rule border-y border-rule">
+          {list.map((t) => (
+            <li key={t.kind + t.topic}>
+              <Link
+                to="/projects/$project/front-desk"
+                params={{ project }}
+                search={{ q: t.topic }}
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 px-2 py-3 text-[0.875rem] transition-colors hover:bg-paper-hover sm:grid-cols-[minmax(0,1fr)_10rem_7rem]"
+              >
+                <span className="min-w-0">
+                  <span className="text-ink">{t.topic}</span>
+                  {t.kind !== "question" && t.kind !== "other" && <span className={cn("text-ink-3", t.kind === "problem" && "text-danger")}> · {t.kind}</span>}
+                  <span className="mt-0.5 block truncate text-[0.8125rem] text-ink-3">“{t.example}”</span>
+                </span>
+                <span aria-hidden className="h-1.5 rounded-full bg-paper-sunk max-sm:hidden">
+                  <span className="block h-full rounded-full bg-data" style={{ width: `${(100 * t.messages) / most}%` }} />
+                </span>
+                <span className="text-right">
+                  <span className="block text-ink tnum">{int(t.messages)}</span>
+                  {t.unanswered > 0 && <span className="block text-xs text-warn-ink">{int(t.unanswered)} without an answer</span>}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Group>
+  );
+}
+
+function Setup({ project, d }: { project: string; d: Desk }) {
   const { can } = useMe();
   const qc = useQueryClient();
-  const [show, setShow] = useState<Show>("all");
-  const desk = useQuery({ queryKey: ["desk", project], queryFn: () => mod2.desk(project) });
-  const topics = useQuery({ queryKey: ["desk", project, "topics"], queryFn: () => mod2.deskTopics(project) });
-  const chats = useQuery({ queryKey: ["desk", project, "chats", show], queryFn: () => mod2.deskChats(project, { unanswered: show === "unanswered", contacts: show === "contacts" }) });
+  const editable = can("apply:reversible");
   const models = useQuery({ queryKey: ["desk", project, "models"], queryFn: () => mod2.deskModels(project) });
   const save = useMutation({
     mutationFn: (c: DeskChange) => mod2.setDesk(project, c),
-    onSuccess: (d) => {
-      qc.setQueryData(["desk", project], d);
+    onSuccess: (n) => {
+      qc.setQueryData(["desk", project], n);
       toast({ title: "Saved. Visitors see it within five minutes." });
     },
   });
   const learn = useMutation({ mutationFn: () => mod2.deskLearn(project), onSuccess: () => qc.invalidateQueries({ queryKey: ["desk", project] }) });
-  if (desk.isError && notOnBox(desk.error)) return <NotOnBox what="The front desk" />;
-  const d = desk.data;
-  const editable = can("apply:reversible");
-
   return (
-    <Page wide>
-      <PageHeader
-        eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params: { project } }, { label: "Front desk" }]} />}
-        title="Front desk"
-        lede="A support assistant on your pages. It answers visitors from what your site says, and keeps what they ask."
-        actions={
-          d && editable && (
-            <Button variant={d.settings.enabled ? "ghost" : "primary"} disabled={save.isPending} onClick={() => save.mutate({ enabled: !d.settings.enabled })}>
-              {d.settings.enabled ? "Turn off" : "Turn on"}
-            </Button>
-          )
-        }
-      />
-      {desk.isPending && <Skeleton className="mt-8 h-40" />}
-      {desk.isError && <ProblemNote className="mt-8" error={desk.error} />}
+    <>
+      <div className="mt-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <StateLine className="mt-0" danger={d.settings.enabled && !d.live}>{sentence(d)}</StateLine>
+        {editable && (
+          <Button variant={d.settings.enabled ? "secondary" : "primary"} disabled={save.isPending} onClick={() => save.mutate({ enabled: !d.settings.enabled })}>
+            {d.settings.enabled ? "Turn off" : "Turn on"}
+          </Button>
+        )}
+      </div>
       {save.isError && <ProblemNote className="mt-4" error={save.error} />}
-      {d && (
-        <>
-          <StateLine danger={d.settings.enabled && !d.live}>{sentence(d)}</StateLine>
-          {d.settings.enabled && !d.live && (
-            <KeyForm m={chosen(models.data, d.settings.model)} onDone={() => qc.invalidateQueries({ queryKey: ["desk"] })} />
+      {d.settings.enabled && !d.live && <KeyForm m={chosen(models.data, d.settings.model)} onDone={() => qc.invalidateQueries({ queryKey: ["desk"] })} />}
+      <div className="grid gap-x-12 lg:grid-cols-2">
+        <Group label="How it answers">
+          {models.isError && <ProblemNote className="mb-3" error={models.error} />}
+          {models.data && (
+            <ModelChoice key={d.settings.model} current={d.settings.model} models={models.data} editable={editable} busy={save.isPending} onSave={(model) => save.mutate({ model })} onKey={() => qc.invalidateQueries({ queryKey: ["desk"] })} />
           )}
-
-          <Group label="What visitors ask" aside="30 days">
-            {topics.isPending && <Skeleton className="h-24" />}
-            {topics.isError && <ProblemNote error={topics.error} />}
-            {topics.isSuccess && topics.data.length === 0 && <p className="border-t border-rule py-4 text-[0.875rem] text-ink-3">Nobody has asked anything yet.</p>}
-            {!!topics.data?.length && (
-              <ul className="divide-y divide-rule border-y border-rule">
-                {topics.data.map((t) => (
-                  <li key={t.kind + t.topic} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 py-3 text-[0.875rem]">
-                    <span className="min-w-0">
-                      <span className="text-ink">{t.topic}</span>
-                      {t.kind !== "question" && <span className={cn("text-ink-3", t.kind === "problem" && "text-danger")}> · {t.kind}</span>}
-                      <span className="mt-0.5 block text-[0.8125rem] text-ink-3 [overflow-wrap:anywhere]">“{t.example}”</span>
-                    </span>
-                    <span className="text-right">
-                      <span className="block text-ink tnum">{int(t.messages)}</span>
-                      {t.unanswered > 0 && <span className="block text-xs text-ink-3">{int(t.unanswered)} unanswered</span>}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Group>
-
-          <Group
-            label="Conversations"
-            aside={
-              <Segmented
-                label="Which conversations"
-                value={show}
-                onChange={setShow}
-                options={[
-                  { v: "all", label: "All" },
-                  { v: "unanswered", label: "Unanswered" },
-                  { v: "contacts", label: "Want a reply" },
-                ]}
-              />
-            }
-          >
-            {chats.isPending && <Skeleton className="h-24" />}
-            {chats.isError && <ProblemNote error={chats.error} />}
-            {chats.isSuccess && chats.data.length === 0 && <p className="border-t border-rule py-4 text-[0.875rem] text-ink-3">None in the last 30 days.</p>}
-            {!!chats.data?.length && (
-              <ul className="divide-y divide-rule border-y border-rule">
-                {chats.data.map((c) => (
-                  <ChatRow key={c.id} c={c} />
-                ))}
-              </ul>
-            )}
-          </Group>
-
-          <div className="grid gap-x-12 lg:grid-cols-2">
-            <Group label="How it answers">
-              {models.isError && <ProblemNote className="mb-3" error={models.error} />}
-              {models.data && (
-                <ModelChoice key={d.settings.model} current={d.settings.model} models={models.data} editable={editable} busy={save.isPending} onSave={(model) => save.mutate({ model })} onKey={() => qc.invalidateQueries({ queryKey: ["desk"] })} />
-              )}
-              <SettingsForm key={JSON.stringify(d.settings)} d={d} editable={editable} busy={save.isPending} onSave={(c) => save.mutate(c)} />
-            </Group>
-            <Group
-              label="What it read"
-              aside={
-                editable && (
-                  <Button size="sm" variant="ghost" disabled={learn.isPending} onClick={() => learn.mutate()}>
-                    {learn.isPending ? "Reading…" : "Read it again"}
-                  </Button>
-                )
-              }
-            >
-              {learn.isError && <ProblemNote className="mb-3" error={learn.error} />}
-              {d.knowledge.pages?.length ? (
-                <Facts
-                  items={[
-                    ["Last read", <span title={full(d.knowledge.at)}>{relative(d.knowledge.at)}</span>],
-                    ["Pages", <span className="[overflow-wrap:anywhere]">{d.knowledge.pages.join(", ")}</span>],
-                  ]}
-                />
-              ) : (
-                <p className="border-t border-rule py-4 text-[0.875rem] text-ink-3">Nothing yet. It reads the site when you turn it on.</p>
-              )}
-            </Group>
-          </div>
-        </>
-      )}
-    </Page>
+          <SettingsForm key={JSON.stringify(d.settings)} d={d} editable={editable} busy={save.isPending} onSave={(c) => save.mutate(c)} />
+        </Group>
+        <Group
+          label="What it read"
+          aside={
+            editable && (
+              <Button size="sm" variant="ghost" disabled={learn.isPending} onClick={() => learn.mutate()}>
+                {learn.isPending ? "Reading…" : "Read it again"}
+              </Button>
+            )
+          }
+        >
+          {learn.isError && <ProblemNote className="mb-3" error={learn.error} />}
+          {d.knowledge.pages?.length ? (
+            <Facts
+              items={[
+                ["Last read", <span title={full(d.knowledge.at)}>{relative(d.knowledge.at)}</span>],
+                ["Pages", <span className="[overflow-wrap:anywhere]">{d.knowledge.pages.join(", ")}</span>],
+              ]}
+            />
+          ) : (
+            <p className="border-t border-rule py-4 text-[0.875rem] text-ink-3">Nothing yet. It reads the site when you turn it on.</p>
+          )}
+        </Group>
+      </div>
+    </>
   );
 }
 
@@ -156,36 +182,7 @@ function sentence(d: Desk) {
   if (!d.live) return "It’s on, but the box has no API key for its model, so visitors don’t see it.";
   const w = d.week;
   if (!w.chats) return "It’s on. No conversations in the last seven days.";
-  return `${countWords(w.chats, "conversation", "conversations", true)} in the last seven days${w.unanswered ? `, ${countWords(w.unanswered, "question")} without an answer` : ""}${w.contacts ? `, ${countWords(w.contacts, "visitor")} waiting for a reply` : ""}.`;
-}
-
-function ChatRow({ c }: { c: DeskChat }) {
-  const ms = c.messages ?? [];
-  return (
-    <li>
-      <details>
-        <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] gap-x-6 py-3 text-[0.875rem] hover:bg-paper-hover [&::-webkit-details-marker]:hidden">
-          <span className="min-w-0">
-            <span className="block truncate text-ink">{ms.find((m) => m.question)?.question || "Left an email address"}</span>
-            <span className="mt-0.5 block text-[0.8125rem] text-ink-3 [overflow-wrap:anywhere]">
-              {[c.page, countWords(ms.length, "message"), c.test && "a test", c.email && `reply to ${c.email}`].filter(Boolean).join(" · ")}
-            </span>
-          </span>
-          <span className="text-right text-xs text-ink-3" title={full(c.lastAt)}>{relative(c.lastAt)}</span>
-        </summary>
-        <Untrusted className="mb-4" label="Written by a visitor and the assistant. Shown as plain text.">
-          <div className="space-y-3 px-3 py-3 text-[0.84375rem] whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {ms.map((m, i) => (
-              <div key={i}>
-                {m.question && <p className="font-[550] text-ink">{m.question}</p>}
-                {m.reply && <p className="mt-0.5 text-ink-2">{m.reply}</p>}
-              </div>
-            ))}
-          </div>
-        </Untrusted>
-      </details>
-    </li>
-  );
+  return `${countWords(w.chats, "conversation", "conversations", true)} in the last seven days${w.unanswered ? `, ${countWords(w.unanswered, "question")} without an answer` : ""}${d.waiting ? `, ${countWords(d.waiting, "visitor")} waiting for a reply` : ""}.`;
 }
 
 const area =
@@ -264,6 +261,7 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
   const [name, setName] = useState(s.name ?? "");
   const [greeting, setGreeting] = useState(s.greeting ?? "");
   const [suggestions, setSuggestions] = useState((s.suggestions ?? []).join("\n"));
+  const [replyTo, setReplyTo] = useState(s.replyTo ?? "");
   const [notes, setNotes] = useState(s.notes ?? "");
   const [hide, setHide] = useState((s.hide ?? []).join("\n"));
   const [only, setOnly] = useState((s.only ?? []).join("\n"));
@@ -272,7 +270,7 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
       className="space-y-4 border-t border-rule pt-4"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ name, greeting, notes, suggestions: lines(suggestions).slice(0, 4), hide: lines(hide), only: lines(only) });
+        onSave({ name, greeting, notes, replyTo, suggestions: lines(suggestions).slice(0, 4), hide: lines(hide), only: lines(only) });
       }}
     >
       <fieldset disabled={!editable} className="space-y-4">
@@ -291,6 +289,10 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
         <label className="block">
           <span className="text-sm text-ink-2">What it should know beyond your pages. Visitors can read it, so no secrets.</span>
           <textarea value={notes} rows={7} maxLength={20000} onChange={(e) => setNotes(e.target.value)} className={area} />
+        </label>
+        <label className="block">
+          <span className="text-sm text-ink-2">Mailbox for visitors’ answers to your emails</span>
+          <Input type="email" value={replyTo} maxLength={254} onChange={(e) => setReplyTo(e.target.value)} placeholder="The address the project’s email comes from" className="mt-1" />
         </label>
         <label className="block">
           <span className="text-sm text-ink-2">Pages with the button, one a line (empty: every page)</span>

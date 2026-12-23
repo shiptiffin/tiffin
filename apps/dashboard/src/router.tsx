@@ -13,6 +13,7 @@ import { jobsSearch, type JobsSearch } from "@/lib/jobs-search";
 import { observeTab, type ObserveSearch } from "@/components/observe-search";
 import { analyticsSearch, type AnalyticsSearch } from "@/routes/analytics-search";
 import { boxAnalyticsSearch, type BoxPeriod } from "@/routes/box-analytics-search";
+import { deskSearch, type DeskSearch } from "@/routes/front-desk-search";
 import { HomePage } from "@/routes/home";
 import { Page } from "@/components/page";
 import { q } from "@/api/queries";
@@ -71,7 +72,8 @@ const DomainsPage = lz<{ project: string }>(() => import("@/routes/domains"), "D
 const DnsSettingsPage = lz(() => import("@/routes/dns-settings"), "DnsSettingsPage");
 const SearchSettingsPage = lz(() => import("@/routes/search-settings"), "SearchSettingsPage");
 const WebhooksSettingsPage = lz(() => import("@/routes/webhooks-settings"), "WebhooksSettingsPage");
-const FrontDeskPage = lz<{ project: string }>(() => import("@/routes/front-desk"), "FrontDeskPage");
+const FrontDeskPage = lz<{ project: string; tab: "conversations" | "topics" | "settings"; search: DeskSearch }>(() => import("@/routes/front-desk"), "FrontDeskPage");
+const BoxFrontDeskPage = lz<{ search: DeskSearch }>(() => import("@/routes/front-desk"), "BoxFrontDeskPage");
 const JourneysPage = lz<{ project: string }>(() => import("@/routes/journeys"), "JourneysPage");
 const WebhooksPage = lz<{ project: string }>(() => import("@/routes/webhooks"), "WebhooksPage");
 const DomainsHomePage = lz<{ q?: string; project?: string }>(() => import("@/routes/domains-home"), "DomainsHomePage");
@@ -699,13 +701,41 @@ const projectWebhooks = createRoute({
     return <WebhooksPage key={p} project={p} />;
   },
 });
+const boxFrontDesk = createRoute({
+  getParentRoute: () => app,
+  path: "/front-desk",
+  validateSearch: deskSearch,
+  loader: () => void BoxFrontDeskPage.preload(),
+  component: function BoxFrontDesk() {
+    return <BoxFrontDeskPage search={boxFrontDesk.useSearch()} />;
+  },
+});
 const frontDesk = createRoute({
   getParentRoute: () => app,
   path: "/projects/$project/front-desk",
+  validateSearch: deskSearch,
   loader: () => void FrontDeskPage.preload(),
   component: function FrontDesk() {
     const { project: p } = frontDesk.useParams();
-    return <FrontDeskPage key={p} project={p} />;
+    return <FrontDeskPage key={p} project={p} tab="conversations" search={frontDesk.useSearch()} />;
+  },
+});
+const frontDeskTopics = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/front-desk/topics",
+  loader: () => void FrontDeskPage.preload(),
+  component: function FrontDeskTopics() {
+    const { project: p } = frontDeskTopics.useParams();
+    return <FrontDeskPage key={p} project={p} tab="topics" search={{}} />;
+  },
+});
+const frontDeskSettings = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/front-desk/settings",
+  loader: () => void FrontDeskPage.preload(),
+  component: function FrontDeskSettings() {
+    const { project: p } = frontDeskSettings.useParams();
+    return <FrontDeskPage key={p} project={p} tab="settings" search={{}} />;
   },
 });
 const journeys = createRoute({
@@ -947,7 +977,10 @@ const tree = root.addChildren([
     oldRun,
     analytics,
     projectWebhooks,
+    boxFrontDesk,
     frontDesk,
+    frontDeskTopics,
+    frontDeskSettings,
     journeys,
     protect,
     appsRoute,

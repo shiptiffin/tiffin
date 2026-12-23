@@ -353,6 +353,9 @@ const (
 	// SettingEmailProject names the project whose email service sends box
 	// alerts (mail lands in its dev inbox until an SMTP relay is set up).
 	SettingEmailProject = "alerts.emailProject"
+	// SettingEmailErrors ("true") also emails what goes wrong inside apps.
+	// Without it those are kept as issues and in the alert history only.
+	SettingEmailErrors = "alerts.emailErrors"
 )
 
 // Evaluate runs every enabled rule once and records transitions.
@@ -798,6 +801,13 @@ func (a *Alerter) notify(ctx context.Context, r Rule, f finding, state string) {
 	a.Store.addHistory(ctx, HistoryEntry{At: n.At, Rule: r.Name, Subject: f.Subject, State: state, Value: f.Value, Summary: f.Summary, Delivery: delivery})
 }
 
+// kindProblem is the notice about a new urgent issue (tellOwner).
+const kindProblem = "problem"
+
+// appErrors are the kinds about errors inside apps, as against the box's own
+// health and people waiting for a reply.
+var appErrors = map[string]bool{kindProblem: true, KindErrorSpike: true, KindMemoryKills: true}
+
 // deliver sends a notification to every configured channel and describes
 // the outcome in plain words.
 func (a *Alerter) deliver(ctx context.Context, n Notification) string {
@@ -813,7 +823,9 @@ func (a *Alerter) deliver(ctx context.Context, n Notification) string {
 	if to == "" {
 		to = "alerts@" + a.Box
 	}
-	if project := a.emailProject(ctx, n.Project); project != "" {
+	if appErrors[n.Kind] && a.Store.Setting(ctx, SettingEmailErrors) != "true" {
+		parts = append(parts, "recorded, not emailed: emails about errors are off")
+	} else if project := a.emailProject(ctx, n.Project); project != "" {
 		msg := email.Message{To: []string{to}, Subject: n.Text, Text: notificationText(n)}
 		if e, err := a.alertEmail(n); err == nil {
 			msg.Subject, msg.Text, msg.HTML = e.Subject, e.Text, e.HTML

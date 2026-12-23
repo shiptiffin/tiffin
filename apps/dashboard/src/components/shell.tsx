@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Activity as ActivityIcon, ArchiveRestore, ArrowLeft, BarChart3, ChevronsUpDown, Gauge, Globe, HeartPulse, KeyRound, LayoutGrid, Menu as MenuIcon, Search, Settings as SettingsIcon } from "lucide-react";
+import { Activity as ActivityIcon, ArchiveRestore, ArrowLeft, BarChart3, ChevronsUpDown, Gauge, Globe, HeartPulse, KeyRound, LayoutGrid, Menu as MenuIcon, MessageCircle, Search, Settings as SettingsIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { notOnBox } from "@/api/client";
 import { mq } from "@/api/modules";
@@ -319,6 +319,7 @@ function Sidebar({ onSearch, switcher }: { onSearch: () => void; switcher?: Reac
           <NavItem to="/" exact label="Projects" lead={<LayoutGrid className={icon} />} />
           {onBox && <NavItem to="/domains" label="Domains" lead={<Globe className={icon} />} />}
           {onBox && <NavItem to="/analytics" label="Analytics" lead={<BarChart3 className={icon} />} />}
+          {onBox && <NavItem to="/front-desk" label="Front Desk" lead={<MessageCircle className={icon} />} aside={<Waiting />} />}
           <NavItem to="/usage" label="Usage" lead={<Gauge className={icon} />} />
           <NavItem to="/ledger" label="Activity" active={under(activityPaths)} lead={<ActivityIcon className={icon} />} />
           <NavItem to="/status" label="Health" active={under(healthPaths)} lead={<HeartPulse className={icon} />} aside={<Trouble />} />
@@ -374,7 +375,7 @@ function ProjectNav({ project, path }: { project: string; path: string }) {
       {!noApps && item("auth", at("users") || at("orgs"))}
       {item("jobs", at("queues") || at("workflows") || at("jobs") || at("schedules"))}
       <NavItem to="/projects/$project/webhooks" params={params} label="Webhooks" active={at("webhooks")} />
-      {!noApps && <NavItem to="/projects/$project/front-desk" params={params} label="Front Desk" active={at("front-desk")} />}
+      {!noApps && <NavItem to="/projects/$project/front-desk" params={params} label="Front Desk" active={at("front-desk")} aside={<Waiting project={project} />} />}
       <div className="my-2 h-px bg-rule" aria-hidden />
       <NavItem to="/projects/$project/history" params={params} label="Activity" />
       <NavItem to="/projects/$project/settings" params={params} label="Settings" active={at("settings")} />
@@ -442,6 +443,13 @@ function Failing({ project }: { project: string }) {
   const p = useQuery(q.project(project));
   const n = Object.values(p.data?.status ?? {}).filter((s) => s.state === "failed").length;
   return n > 0 ? <span className="size-1.5 rounded-full bg-danger" aria-label={`${n} not working`} /> : null;
+}
+
+/** Visitors who asked for a reply by email and have none yet. */
+function Waiting({ project }: { project?: string }) {
+  const { data } = useQuery(mq.deskStatus);
+  const n = (data?.desks ?? []).reduce((sum, d) => (!project || d.project === project ? sum + d.waiting : sum), 0);
+  return n > 0 ? <span className="rounded-full bg-warn-wash px-1.5 py-px font-[550] text-warn-ink tnum" aria-label={`${n} waiting for a reply`}>{n}</span> : null;
 }
 
 function AttackBadge() {

@@ -2,8 +2,10 @@ package desk
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -212,8 +214,8 @@ func TestVisitorConversation(t *testing.T) {
 		t.Fatalf("contact: %d", c)
 	}
 
-	_, out := f.call("GET", "/v1/desk/chats?unanswered=true", nil)
-	chats := out["chats"].([]any)
+	_, out := f.call("GET", "/v1/desk/chats?show=unanswered", nil)
+	chats := out["items"].([]any)
 	if len(chats) != 1 || chats[0].(map[string]any)["email"] != "jane@example.com" || len(chats[0].(map[string]any)["messages"].([]any)) != 2 {
 		t.Fatalf("chats: %v", out)
 	}
@@ -229,8 +231,164 @@ func TestVisitorConversation(t *testing.T) {
 	if c, b := f.call("DELETE", "/v1/desk/chats/"+r["chat"].(string), nil); c >= 300 {
 		t.Fatalf("delete: %d %v", c, b)
 	}
-	if _, out = f.call("GET", "/v1/desk/chats", nil); len(out["chats"].([]any)) != 0 {
+	if _, out = f.call("GET", "/v1/desk/chats", nil); len(out["items"].([]any)) != 0 {
 		t.Fatalf("still there: %v", out)
+	}
+}
+
+// inbox is a fixture whose project has email, as every project on a box does.
+func inbox(t *testing.T, from string) *fixture {
+	f := setup(t)
+	for _, x := range platform.Modules() {
+		if rc, ok := x.(platform.Reconciler); ok && x.Name() == "email" {
+			if err := rc.Reconcile(t.Context(), f.p, "crisp", "service/email", json.RawMessage(`{"from":"`+from+`"}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"})
+	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true, "site": "Crisp Hours"})
+	return f
+}
+
+func TestInbox(t *testing.T) {
+	f := inbox(t, "hello@crisphours.test")
+	list := func(query string) (ids []string, next string) {
+		t.Helper()
+		c, out := f.call("GET", "/v1/desk/chats?"+query, nil)
+		if c != 200 {
+			t.Fatalf("%s: %d %v", query, c, out)
+		}
+		for _, x := range out["items"].([]any) {
+			ids = append(ids, x.(map[string]any)["id"].(string))
+		}
+		next, _ = out["nextCursor"].(string)
+		return
+	}
+	var ids []string
+	for i := range 5 {
+		_, r := f.visit("/chat", home, fmt.Sprintf("9.9.9.%d", i), map[string]any{"text": fmt.Sprintf("Question %d about 100%% refunds", i), "page": "/pricing"})
+		ids = append([]string{r["chat"].(string)}, ids...)
+	}
+	// A page at a time, everything once.
+	var seen []string
+	for next := ""; ; {
+		got, n := list("limit=2&cursor=" + next)
+		seen = append(seen, got...)
+		if next = n; next == "" {
+			break
+		}
+	}
+	slices.Sort(ids)
+	if s := slices.Sorted(slices.Values(seen)); !slices.Equal(s, ids) {
+		t.Fatalf("paged %v, want %v", seen, ids)
+	}
+	if c, _ := f.call("GET", "/v1/desk/chats?cursor=nonsense", nil); c != 422 {
+		t.Fatalf("a made-up cursor: %d", c)
+	}
+	// Search: every word, anywhere in the conversation; % and _ are only characters.
+	for q, want := range map[string]int{"question+refunds": 5, "refunds+3": 1, "100%25": 5, "0%25r": 0, "%2Fpricing": 5, "jira": 0} {
+		if got, _ := list("search=" + q); len(got) != want {
+			t.Errorf("search %q found %d, want %d", q, len(got), want)
+		}
+	}
+	if got, _ := list("kind=problem"); len(got) != 0 {
+		t.Errorf("problems: %v", got)
+	}
+
+	// A visitor waits from leaving an address until someone writes back.
+	id := seen[0]
+	if c, b := f.call("POST", "/v1/desk/chats/"+id+"/replies", map[string]any{"text": "Hi"}); c != 409 {
+		t.Fatalf("a reply to nobody: %d %v", c, b)
+	}
+	f.visit("/contact", home, "8.8.8.8", map[string]any{"chat": id, "email": "jane@example.com"})
+	if got, _ := list("show=waiting&search=JANE"); !slices.Equal(got, []string{id}) {
+		t.Fatalf("waiting: %v", got)
+	}
+	if _, d := f.call("GET", "/v1/projects/crisp/desk", nil); d["waiting"] != 1.0 {
+		t.Fatalf("desk: %v", d["waiting"])
+	}
+	c, b := f.call("POST", "/v1/desk/chats/"+id+"/replies", map[string]any{"text": "Yes, in full.\n"})
+	if c != 200 || b["waiting"] != false || b["answersTo"] != "hello@crisphours.test" {
+		t.Fatalf("reply: %d %v", c, b)
+	}
+	r := b["replies"].([]any)[0].(map[string]any)
+	if r["text"] != "Yes, in full." || r["to"] != "jane@example.com" || r["subject"] != "Re: your question to Crisp Hours" || r["status"] != "captured" {
+		t.Fatalf("kept: %v", r)
+	}
+	_, mail := f.call("GET", "/v1/projects/crisp/email/messages/"+r["message"].(string), nil)
+	if text := mail["text"].(string); !strings.Contains(text, "Yes, in full.") || !strings.Contains(text, "You wrote on crisphours.test") || !strings.Contains(text, "> Question ") {
+		t.Fatalf("mail: %q", text)
+	}
+	if got, _ := list("show=waiting"); len(got) != 0 {
+		t.Fatalf("still waiting: %v", got)
+	}
+	if got, _ := list("show=replied&search=in+full"); !slices.Equal(got, []string{id}) {
+		t.Fatalf("replied: %v", got)
+	}
+	// The next one lands below it in the visitor's mail program.
+	_, b = f.call("POST", "/v1/desk/chats/"+id+"/replies", map[string]any{"text": "One more thing"})
+	second := b["replies"].([]any)[1].(map[string]any)["message"].(string)
+	_, mail = f.call("GET", "/v1/projects/crisp/email/messages/"+second, nil)
+	if !strings.Contains(fmt.Sprint(mail["headers"]), "<"+r["message"].(string)+"@box.test>") {
+		t.Fatalf("not threaded: %v", mail["headers"])
+	}
+	// They come back with something the assistant can't answer: waiting again.
+	f.says = answer{Reply: "I don't know.", Kind: "question", Topic: "Refunds", micros: 1}
+	f.visit("/chat", home, "8.8.8.8", map[string]any{"chat": id, "text": "And abroad?"})
+	if got, _ := list("show=waiting"); !slices.Equal(got, []string{id}) {
+		t.Fatalf("back again: %v", got)
+	}
+	if c, b := f.call("PATCH", "/v1/desk/chats/"+id, map[string]any{"waiting": false}); c != 200 || b["waiting"] != false {
+		t.Fatalf("done: %d %v", c, b)
+	}
+	f.call("DELETE", "/v1/desk/chats/"+id, nil)
+	var n int
+	if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM replies`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("replies left after deleting: %d %v", n, err)
+	}
+}
+
+func TestReplyNeedsAMailbox(t *testing.T) {
+	f := inbox(t, "crisp@box.test")
+	_, r := f.visit("/contact", home, "1.2.3.4", map[string]any{"email": "jane@example.com", "text": "Call me"})
+	path := "/v1/desk/chats/" + r["chat"].(string) + "/replies"
+	if c, b := f.call("POST", path, map[string]any{"text": "Hi"}); c != 409 || !strings.Contains(b["detail"].(string), "mailbox") {
+		t.Fatalf("answers would reach nobody: %d %v", c, b)
+	}
+	if c, _ := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"replyTo": "nope"}); c != 422 {
+		t.Fatalf("not an address: %d", c)
+	}
+	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"replyTo": "hello@crisphours.test"})
+	if c, b := f.call("POST", path, map[string]any{"text": "Hi"}); c != 200 || b["answersTo"] != "hello@crisphours.test" {
+		t.Fatalf("with one: %d %v", c, b)
+	}
+}
+
+func TestOlderStoreGetsWaiting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desk.db")
+	db, err := sql.Open("sqlite3", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE chats (id TEXT PRIMARY KEY, project TEXT NOT NULL, app TEXT NOT NULL, host TEXT NOT NULL, page TEXT NOT NULL,
+			started INTEGER NOT NULL, last INTEGER NOT NULL, email TEXT NOT NULL DEFAULT '', test INTEGER NOT NULL DEFAULT 0)`,
+		`INSERT INTO chats VALUES ('a', 'crisp', 'web', 'h', '/', 1, 1, 'jane@example.com', 0), ('b', 'crisp', 'web', 'h', '/', 1, 1, '', 0)`} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	for range 2 { // the second time there is nothing left to do
+		st, err := openStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := st.waiting(t.Context(), "crisp"); err != nil || n != 1 {
+			t.Fatalf("waiting %d %v", n, err)
+		}
+		st.db.Close()
 	}
 }
 

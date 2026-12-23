@@ -158,6 +158,7 @@ type Settings struct {
 	Webhook            string  `json:"webhook" doc:"Alert webhook URL (JSON POST; Slack/Discord-compatible text field). Empty: none."`
 	Email              string  `json:"email" doc:"Alert email address. Empty: alerts@<box domain>."`
 	EmailProject       string  `json:"emailProject" doc:"Project whose email service sends box alerts (they land in its dev inbox until an SMTP relay is set up). Project alerts use their own project's email when it has one. Empty: box alerts are not emailed."`
+	EmailErrors        bool    `json:"emailErrors" doc:"Also email errors in apps: failing email, jobs, webhooks and sign-ins, error spikes, apps out of memory. Off: they are kept as issues and in the alert history. The box's own health is emailed either way."`
 	MetricsRetention   string  `json:"metricsRetention" doc:"How long metrics are kept, e.g. 30d"`
 	LogsRetention      string  `json:"logsRetention" doc:"How long logs are kept, e.g. 30d"`
 	TracesRetention    string  `json:"tracesRetention" doc:"How long traces are kept, e.g. 3d"`
@@ -169,6 +170,7 @@ type settingsBody struct {
 	Webhook            *string  `json:"webhook,omitempty" maxLength:"2000" doc:"Alert webhook URL; \"\" removes it"`
 	Email              *string  `json:"email,omitempty" maxLength:"320" doc:"Alert email address; \"\" for the default"`
 	EmailProject       *string  `json:"emailProject,omitempty" maxLength:"40" doc:"Project whose email service sends box alerts; \"\" for none"`
+	EmailErrors        *bool    `json:"emailErrors,omitempty" doc:"Also email errors in apps (off unless you turn it on)"`
 	MetricsRetention   string   `json:"metricsRetention,omitempty" pattern:"^[1-9][0-9]{0,3}[dwy]$" doc:"e.g. 30d, 8w, 1y (restarts the metrics store)"`
 	LogsRetention      string   `json:"logsRetention,omitempty" pattern:"^[1-9][0-9]{0,3}[dwy]$" doc:"e.g. 14d, 4w (restarts the log store)"`
 	TracesRetention    string   `json:"tracesRetention,omitempty" pattern:"^([1-9][0-9]?h|[1-9]d|[12][0-9]d|30d)$" doc:"e.g. 12h, 3d, 7d (at most 30d)"`
@@ -676,6 +678,11 @@ func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 					return nil, err
 				}
 			}
+			if b.EmailErrors != nil {
+				if err := m.store.SetSetting(ctx, SettingEmailErrors, strconv.FormatBool(*b.EmailErrors)); err != nil {
+					return nil, err
+				}
+			}
 			for k, v := range map[string]string{SettingTraceRetention: b.TracesRetention, SettingTraceMaxMB: strconv.FormatInt(b.TracesMaxMegabytes, 10)} {
 				if v != "" && v != "0" {
 					if err := m.store.SetSetting(ctx, k, v); err != nil {
@@ -767,6 +774,7 @@ func (m *Module) settings(ctx context.Context) Settings {
 		tr = DefaultTraceRetention
 	}
 	s := Settings{Webhook: m.store.Setting(ctx, SettingWebhook), Email: m.store.Setting(ctx, SettingEmail), EmailProject: m.store.Setting(ctx, SettingEmailProject),
+		EmailErrors:      m.store.Setting(ctx, SettingEmailErrors) == "true",
 		MetricsRetention: DefaultMetricsRetention, LogsRetention: DefaultLogsRetention,
 		TracesRetention: tr, TracesSampleRate: tc.SampleRate, TracesMaxMegabytes: tc.MaxBytes >> 20}
 	if b, err := os.ReadFile(settingsFile); err == nil {

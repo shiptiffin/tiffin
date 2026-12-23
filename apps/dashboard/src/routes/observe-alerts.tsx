@@ -95,6 +95,13 @@ export function AlertsPage() {
       });
     },
   });
+  const errors = useMutation({
+    mutationFn: (emailErrors: boolean) => mod.setObserveSettings({ emailErrors }),
+    onSuccess: (n) => {
+      qc.setQueryData(["observe-settings"], n);
+      toast({ title: n.emailErrors ? "Errors in apps are emailed too." : "Errors in apps are recorded, not emailed." });
+    },
+  });
   if (alerts.isError && notOnBox(alerts.error)) return <NotOnBox what="Alerts" />;
   const firing = alerts.data?.pages[0]?.firing ?? [];
   const seen = new Set<number>();
@@ -169,6 +176,22 @@ export function AlertsPage() {
         </Rows>
       )}
       {delivery && <p className="mt-3 text-[0.84375rem] text-ink-3">Alerts go to {delivery}.</p>}
+      {s && (
+        <div className="mt-6 flex items-start gap-3.5 border-y border-rule py-3.5">
+          <Breaker label="Email errors in apps too" state={s.emailErrors ? "on" : "off"} disabled={!admin || errors.isPending} onFlip={() => errors.mutate(!s.emailErrors)} />
+          <div className="min-w-0">
+            <p className="text-[0.875rem] text-ink">Email errors in apps too</p>
+            <p className="mt-0.5 text-[0.8125rem] text-ink-3">
+              Failing email, jobs, webhooks and sign-ins, error spikes, apps out of memory. They are always in{" "}
+              <Link to="/errors" search={{}} className="text-brass-ink underline-offset-4 hover:underline">
+                Errors
+              </Link>
+              ; off, nobody gets an email about them.
+            </p>
+          </div>
+        </div>
+      )}
+      {errors.isError && <ProblemNote className="mt-4" error={errors.error} />}
 
       <Group label="Rules" id="rules" aside={rules.data ? (on === list.length ? `all ${words(on)} on` : `${words(on, true)} of ${words(list.length)} on`) : undefined}>
         {rules.isPending && <Skeleton className="h-60" />}

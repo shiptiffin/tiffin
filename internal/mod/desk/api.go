@@ -6,13 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/llm"
+	"github.com/shiptiffin/tiffin/internal/mod/email"
+	"github.com/shiptiffin/tiffin/internal/page"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/tokens"
 )
@@ -27,6 +31,7 @@ type Desk struct {
 	Live      bool      `json:"live" doc:"Visitors see the button: it is on and the box has an API key for its model"`
 	Knowledge Knowledge `json:"knowledge" doc:"What it read on the site; it reads it again every three days"`
 	Week      Week      `json:"week" doc:"The last seven days"`
+	Waiting   int       `json:"waiting" doc:"Visitors who left an address and have no reply yet"`
 }
 
 // Week is how much a front desk is used.
@@ -88,6 +93,9 @@ func (m *Module) view(ctx context.Context, project string) (Desk, error) {
 		return d, err
 	}
 	d.Week.Chats, d.Week.Messages, d.Week.Unanswered, d.Week.Contacts, err = m.store.counts(ctx, project, time.Now().AddDate(0, 0, -7))
+	if err == nil {
+		d.Waiting, err = m.store.waiting(ctx, project)
+	}
 	return d, err
 }
 
@@ -105,6 +113,7 @@ type Change struct {
 	Color       *string   `json:"color,omitempty" doc:"#rrggbb, or empty for the page's theme-color"`
 	Side        *string   `json:"side,omitempty" enum:"right,left"`
 	Hide        *[]string `json:"hide,omitempty" maxItems:"50" doc:"Paths without the button; /app/* covers everything below /app"`
+	ReplyTo     *string   `json:"replyTo,omitempty" maxLength:"254" doc:"Your mailbox, where visitors' answers to your emails arrive; empty for the address the project's email comes from"`
 	Only        *[]string `json:"only,omitempty" maxItems:"50" doc:"Show the button on these paths and nowhere else; empty for every page"`
 }
 
@@ -131,6 +140,14 @@ func (c Change) apply(s *Settings) error {
 	set(&s.Notes, c.Notes)
 	set(&s.Side, c.Side)
 	set(&s.Color, c.Color)
+	set(&s.ReplyTo, c.ReplyTo)
+	if s.ReplyTo != "" {
+		a, err := mail.ParseAddress(s.ReplyTo)
+		if err != nil {
+			return api.NewProblem(422, "validation", "replyTo must be an email address")
+		}
+		s.ReplyTo = a.Address
+	}
 	if s.Color != "" && !hexColor.MatchString(s.Color) {
 		return api.NewProblem(422, "validation", "color must look like #1f2937")
 	}
@@ -395,43 +412,110 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 		}))
 
 	huma.Register(a, api.Untrusted(api.Op("desk-chats", http.MethodGet, "/v1/desk/chats", "desk chats", api.RiskRead, "Read what visitors asked",
-		"The latest conversations word for word. Narrow them to those with a question it couldn't answer, those that left an email address for a reply, or a kind: "+
+		"Conversations word for word, the latest activity first, a page at a time: pass nextCursor as cursor (with the same filters) to read on. "+
+			"Search them, or narrow them to visitors waiting for a reply, questions the assistant couldn't answer, or a kind: "+
 			"problem (something doesn't work) or request (something the product doesn't offer)."+untrusted, tag)),
 		api.Wrap(func(ctx context.Context, in *struct {
-			Project    string `query:"project" doc:"One project (default: all you can read; needs a key for all projects)"`
-			Days       int    `query:"days" minimum:"1" maximum:"365" default:"7" doc:"How far back"`
-			Unanswered bool   `query:"unanswered" doc:"Only conversations with a question it couldn't answer"`
-			Contacts   bool   `query:"contacts" doc:"Only visitors who left an email address"`
-			Kind       string `query:"kind" enum:"question,problem,request,feedback,other"`
-			Limit      int    `query:"limit" minimum:"1" maximum:"200" default:"50"`
-		}) (*struct {
-			Body struct {
-				Chats []*Chat `json:"chats"`
-			}
-		}, error) {
+			page.Params
+			Project string `query:"project" doc:"One project (default: all you can read; needs a key for all projects)"`
+			Search  string `query:"search" maxLength:"200" doc:"Words that must all be in the conversation, its page or the visitor's address"`
+			Show    string `query:"show" enum:"waiting,unanswered,replied" doc:"waiting: left an address and nobody has written back. unanswered: the assistant had no answer to something. replied: the team wrote back."`
+			Kind    string `query:"kind" enum:"question,problem,request,feedback,other"`
+			Days    int    `query:"days" minimum:"0" maximum:"365" doc:"How far back (default: everything kept, a year)"`
+		}) (*struct{ Body page.Page[*Chat] }, error) {
 			if err := m.mayRead(ctx, ready, in.Project); err != nil {
 				return nil, err
 			}
-			cs, err := m.store.chats(ctx, chatFilter{project: in.Project, since: time.Now().AddDate(0, 0, -max(in.Days, 1)), unanswered: in.Unanswered, contacts: in.Contacts, kind: in.Kind, limit: max(in.Limit, 1)})
+			n := page.Clamp(in.Limit)
+			f := chatFilter{project: in.Project, show: in.Show, kind: in.Kind, words: strings.Fields(in.Search), limit: n + 1}
+			f.words = f.words[:min(len(f.words), 8)]
+			if in.Days > 0 {
+				f.since = time.Now().AddDate(0, 0, -in.Days)
+			}
+			var err error
+			if f.before, err = page.Decode(in.Cursor, 2); err != nil {
+				return nil, api.NewProblem(422, "validation", err.Error())
+			}
+			cs, err := m.store.chats(ctx, f)
+			if errors.Is(err, page.ErrBadCursor) {
+				return nil, api.NewProblem(422, "validation", err.Error())
+			}
 			if err != nil {
 				return nil, err
 			}
-			out := &struct {
-				Body struct {
-					Chats []*Chat `json:"chats"`
-				}
-			}{}
-			out.Body.Chats = cs
-			return out, nil
+			return &struct{ Body page.Page[*Chat] }{page.Make(cs, n, func(c *Chat) []string {
+				return []string{strconv.FormatInt(c.LastAt.UnixMilli(), 10), c.ID}
+			})}, nil
 		}))
 
 	huma.Register(a, api.Untrusted(api.Op("desk-chat", http.MethodGet, "/v1/desk/chats/{id}", "desk chat", api.RiskRead, "Read one conversation",
-		"One visitor's conversation, word for word."+untrusted, tag)),
+		"One visitor's conversation, word for word, with the emails the team sent and how far each got."+untrusted, tag)),
 		api.Wrap(func(ctx context.Context, in *struct {
 			ID string `path:"id" doc:"The conversation's ID, from desk chats or an issue"`
 		}) (*struct{ Body *Chat }, error) {
 			c, err := m.theirs(ctx, ready, tokens.ScopeRead, in.ID)
-			return &struct{ Body *Chat }{c}, err
+			if err != nil {
+				return nil, err
+			}
+			return &struct{ Body *Chat }{c}, m.mailSide(ctx, c)
+		}))
+
+	huma.Register(a, api.Untrusted(api.Outbound(api.Op("desk-reply", http.MethodPost, "/v1/desk/chats/{id}/replies", "desk reply", api.RiskWrite, "Write back to a visitor",
+		"Emails the visitor who left an address, from the project's own address, with their question quoted below. It is kept with the conversation, which then no longer waits. "+
+			"The visitor's answer goes to your mailbox (answersTo), not here."+untrusted, tag))),
+		api.Wrap(func(ctx context.Context, in *struct {
+			ID   string `path:"id" doc:"The conversation's ID"`
+			Body struct {
+				Text    string `json:"text" minLength:"1" maxLength:"10000" doc:"What to write, plain text"`
+				Subject string `json:"subject,omitempty" maxLength:"200" doc:"Default: Re: your question to SITE"`
+			}
+		}) (*struct{ Body *Chat }, error) {
+			c, err := m.theirs(ctx, ready, tokens.ScopeRead, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			leaves, err := email.Leaves(ctx, p, c.Project)
+			if err != nil {
+				return nil, err
+			}
+			scope := tokens.ScopeApplyReversible
+			if leaves {
+				scope = tokens.ScopeApplyOutbound
+			}
+			if err := api.PrincipalFrom(ctx).Require(scope, c.Project); err != nil {
+				return nil, err
+			}
+			if err := m.write(ctx, c, in.Body.Subject, in.Body.Text); err != nil {
+				return nil, err
+			}
+			audit(ctx, "desk.reply", c.Project, map[string]any{"chat": c.ID})
+			if c, err = m.store.chat(ctx, c.ID); err != nil {
+				return nil, err
+			}
+			return &struct{ Body *Chat }{c}, m.mailSide(ctx, c)
+		}))
+
+	huma.Register(a, api.Untrusted(api.Op("desk-chat-set", http.MethodPatch, "/v1/desk/chats/{id}", "desk chat-set", api.RiskWrite, "Say whether a visitor is waiting",
+		"Takes a conversation off the waiting list without writing back, or puts it back on."+untrusted, tag)),
+		api.Wrap(func(ctx context.Context, in *struct {
+			ID   string `path:"id" doc:"The conversation's ID"`
+			Body struct {
+				Waiting bool `json:"waiting" doc:"The visitor still needs a reply"`
+			}
+		}) (*struct{ Body *Chat }, error) {
+			c, err := m.theirs(ctx, ready, tokens.ScopeApplyReversible, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			if in.Body.Waiting && c.Email == "" {
+				return nil, api.NewProblem(409, "precondition", "this visitor left no address to reply to")
+			}
+			if err := m.store.setWaiting(ctx, c.ID, in.Body.Waiting); err != nil {
+				return nil, err
+			}
+			audit(ctx, "desk.chat.set", c.Project, map[string]any{"chat": c.ID, "waiting": in.Body.Waiting})
+			c.Waiting = in.Body.Waiting
+			return &struct{ Body *Chat }{c}, m.mailSide(ctx, c)
 		}))
 
 	huma.Register(a, api.Op("desk-chat-delete", http.MethodDelete, "/v1/desk/chats/{id}", "desk chat-delete", api.RiskDestructive, "Delete a conversation",

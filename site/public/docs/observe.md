@@ -169,6 +169,11 @@ tiffin alerts test
 tiffin alerts list            # firing now, and recent history with where each notification went
 ```
 
+Emails are about the box's own health. Errors in apps (mail, jobs, webhooks and sign-ins
+that fail, error spikes, apps out of memory) are only recorded, as [issues](#errors) and in
+the alert history. To get those by email too: `tiffin observe settings set --email-errors`,
+or the switch on the dashboard's Alerts page.
+
 Retention: `tiffin observe settings set --metrics-retention 90d --logs-retention 30d --traces-retention 7d`.
 
 ## Know when the box is down

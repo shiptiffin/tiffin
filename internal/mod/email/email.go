@@ -451,6 +451,30 @@ func Send(ctx context.Context, p *platform.Platform, project string, msg Message
 	return mod.send(ctx, p, project, "api", msg)
 }
 
+// Sender is the address a project's mail comes from ("" without email).
+func Sender(ctx context.Context, p *platform.Platform, project string) (string, error) {
+	s, err := mod.settings(ctx, p, project)
+	if err != nil || s == nil {
+		return "", err
+	}
+	return s.From, nil
+}
+
+// Leaves reports whether a project's mail goes out of the box, rather than
+// into its dev inbox.
+func Leaves(ctx context.Context, p *platform.Platform, project string) (bool, error) {
+	return mod.willSend(ctx, p, project)
+}
+
+// StatusOf is how far a message got ("" when it is no longer kept).
+func StatusOf(ctx context.Context, p *platform.Platform, project, id string) string {
+	r, err := getRecord(ctx, p.DB.SQL(), project, id)
+	if err != nil {
+		return ""
+	}
+	return r.Status
+}
+
 func (m *Module) send(ctx context.Context, p *platform.Platform, project, source string, msg Message) (*Result, error) {
 	s, err := m.settings(ctx, p, project)
 	if err != nil {

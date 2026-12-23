@@ -312,7 +312,32 @@ func TestAlertsFireAndDeliver(t *testing.T) {
 	if code, out, arr := h.call(h.owner, "GET", "/v1/projects/ops/email/messages", nil); code != 200 || !strings.Contains(fmt.Sprint(out, arr), "subject:Firing: disk-full on box.test") {
 		t.Fatalf("dev inbox: %d %v %v", code, out, arr)
 	}
+	// Errors in apps are recorded; they are emailed only when asked for.
+	last := func() string {
+		_, v, _ := h.call(h.owner, "GET", "/v1/observe/alerts", nil)
+		return v["history"].([]any)[0].(map[string]any)["delivery"].(string)
+	}
 	mu.Lock()
+	hooked := len(got)
+	h.m.started.Store(true)
+	mu.Unlock()
+	h.m.notice(ctx, kindProblem, "ops", "Email is failing")
+	if d := last(); strings.Contains(d, "email to") || !strings.Contains(d, "emails about errors are off") {
+		t.Fatalf("an app's error with error emails off: %s", d)
+	}
+	h.m.Notify(ctx, "ops", "A visitor wants a reply")
+	if d := last(); !strings.Contains(d, "email to alerts@box.test") {
+		t.Fatalf("another notice: %s", d)
+	}
+	if code, out, _ := h.call(h.owner, "PUT", "/v1/observe/settings", map[string]any{"emailErrors": true}); code != 200 || out["emailErrors"] != true {
+		t.Fatalf("error emails on: %d %v", code, out)
+	}
+	h.m.notice(ctx, kindProblem, "ops", "Email is failing")
+	if d := last(); !strings.Contains(d, "email to alerts@box.test") {
+		t.Fatalf("an app's error with error emails on: %s", d)
+	}
+	mu.Lock()
+	got = got[:hooked]
 	if len(got) == 0 || got[0].Rule != "disk-full" || got[0].State != "firing" || !strings.Contains(got[0].Text, "[FIRING] disk-full") {
 		t.Fatalf("webhook got %+v", got)
 	}

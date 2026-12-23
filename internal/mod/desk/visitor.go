@@ -219,7 +219,7 @@ func (m *Module) visitorChat(w http.ResponseWriter, r *http.Request) {
 	if err := m.store.add(ctx, c, msg); err != nil {
 		m.failed(ctx, c.Project, "store", err)
 	}
-	reply(w, http.StatusOK, visitorReply{c.ID, msg.Reply, !msg.Answered || msg.Kind == "problem" || msg.Kind == "request"})
+	reply(w, http.StatusOK, visitorReply{c.ID, msg.Reply, msg.wantsPerson()})
 }
 
 // respond answers a message, within the limits.
@@ -336,7 +336,7 @@ func (m *Module) visitorContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	last := c.Messages[len(c.Messages)-1].Question
-	go m.p.Notify(ctx, c.Project, "A visitor on "+c.Host+" wants a reply at "+a.Address+". They wrote: \""+clip(last, 400)+"\" (tiffin desk chat "+c.ID+")")
+	go m.p.Notify(ctx, c.Project, "A visitor on "+c.Host+" wants a reply at "+a.Address+". They wrote: \""+clip(last, 400)+"\" Answer them at "+m.p.PublicURL+"/front-desk?chat="+c.ID)
 	reply(w, http.StatusOK, visitorReply{Chat: c.ID, Reply: "Thank you! We'll write to you at " + a.Address + "."})
 }
 

@@ -60,6 +60,7 @@ type Settings struct {
 	Color       string   `json:"color,omitempty" doc:"Button color, #rrggbb. Default: the page's theme-color."`
 	Side        string   `json:"side,omitempty" enum:"right,left" doc:"Bottom corner the button sits in (default right)"`
 	Hide        []string `json:"hide,omitempty" doc:"Paths without the button; /app/* covers everything below /app"`
+	ReplyTo     string   `json:"replyTo,omitempty" doc:"Where visitors' answers to your emails arrive. Default: the address the project's email comes from, when that is on its own domain."`
 	Only        []string `json:"only,omitempty" doc:"Show the button on these paths and nowhere else (hide still counts). For sites where some pages belong to your customers and their guests."`
 }
 

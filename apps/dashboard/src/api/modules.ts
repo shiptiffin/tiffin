@@ -374,8 +374,14 @@ export const mod2 = {
   setDeskKey: (key: string) => request<unknown>("PUT", "/v1/desk/key", { key }),
   deskLearn: (p: string) => request<S["DeskKnowledge"]>("POST", `${P(p)}/desk/learn`, {}),
   deskTopics: (p: string) => request<S["Desk-topicsResponse"]>("GET", `/v1/desk/topics${qs({ project: p })}`).then((r) => r.topics ?? []),
-  deskChats: (p: string, o: { unanswered?: boolean; contacts?: boolean }) =>
-    request<S["Desk-chatsResponse"]>("GET", `/v1/desk/chats${qs({ project: p, days: 30, unanswered: o.unanswered || undefined, contacts: o.contacts || undefined })}`).then((r) => r.chats ?? []),
+  deskStatus: () => request<S["DeskStatus"]>("GET", "/v1/desk"),
+  /** One page of conversations, the latest activity first, searched and filtered on the box. Without a project: every site's. */
+  deskChats: (o: { project?: string; search?: string; show?: string; kind?: string; cursor?: string }, signal?: AbortSignal) =>
+    request<S["PageDeskChat"]>("GET", `/v1/desk/chats${qs({ project: o.project, search: o.search || undefined, show: o.show, kind: o.kind, cursor: o.cursor, limit: 40 })}`, undefined, signal),
+  deskChat: (id: string) => request<DeskChat>("GET", `/v1/desk/chats/${e(id)}`),
+  setDeskChat: (id: string, waiting: boolean) => request<DeskChat>("PATCH", `/v1/desk/chats/${e(id)}`, { waiting }),
+  deleteDeskChat: (id: string) => request<unknown>("DELETE", `/v1/desk/chats/${e(id)}`),
+  deskReply: (id: string, text: string, subject: string) => request<DeskChat>("POST", `/v1/desk/chats/${e(id)}/replies`, { text, ...(subject ? { subject } : {}) }),
   vitals: (p: string, q: AnalyticsQuery) => request<AnalyticsVitals>("GET", `/v1/analytics/vitals${qs({ project: p, period: q.period, from: q.from, to: q.to, app: q.app, page: q.page, limit: 8 })}`),
   analyticsSetup: (p: string) => request<AnalyticsSetup>("GET", `/v1/analytics/setup${qs({ project: p })}`),
   /** The privacy policy text for the project's analytics settings, its version and a hash that changes with it. */
@@ -496,6 +502,8 @@ export const mq = {
   rules: queryOptions({ queryKey: ["rules"], queryFn: mod.rules }),
   monitor: queryOptions({ queryKey: ["monitor"], queryFn: mod.monitor, refetchInterval: 30_000 }),
   // Polled by the shell for the alarm state; stops when the box has no protection module.
+  /** Every Front Desk on the box: who is waiting for a reply (the sidebar's badge), and the sites to filter by. */
+  deskStatus: queryOptions({ queryKey: ["desk", "status"], queryFn: () => mod2.deskStatus(), staleTime: 60_000, retry: false, refetchInterval: (q) => (q.state.error ? false : 120_000) }),
   protect: queryOptions({ queryKey: ["protect"], queryFn: mod2.protect, retry: false, refetchInterval: (q) => (q.state.error ? false : 20_000) }),
   wfApprovals: (p: string) => queryOptions({ queryKey: ["wf-approvals", p], queryFn: () => mod2.wfApprovals(p), refetchInterval: 15_000 }),
   run: (p: string, id: string) => queryOptions({ queryKey: ["run", p, id], queryFn: () => mod2.run(p, id), refetchInterval: 5_000 }),
