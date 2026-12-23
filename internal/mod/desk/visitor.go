@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/shiptiffin/tiffin/internal/llm"
 )
 
 // What one visitor and one project may ask. The box's daily spending cap
@@ -81,6 +83,7 @@ func reply(w http.ResponseWriter, status int, v any) {
 
 type widgetConfig struct {
 	Name        string   `json:"name"`
+	By          string   `json:"by"` // whose model answers
 	Greeting    string   `json:"greeting"`
 	Suggestions []string `json:"suggestions,omitempty"`
 	Color       string   `json:"color,omitempty"`
@@ -102,7 +105,8 @@ func (m *Module) script(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s = m.filled(r.Context(), site.Project, s)
-	cfg, _ := json.Marshal(widgetConfig{s.Name, s.Greeting, s.Suggestions, s.Color, s.Side, s.Hide, s.Only})
+	pv, _ := llm.ProviderOf(s.model().Provider)
+	cfg, _ := json.Marshal(widgetConfig{s.Name, pv.Name + ", from " + pv.Company, s.Greeting, s.Suggestions, s.Color, s.Side, s.Hide, s.Only})
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	_, _ = io.WriteString(w, "window.__tiffinDesk="+string(cfg)+";\n")
 	_, _ = w.Write(widgetJS)
@@ -243,9 +247,11 @@ func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Messag
 		m.failed(ctx, c.Project, "store", err)
 		return msg
 	}
-	key, err := m.key(ctx)
-	if err != nil || key == "" {
-		m.failed(ctx, c.Project, "key", errors.New("no Anthropic API key is set (tiffin desk key)"))
+	md := s.model()
+	keys, err := m.keys(ctx)
+	if err != nil || keys[md.Provider] == "" {
+		pv, _ := llm.ProviderOf(md.Provider)
+		m.failed(ctx, c.Project, "key", errors.New("no "+pv.Company+" API key is set for "+md.Name+" (tiffin desk key)"))
 		return msg
 	}
 	k, err := m.store.knowledge(ctx, c.Project)
@@ -261,21 +267,21 @@ func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Messag
 		}
 	}
 	history = history[max(0, len(history)-sentTurns):]
-	a, err := m.ask(ctx, key, question{site: s.Site, host: m.mainHost(ctx, c.Project), name: s.Name, notes: s.Notes, knowledge: k.body, history: history, page: page, text: text})
+	a, err := m.ask(ctx, keys[md.Provider], question{model: md, site: s.Site, host: m.mainHost(ctx, c.Project), name: s.Name, notes: s.Notes, knowledge: k.body, history: history, page: page, text: text})
 	if a.micros > 0 {
 		if err := m.store.spend(ctx, c.Project, a.micros); err != nil {
 			m.failed(ctx, c.Project, "store", err)
 		}
 	}
 	switch {
-	case errors.Is(err, errDeclined):
+	case errors.Is(err, llm.ErrDeclined):
 		msg.Reply = "I can't help with that one. If it's about " + s.Site + ", leave your email address below and the team will get back to you."
 		return msg
 	case err != nil:
-		m.failed(ctx, c.Project, "claude", err)
+		m.failed(ctx, c.Project, "model", err)
 		return msg
 	}
-	m.p.Solved(ctx, problem(c.Project, "claude", "", ""))
+	m.p.Solved(ctx, problem(c.Project, "model", "", ""))
 	msg.Reply, msg.Answered, msg.Kind, msg.Topic = strings.TrimSpace(a.Reply), a.Answered, a.Kind, clip(strings.TrimSpace(a.Topic), 80)
 	if msg.Kind == "problem" && !c.Test {
 		pr := problem(c.Project, "visitor/"+strings.ToLower(msg.Topic), "A visitor reports a problem: "+msg.Topic, "Read it in their words: tiffin desk chat "+c.ID)

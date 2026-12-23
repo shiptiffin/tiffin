@@ -115,6 +115,7 @@ export type Desk = S["Desk"];
 export type DeskChange = S["DeskChange"];
 export type DeskChat = S["DeskChat"];
 export type DeskTopic = S["DeskTopic"];
+export type DeskModel = S["DeskModelChoice"];
 export type RevenueReport = S["AnalyticsRevenueReport"];
 export type RevenueTotals = S["AnalyticsRevenueTotals"];
 export type RevenueCount = S["AnalyticsRevenueCount"];
@@ -369,6 +370,7 @@ export const mod2 = {
   // front desk
   desk: (p: string) => request<Desk>("GET", `${P(p)}/desk`),
   setDesk: (p: string, c: DeskChange) => request<Desk>("PATCH", `${P(p)}/desk`, c),
+  deskModels: (p: string) => request<S["Desk-modelsResponse"]>("GET", `/v1/desk/models${qs({ project: p })}`).then((r) => r.models ?? []),
   setDeskKey: (key: string) => request<unknown>("PUT", "/v1/desk/key", { key }),
   deskLearn: (p: string) => request<S["DeskKnowledge"]>("POST", `${P(p)}/desk/learn`, {}),
   deskTopics: (p: string) => request<S["Desk-topicsResponse"]>("GET", `/v1/desk/topics${qs({ project: p })}`).then((r) => r.topics ?? []),

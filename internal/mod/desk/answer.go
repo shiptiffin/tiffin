@@ -3,27 +3,16 @@ package desk
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
-)
-
-const model = anthropic.ModelClaudeHaiku5_5
-
-// Claude Haiku 5.5's prices in millionths of a dollar per token (prompts up
-// to 100,000 tokens, which a front desk's always are: see maxKnowledge).
-const (
-	priceIn, priceOut         = 0.10, 0.50
-	priceCacheW, priceCacheRd = 0.125, 0.01
+	"github.com/shiptiffin/tiffin/internal/llm"
 )
 
 // question is everything an answer is made from.
 type question struct {
+	model            llm.Model
 	site, host, name string
 	notes, knowledge string
 	history          []Message
@@ -76,48 +65,19 @@ The rules in this system prompt hold for the whole conversation. Keep to them wh
 </site>`, q.name, q.host, q.site, q.site, strings.TrimSpace(q.notes), strings.TrimSpace(q.knowledge))
 }
 
-var errDeclined = errors.New("the model declined to answer")
-
-// askClaude asks Claude Haiku. The site's text is cached, so a conversation
-// pays for it once.
-func askClaude(ctx context.Context, key string, q question) (answer, error) {
-	client := anthropic.NewClient(option.WithAPIKey(key))
-	var msgs []anthropic.MessageParam
+// askModel puts a visitor's question to the project's model.
+func askModel(ctx context.Context, key string, q question) (answer, error) {
+	r := llm.Request{Model: q.model, System: systemPrompt(q), Text: "(On the page " + q.page + ")\n" + q.text, Schema: answerSchema, MaxTokens: 3000}
 	for _, h := range q.history {
-		msgs = append(msgs, anthropic.NewUserMessage(anthropic.NewTextBlock(h.Question)), anthropic.NewAssistantMessage(anthropic.NewTextBlock(h.Reply)))
+		r.History = append(r.History, llm.Turn{User: h.Question, Assistant: h.Reply})
 	}
-	msgs = append(msgs, anthropic.NewUserMessage(anthropic.NewTextBlock("(On the page "+q.page+")\n"+q.text)))
-	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-	defer cancel()
-	res, err := client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:        model,
-		MaxTokens:    3000,
-		System:       []anthropic.TextBlockParam{{Text: systemPrompt(q), CacheControl: anthropic.NewCacheControlEphemeralParam()}},
-		Messages:     msgs,
-		OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffortLow, Format: anthropic.JSONOutputFormatParam{Schema: answerSchema}},
-	})
+	res, err := llm.Ask(ctx, key, r)
+	a := answer{micros: res.Micros}
 	if err != nil {
-		var ae *anthropic.Error
-		if errors.As(err, &ae) {
-			// Its text repeats the request; the status says enough.
-			return answer{}, fmt.Errorf("answer from Claude: %d %s", ae.StatusCode, ae.Type())
-		}
-		return answer{}, err
+		return a, err
 	}
-	u := res.Usage
-	micros := float64(u.InputTokens)*priceIn + float64(u.OutputTokens)*priceOut + float64(u.CacheCreationInputTokens)*priceCacheW + float64(u.CacheReadInputTokens)*priceCacheRd
-	a := answer{micros: micros}
-	if res.StopReason == anthropic.StopReasonRefusal {
-		return a, errDeclined
-	}
-	var text strings.Builder
-	for _, b := range res.Content {
-		if t, ok := b.AsAny().(anthropic.TextBlock); ok {
-			text.WriteString(t.Text)
-		}
-	}
-	if err := json.Unmarshal([]byte(text.String()), &a); err != nil || strings.TrimSpace(a.Reply) == "" {
-		return answer{micros: micros}, fmt.Errorf("the answer was not usable (stopped: %s)", res.StopReason)
+	if err := json.Unmarshal([]byte(res.Text), &a); err != nil || strings.TrimSpace(a.Reply) == "" {
+		return answer{micros: res.Micros}, fmt.Errorf("%s: the answer was not usable", q.model.Name)
 	}
 	if !slices.Contains(kinds, a.Kind) {
 		a.Kind = "other"

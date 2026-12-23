@@ -2,7 +2,8 @@
 
 A support assistant for your apps' pages: a chat button in the corner that answers
 visitors from what your site says, day and night, and keeps every question so you
-learn what people want. It answers with Claude Haiku and needs an
+learn what people want. It answers with Claude Haiku unless you
+[choose another model](#models), and needs an
 [Anthropic API key](https://platform.claude.com/settings/keys).
 
 ```sh
@@ -22,6 +23,25 @@ questions. Visitors can get it to repeat the notes, so keep secrets out of them.
 
 It answers only from these. When it doesn't know, it says so and offers a reply by email;
 an address left there is sent to the box's owner as a notification.
+
+## Models
+
+```sh
+tiffin desk models --project shop            # what there is, and roughly what an answer costs here
+tiffin desk set shop --model claude-sonnet-5-6
+```
+
+| Model | Good for |
+|---|---|
+| `claude-haiku-5-5` (default), `gpt-6-luna` | Everyday questions, a fraction of a cent each |
+| `gpt-6.1-terra` | Fast, clear writing |
+| `claude-sonnet-5-6`, `claude-sonnet-5-5`, `gpt-6.2-sol` | Harder questions, about 20 times the price |
+| `claude-opus-5-6`, `gpt-6.3-astra` | The hardest questions, 40 to 80 times the price |
+
+The OpenAI models need an [OpenAI API key](https://platform.openai.com/api-keys), once for the
+box: `tiffin desk key --key "$OPENAI_API_KEY"`. The box tells whose key it is. The chat names
+the maker of the model that answers. New models come with Tiffin updates; when a model is
+withdrawn, its front desks go back to the default.
 
 ## Making it yours
 
@@ -50,14 +70,14 @@ a visitor reports also becomes an [issue](https://shiptiffin.com/docs/observe.md
 
 ## Limits and cost
 
-A question costs a fraction of a cent. All front desks together spend at most $2 a day
+A question costs a fraction of a cent with the default model. All front desks together spend at most $2 a day
 (`tiffin desk limits --daily-dollars 5`); each visitor gets 6 messages a minute and 40 a
-day, each project 400 a day, each conversation 30. Past a limit, and whenever Claude can't be reached,
+day, each project 400 a day, each conversation 30. Past a limit, and whenever the model can't be reached,
 visitors can still leave a message.
 
 ## Privacy
 
 Conversations are kept for a year after their last message, and deleted with the project
 or with `tiffin desk chat-delete ID`. Visitors are told they are saved. Questions are sent
-to Anthropic to be answered; IP addresses are never stored. Say so in your
+to the maker of the model (Anthropic or OpenAI) to be answered; IP addresses are never stored. Say so in your
 privacy policy.

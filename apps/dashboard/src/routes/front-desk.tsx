@@ -3,13 +3,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { notOnBox } from "@/api/client";
-import { mod2, type Desk, type DeskChange, type DeskChat } from "@/api/modules";
+import { mod2, type Desk, type DeskChange, type DeskChat, type DeskModel } from "@/api/modules";
 import { useTitle } from "@/components/favicon";
 import { Facts, Group, Segmented, StateLine } from "@/components/health-kit";
 import { Crumbs, NotOnBox, Page, PageHeader, Skeleton, Untrusted } from "@/components/page";
 import { ProblemNote } from "@/components/problem";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/choice";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { countWords, int } from "@/lib/format";
@@ -26,6 +27,7 @@ export function FrontDeskPage({ project }: { project: string }) {
   const desk = useQuery({ queryKey: ["desk", project], queryFn: () => mod2.desk(project) });
   const topics = useQuery({ queryKey: ["desk", project, "topics"], queryFn: () => mod2.deskTopics(project) });
   const chats = useQuery({ queryKey: ["desk", project, "chats", show], queryFn: () => mod2.deskChats(project, { unanswered: show === "unanswered", contacts: show === "contacts" }) });
+  const models = useQuery({ queryKey: ["desk", project, "models"], queryFn: () => mod2.deskModels(project) });
   const save = useMutation({
     mutationFn: (c: DeskChange) => mod2.setDesk(project, c),
     onSuccess: (d) => {
@@ -59,7 +61,7 @@ export function FrontDeskPage({ project }: { project: string }) {
         <>
           <StateLine danger={d.settings.enabled && !d.live}>{sentence(d)}</StateLine>
           {d.settings.enabled && !d.live && (
-            <KeyForm onDone={() => qc.invalidateQueries({ queryKey: ["desk"] })} />
+            <KeyForm m={chosen(models.data, d.settings.model)} onDone={() => qc.invalidateQueries({ queryKey: ["desk"] })} />
           )}
 
           <Group label="What visitors ask" aside="30 days">
@@ -114,6 +116,10 @@ export function FrontDeskPage({ project }: { project: string }) {
 
           <div className="grid gap-x-12 lg:grid-cols-2">
             <Group label="How it answers">
+              {models.isError && <ProblemNote className="mb-3" error={models.error} />}
+              {models.data && (
+                <ModelChoice key={d.settings.model} current={d.settings.model} models={models.data} editable={editable} busy={save.isPending} onSave={(model) => save.mutate({ model })} onKey={() => qc.invalidateQueries({ queryKey: ["desk"] })} />
+              )}
               <SettingsForm key={JSON.stringify(d.settings)} d={d} editable={editable} busy={save.isPending} onSave={(c) => save.mutate(c)} />
             </Group>
             <Group
@@ -147,7 +153,7 @@ export function FrontDeskPage({ project }: { project: string }) {
 
 function sentence(d: Desk) {
   if (!d.settings.enabled) return "The front desk is off.";
-  if (!d.live) return "It’s on, but the box has no API key, so visitors don’t see it.";
+  if (!d.live) return "It’s on, but the box has no API key for its model, so visitors don’t see it.";
   const w = d.week;
   if (!w.chats) return "It’s on. No conversations in the last seven days.";
   return `${countWords(w.chats, "conversation", "conversations", true)} in the last seven days${w.unanswered ? `, ${countWords(w.unanswered, "question")} without an answer` : ""}${w.contacts ? `, ${countWords(w.contacts, "visitor")} waiting for a reply` : ""}.`;
@@ -186,14 +192,47 @@ const area =
   "mt-1 block w-full resize-y rounded-md border border-rule bg-paper px-3 py-2 text-base text-ink transition-[border-color,box-shadow] outline-hidden placeholder:text-ink-4 hover:border-rule-2 focus-visible:border-brass focus-visible:shadow-[0_0_0_3px_var(--brass-wash)]";
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
-/** One Claude API key serves every front desk on the box; only its owner can set it. */
-function KeyForm({ onDone }: { onDone: () => void }) {
+const chosen = (ms: DeskModel[] | undefined, id?: string) => ms?.find((m) => m.id === id) ?? ms?.find((m) => m.default);
+
+/** "about 0.3¢ an answer" */
+function price(dollars: number) {
+  const c = dollars * 100;
+  return `about ${c < 1 ? c.toPrecision(1) : Math.round(c)}¢ an answer`;
+}
+
+/** Which model answers. One whose maker the box has no key for asks for the key first. */
+function ModelChoice({ current, models, editable, busy, onSave, onKey }: { current?: string; models: DeskModel[]; editable: boolean; busy: boolean; onSave: (id: string) => void; onKey: () => void }) {
+  const now = chosen(models, current);
+  const [id, setId] = useState(now?.id ?? "");
+  const m = models.find((x) => x.id === id);
+  if (!m) return null;
+  return (
+    <div className="border-t border-rule py-4">
+      <span id="desk-model" className="text-sm text-ink-2">Model</span>
+      <div className="mt-1 flex gap-2">
+        <Select value={id} onValueChange={setId} disabled={!editable} aria-labelledby="desk-model" options={models.map((x) => ({ value: x.id, label: x.name }))} />
+        {editable && id !== now?.id && m.keySet && (
+          <Button variant="primary" disabled={busy} onClick={() => onSave(id)}>
+            Use it
+          </Button>
+        )}
+      </div>
+      <p className="mt-1.5 text-[0.8125rem] text-ink-3">
+        {m.good}, {price(m.estimate)}. Made by {m.company}{m.default ? ". The default" : ""}.
+      </p>
+      {!m.keySet && id !== now?.id && <KeyForm m={m} onDone={onKey} />}
+    </div>
+  );
+}
+
+/** One API key of each maker serves every front desk on the box; only its owner can set it. */
+function KeyForm({ m, onDone }: { m?: DeskModel; onDone: () => void }) {
   const [key, setKey] = useState("");
   const save = useMutation({
     mutationFn: () => mod2.setDeskKey(key.trim()),
     onSuccess: () => {
       setKey("");
-      toast({ title: "Key saved. Every front desk on this box can answer now." });
+      toast({ title: "Key saved for every front desk on this box." });
       onDone();
     },
   });
@@ -205,11 +244,12 @@ function KeyForm({ onDone }: { onDone: () => void }) {
         save.mutate();
       }}
     >
-      <label htmlFor="desk-key" className="text-[0.875rem] text-ink-2">
-        Claude API key, once for every front desk on this box. It is stored encrypted and never shown again.
+      <label htmlFor={`desk-key-${m?.provider}`} className="text-[0.875rem] text-ink-2">
+        {m?.company ?? "Anthropic"} API key, once for every front desk on this box. It is stored encrypted and never shown again.{" "}
+        {m && <a href={m.keysUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">Get one</a>}
       </label>
       <div className="mt-2 flex gap-2">
-        <Input id="desk-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-…" />
+        <Input id={`desk-key-${m?.provider}`} type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={m?.provider === "openai" ? "sk-…" : "sk-ant-…"} />
         <Button type="submit" variant="primary" disabled={!key.trim() || save.isPending}>
           Save key
         </Button>

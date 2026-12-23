@@ -1121,7 +1121,7 @@ export interface paths {
         };
         /**
          * Show every front desk
-         * @description The front desk is a support assistant on a project's pages: a chat button that answers visitors from what the site says, using Claude Haiku. Shows whether the box has an API key for it, today's spending against the daily limit, and each project's front desk with last week's numbers.
+         * @description The front desk is a support assistant on a project's pages: a chat button that answers visitors from what the site says, using Claude Haiku unless another model is chosen. Shows whose models the box has an API key for, today's spending against the daily limit, and each project's front desk with last week's numbers.
          */
         get: operations["desk-status"];
         put?: never;
@@ -1186,7 +1186,7 @@ export interface paths {
         get?: never;
         /**
          * Give the front desks an API key
-         * @description Sets the Anthropic API key every front desk on the box uses: paste it, or name a project on this box whose ANTHROPIC_API_KEY to copy (the value never leaves the box). Box owner only.
+         * @description Sets the Anthropic or OpenAI API key every front desk on the box uses, one of each: paste it, or name a project on this box to copy its ANTHROPIC_API_KEY from, or its OPENAI_API_KEY with provider openai (the value never leaves the box). Box owner only.
          */
         put: operations["desk-key"];
         post?: never;
@@ -1206,9 +1206,29 @@ export interface paths {
         get?: never;
         /**
          * Cap what the front desks spend
-         * @description The most all front desks together may spend on Claude in a day (UTC). Beyond it visitors can only leave a message. Each visitor also gets at most 6 messages a minute and 40 a day, each project 400 a day. Box owner only.
+         * @description The most all front desks together may spend on answers in a day (UTC). Beyond it visitors can only leave a message. Each visitor also gets at most 6 messages a minute and 40 a day, each project 400 a day. Box owner only.
          */
         put: operations["desk-limits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the models that can answer
+         * @description The Claude and OpenAI models a front desk can use, whether the box has an API key for each, and roughly what an answer costs. Name a project to see its own cost: the more its pages say, the more an answer costs. Choose one with desk set --model.
+         */
+        get: operations["desk-models"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3455,7 +3475,7 @@ export interface paths {
         put?: never;
         /**
          * Try a question
-         * @description Answers a question the way a visitor would get it, before or after the button is on. It is kept as a test, outside the numbers, and costs what a visitor's question costs (a fraction of a cent).
+         * @description Answers a question the way a visitor would get it, before or after the button is on. It is kept as a test, outside the numbers, and costs what a visitor's question costs (desk models shows it).
          */
         post: operations["desk-ask"];
         delete?: never;
@@ -9410,7 +9430,7 @@ export interface components {
         Desk: {
             /** @description What it read on the site; it reads it again every three days */
             knowledge: components["schemas"]["DeskKnowledge"];
-            /** @description Visitors see the button: it is on and the box has an API key */
+            /** @description Visitors see the button: it is on and the box has an API key for its model */
             live: boolean;
             project: string;
             settings: components["schemas"]["DeskSettings"];
@@ -9428,10 +9448,15 @@ export interface components {
             chats: components["schemas"]["DeskChat"][] | null;
         };
         "Desk-keyRequest": {
-            /** @description Copy ANTHROPIC_API_KEY from this project instead */
+            /** @description Copy the key from this project instead */
             from?: string;
             /** @description The key */
             key?: string;
+            /**
+             * @description Whose key it is. Default: told from the key, and anthropic with from.
+             * @enum {string}
+             */
+            provider?: "anthropic" | "openai";
         };
         "Desk-limitsRequest": {
             /**
@@ -9439,6 +9464,9 @@ export interface components {
              * @description Dollars a day; 0 stops answers
              */
             dailyDollars: number;
+        };
+        "Desk-modelsResponse": {
+            models: components["schemas"]["DeskModelChoice"][] | null;
         };
         "Desk-topicsResponse": {
             topics: components["schemas"]["DeskTopic"][] | null;
@@ -9452,6 +9480,8 @@ export interface components {
             greeting?: string;
             /** @description Paths without the button; /app/* covers everything below /app */
             hide?: string[];
+            /** @description The model that answers, from desk models; empty for the default */
+            model?: string;
             /** @description What the assistant calls itself */
             name?: string;
             /** @description What it should know beyond the site's pages. Visitors can get it to repeat this: no secrets. */
@@ -9501,7 +9531,7 @@ export interface components {
         DeskLimits: {
             /**
              * Format: double
-             * @description The most the front desks may spend on Claude in a day (UTC). Reached, visitors can still leave a message.
+             * @description The most the front desks may spend on answers in a day (UTC). Reached, visitors can still leave a message.
              */
             dailyDollars: number;
         };
@@ -9522,6 +9552,24 @@ export interface components {
             /** @description What it is about, in a few words */
             topic: string;
         };
+        DeskModelChoice: {
+            company: string;
+            default: boolean;
+            /**
+             * Format: double
+             * @description Dollars, roughly, for the first answer of a conversation at list prices; later ones cost less
+             */
+            estimate: number;
+            /** @description What it is good for */
+            good: string;
+            id: string;
+            /** @description The box has an API key for it */
+            keySet: boolean;
+            /** @description Where its maker gives out API keys */
+            keysUrl: string;
+            name: string;
+            provider: string;
+        };
         DeskSettings: {
             /** @description Button color, #rrggbb. Default: the page's theme-color. */
             color?: string;
@@ -9531,6 +9579,8 @@ export interface components {
             greeting?: string;
             /** @description Paths without the button; /app/* covers everything below /app */
             hide?: string[] | null;
+            /** @description The model that answers (desk models lists them). Default: claude-haiku-5-5. */
+            model?: string;
             /** @description What the assistant calls itself, e.g. "Crisp Hours help". Default: the site's name and "help". */
             name?: string;
             /** @description What the assistant should know beyond the site's own pages: answers to common questions, policies, how to do things in the product. Never put anything here that visitors must not read. */
@@ -9552,10 +9602,9 @@ export interface components {
             answersToday: number;
             /** @description Projects with a front desk, on or off */
             desks: components["schemas"]["Desk"][] | null;
-            /** @description The box has an Anthropic API key for the front desks */
-            keySet: boolean;
+            /** @description Whose models the box has an API key for: anthropic, openai */
+            keys: string[] | null;
             limits: components["schemas"]["DeskLimits"];
-            model: string;
             /**
              * Format: double
              * @description Dollars spent today (UTC), at list prices
@@ -21818,6 +21867,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeskLimits"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "desk-models": {
+        parameters: {
+            query?: {
+                /** @description Prices for this project's site */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Desk-modelsResponse"];
                 };
             };
             /** @description Bad Request */

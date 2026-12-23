@@ -15,6 +15,7 @@ import (
 
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/change"
+	"github.com/shiptiffin/tiffin/internal/llm"
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/state"
@@ -90,7 +91,7 @@ func setup(t *testing.T) *fixture {
 	}
 	f.m.setup(p, st)
 	f.m.ask = func(_ context.Context, key string, q question) (answer, error) {
-		if key != "sk-test" {
+		if key != map[string]string{"anthropic": "sk-ant-test", "openai": "sk-proj-test"}[q.model.Provider] {
 			t.Errorf("key %q", key)
 		}
 		f.asked = append(f.asked, q)
@@ -170,7 +171,7 @@ func TestVisitorConversation(t *testing.T) {
 	if c, _ := f.visit("/chat", home, "1.1.1.1", map[string]any{"text": "hi"}); c != 404 {
 		t.Fatalf("a site without a front desk answered %d", c)
 	}
-	if c, b := f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-test"}); c >= 300 {
+	if c, b := f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"}); c >= 300 {
 		t.Fatalf("key: %d %v", c, b)
 	}
 	if _, err := f.m.learn(t.Context(), "crisp"); err != nil {
@@ -221,7 +222,7 @@ func TestVisitorConversation(t *testing.T) {
 		t.Fatalf("topics: %v", out)
 	}
 	_, out = f.call("GET", "/v1/desk", nil)
-	if out["spentToday"].(float64) != 0.0025 || out["keySet"] != true || strings.Contains(string(must(json.Marshal(out))), "sk-test") {
+	if out["spentToday"].(float64) != 0.0025 || len(out["keys"].([]any)) != 1 || strings.Contains(string(must(json.Marshal(out))), "sk-ant-test") {
 		t.Fatalf("status: %v", out)
 	}
 	// Deleted when a visitor asks.
@@ -237,7 +238,7 @@ func must[T any](v T, _ error) T { return v }
 
 func TestLimitsAndFailures(t *testing.T) {
 	f := setup(t)
-	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-test"})
+	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"})
 	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true})
 	ask := func(ip string) (int, map[string]any) {
 		return f.visit("/chat", home, ip, map[string]any{"text": "hi"})
@@ -272,5 +273,55 @@ func TestLimitsAndFailures(t *testing.T) {
 	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": false})
 	if c, _ := ask("7.7.7.7"); c != 404 || len(f.m.scriptHosts()) != 0 {
 		t.Fatalf("off: %d", c)
+	}
+}
+
+func TestChoosingAModel(t *testing.T) {
+	f := setup(t)
+	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"})
+	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true})
+	script := func() string {
+		w := httptest.NewRecorder()
+		f.m.handler().ServeHTTP(w, httptest.NewRequest("GET", home+scriptPath, nil))
+		return w.Body.String()
+	}
+	ask := func() string {
+		if c, r := f.visit("/chat", home, "1.1.1.1", map[string]any{"text": "hi"}); c != 200 || r["offer"] != false {
+			t.Fatalf("chat: %d %v", c, r)
+		}
+		return f.asked[len(f.asked)-1].model.ID
+	}
+	if got := ask(); got != "claude-haiku-5-5" || !strings.Contains(script(), `"by":"Claude, from Anthropic"`) {
+		t.Fatalf("by default %s answers", got)
+	}
+	if c, _ := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"model": "claude-opus-5-6"}); c != 200 || ask() != "claude-opus-5-6" {
+		t.Fatalf("Opus: %d", c)
+	}
+	if c, _ := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"model": "gpt-2"}); c != 422 {
+		t.Fatalf("a model nobody offers: %d", c)
+	}
+	// Without OpenAI's key the button would vanish, so it is refused.
+	if c, b := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"model": "gpt-6-luna"}); c != 409 || !strings.Contains(b["detail"].(string), "OpenAI") {
+		t.Fatalf("no key: %d %v", c, b)
+	}
+	if ask() != "claude-opus-5-6" {
+		t.Fatal("a refused change changed something")
+	}
+	if c, _ := f.call("PUT", "/v1/desk/key", map[string]any{"key": "nonsense"}); c != 422 {
+		t.Fatalf("not a key: %d", c)
+	}
+	if c, b := f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-proj-test"}); c >= 300 {
+		t.Fatalf("OpenAI key: %d %v", c, b)
+	}
+	if c, _ := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"model": "gpt-6-luna"}); c != 200 || ask() != "gpt-6-luna" || !strings.Contains(script(), `"by":"GPT, from OpenAI"`) {
+		t.Fatalf("Luna: %d", c)
+	}
+	_, out := f.call("GET", "/v1/desk/models?project=crisp", nil)
+	if ms := out["models"].([]any); len(ms) != len(llm.Models) || ms[0].(map[string]any)["default"] != true || ms[0].(map[string]any)["keySet"] != true || ms[0].(map[string]any)["estimate"].(float64) <= 0 {
+		t.Fatalf("models: %v", out)
+	}
+	// A model that is no longer offered gives way to the default.
+	if got := (Settings{Model: "claude-gone"}).model().ID; got != llm.Default {
+		t.Fatalf("gone: %s", got)
 	}
 }

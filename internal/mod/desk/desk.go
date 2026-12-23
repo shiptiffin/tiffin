@@ -1,6 +1,6 @@
 // Package desk is the front desk: a support assistant for a project's site.
 // A small chat button on its pages answers visitors' questions from what the
-// site itself says and from notes the owner adds, using Claude Haiku, and
+// site itself says and from notes the owner adds, using the model chosen for it, and
 // passes on what it can't answer. Every conversation is kept, so the owner
 // sees what people ask for in their own words.
 //
@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/edge"
+	"github.com/shiptiffin/tiffin/internal/llm"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
@@ -39,7 +40,6 @@ const (
 	basePath   = "/_tiffin/desk"
 
 	secretsProject = "_desk"
-	keySecret      = "ANTHROPIC_API_KEY"
 	kvNS           = "desk"
 
 	defaultDailyDollars = 2.0
@@ -50,6 +50,7 @@ const (
 // Settings are a project's front desk.
 type Settings struct {
 	Enabled bool   `json:"enabled" doc:"The chat button is on the project's pages"`
+	Model   string `json:"model,omitempty" doc:"The model that answers (desk models lists them). Default: claude-haiku-5-5."`
 	Name    string `json:"name,omitempty" doc:"What the assistant calls itself, e.g. \"Crisp Hours help\". Default: the site's name and \"help\"."`
 	// Site is how the business is called.
 	Site        string   `json:"site,omitempty" doc:"The product's name. Default: the title of its home page."`
@@ -64,7 +65,7 @@ type Settings struct {
 
 // Limits hold for the whole box.
 type Limits struct {
-	DailyDollars float64 `json:"dailyDollars" doc:"The most the front desks may spend on Claude in a day (UTC). Reached, visitors can still leave a message."`
+	DailyDollars float64 `json:"dailyDollars" doc:"The most the front desks may spend on answers in a day (UTC). Reached, visitors can still leave a message."`
 }
 
 // Module implements the front desk.
@@ -73,7 +74,7 @@ type Module struct {
 	store *store
 	sites *edgelog.Sites
 	limit limiter
-	ask   func(ctx context.Context, key string, q question) (answer, error) // Claude; a stub in tests
+	ask   func(ctx context.Context, key string, q question) (answer, error) // the model; a stub in tests
 	fetch func(ctx context.Context, host, path string) (*http.Response, error)
 
 	learning sync.Map // project -> struct{}: being read now
@@ -86,7 +87,7 @@ func (*Module) Order() int   { return 36 }
 func (m *Module) setup(p *platform.Platform, st *store) {
 	m.p, m.store = p, st
 	m.sites = &edgelog.Sites{DB: p.DB, Domain: p.AppsDomain()}
-	m.ask = askClaude
+	m.ask = askModel
 	m.fetch = m.fetchLocal
 	m.limit.reset()
 }
@@ -159,20 +160,39 @@ func (m *Module) limits(ctx context.Context) Limits {
 	return l
 }
 
-func (m *Module) key(ctx context.Context) (string, error) {
+// keys are the box's API keys for the front desks, by provider.
+func (m *Module) keys(ctx context.Context) (map[string]string, error) {
 	if m.p.Secrets == nil {
-		return "", errors.New("no secret store")
+		return nil, errors.New("no secret store")
 	}
 	all, err := m.p.Secrets.All(ctx, secretsProject)
-	return all[keySecret], err
+	out := map[string]string{}
+	for _, p := range llm.Providers {
+		if k := all[p.KeyName]; k != "" {
+			out[p.ID] = k
+		}
+	}
+	return out, err
+}
+
+// model is the one that answers for a project. A model that is no longer
+// offered gives way to the default one.
+func (s Settings) model() llm.Model {
+	if md, ok := llm.Find(s.Model); ok {
+		return md
+	}
+	md, _ := llm.Find("")
+	return md
 }
 
 // scriptHosts is what the edge asks for: the hosts of the projects whose
-// front desk is on. Without a key there is nobody at the desk, so no button.
+// front desk is on. Without a key for its model there is nobody at the desk,
+// so no button.
 func (m *Module) scriptHosts() map[string][]string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if k, err := m.key(ctx); err != nil || k == "" {
+	keys, err := m.keys(ctx)
+	if err != nil || len(keys) == 0 {
 		return nil
 	}
 	projects, err := m.p.DB.ListProjects(ctx)
@@ -182,7 +202,7 @@ func (m *Module) scriptHosts() map[string][]string {
 	m.sites.Invalidate()
 	out := map[string][]string{}
 	for _, pr := range projects {
-		if s, err := m.settings(ctx, pr); err != nil || !s.Enabled {
+		if s, err := m.settings(ctx, pr); err != nil || !s.Enabled || keys[s.model().Provider] == "" {
 			continue
 		}
 		for _, h := range m.sites.Hosts(ctx, pr, "") {

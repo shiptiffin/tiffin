@@ -12,6 +12,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/shiptiffin/tiffin/internal/api"
+	"github.com/shiptiffin/tiffin/internal/llm"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/tokens"
 )
@@ -23,7 +24,7 @@ type Desk struct {
 	Project   string    `json:"project"`
 	URL       string    `json:"url,omitempty" doc:"The site it answers for"`
 	Settings  Settings  `json:"settings"`
-	Live      bool      `json:"live" doc:"Visitors see the button: it is on and the box has an API key"`
+	Live      bool      `json:"live" doc:"Visitors see the button: it is on and the box has an API key for its model"`
 	Knowledge Knowledge `json:"knowledge" doc:"What it read on the site; it reads it again every three days"`
 	Week      Week      `json:"week" doc:"The last seven days"`
 }
@@ -36,14 +37,37 @@ type Week struct {
 	Contacts   int `json:"contacts" doc:"Visitors who left an email address for a reply"`
 }
 
+// ModelChoice is a model a front desk can answer with.
+type ModelChoice struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Provider string  `json:"provider"`
+	Company  string  `json:"company"`
+	Good     string  `json:"good" doc:"What it is good for"`
+	KeySet   bool    `json:"keySet" doc:"The box has an API key for it"`
+	KeysURL  string  `json:"keysUrl" doc:"Where its maker gives out API keys"`
+	Default  bool    `json:"default"`
+	Estimate float64 `json:"estimate" doc:"Dollars, roughly, for the first answer of a conversation at list prices; later ones cost less"`
+}
+
+// models lists the choices, with prices for a site of this many characters.
+func models(keys map[string]string, chars int) []ModelChoice {
+	out := []ModelChoice{}
+	for _, md := range llm.Models {
+		pv, _ := llm.ProviderOf(md.Provider)
+		out = append(out, ModelChoice{ID: md.ID, Name: md.Name, Provider: pv.ID, Company: pv.Company, Good: md.Good, KeySet: keys[pv.ID] != "", KeysURL: pv.KeysURL,
+			Default: md.ID == llm.Default, Estimate: md.Estimate(chars)})
+	}
+	return out
+}
+
 // Status is the box's side of the front desks.
 type Status struct {
-	KeySet       bool    `json:"keySet" doc:"The box has an Anthropic API key for the front desks"`
-	Model        string  `json:"model"`
-	Limits       Limits  `json:"limits"`
-	SpentToday   float64 `json:"spentToday" doc:"Dollars spent today (UTC), at list prices"`
-	AnswersToday int     `json:"answersToday"`
-	Desks        []Desk  `json:"desks" doc:"Projects with a front desk, on or off"`
+	Keys         []string `json:"keys" doc:"Whose models the box has an API key for: anthropic, openai"`
+	Limits       Limits   `json:"limits"`
+	SpentToday   float64  `json:"spentToday" doc:"Dollars spent today (UTC), at list prices"`
+	AnswersToday int      `json:"answersToday"`
+	Desks        []Desk   `json:"desks" doc:"Projects with a front desk, on or off"`
 }
 
 func (m *Module) view(ctx context.Context, project string) (Desk, error) {
@@ -55,11 +79,11 @@ func (m *Module) view(ctx context.Context, project string) (Desk, error) {
 	if h := m.mainHost(ctx, project); h != "" {
 		d.URL = m.p.URL(h)
 	}
-	k, err := m.key(ctx)
+	keys, err := m.keys(ctx)
 	if err != nil {
 		return d, err
 	}
-	d.Live = s.Enabled && k != ""
+	d.Live = s.Enabled && keys[s.model().Provider] != ""
 	if d.Knowledge, err = m.store.knowledge(ctx, project); err != nil {
 		return d, err
 	}
@@ -72,6 +96,7 @@ var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 // Change changes only what is given.
 type Change struct {
 	Enabled     *bool     `json:"enabled,omitempty" doc:"Put the button on the project's pages, or take it off"`
+	Model       *string   `json:"model,omitempty" doc:"The model that answers, from desk models; empty for the default"`
 	Name        *string   `json:"name,omitempty" maxLength:"60" doc:"What the assistant calls itself"`
 	Site        *string   `json:"site,omitempty" maxLength:"80" doc:"The product's name"`
 	Greeting    *string   `json:"greeting,omitempty" maxLength:"300" doc:"First message a visitor sees"`
@@ -91,6 +116,14 @@ func (c Change) apply(s *Settings) error {
 	}
 	if c.Enabled != nil {
 		s.Enabled = *c.Enabled
+	}
+	if c.Model != nil {
+		if _, ok := llm.Find(*c.Model); !ok {
+			pb := api.NewProblem(422, "validation", "no model "+*c.Model)
+			pb.Hint = "choose one: tiffin desk models"
+			return pb
+		}
+		s.Model = *c.Model
 	}
 	set(&s.Name, c.Name)
 	set(&s.Site, c.Site)
@@ -172,18 +205,22 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 	}
 
 	huma.Register(a, api.Op("desk-status", http.MethodGet, "/v1/desk", "desk status", api.RiskRead, "Show every front desk",
-		"The front desk is a support assistant on a project's pages: a chat button that answers visitors from what the site says, using Claude Haiku. "+
-			"Shows whether the box has an API key for it, today's spending against the daily limit, and each project's front desk with last week's numbers.", tag),
+		"The front desk is a support assistant on a project's pages: a chat button that answers visitors from what the site says, using Claude Haiku unless another model is chosen. "+
+			"Shows whose models the box has an API key for, today's spending against the daily limit, and each project's front desk with last week's numbers.", tag),
 		api.Wrap(func(ctx context.Context, _ *struct{}) (*struct{ Body Status }, error) {
 			if err := ready(); err != nil {
 				return nil, err
 			}
-			st := Status{Model: string(model), Limits: m.limits(ctx), Desks: []Desk{}}
-			k, err := m.key(ctx)
+			st := Status{Keys: []string{}, Limits: m.limits(ctx), Desks: []Desk{}}
+			keys, err := m.keys(ctx)
 			if err != nil {
 				return nil, err
 			}
-			st.KeySet = k != ""
+			for _, pv := range llm.Providers {
+				if keys[pv.ID] != "" {
+					st.Keys = append(st.Keys, pv.ID)
+				}
+			}
 			u, err := m.store.spent(ctx, "", today())
 			if err != nil {
 				return nil, err
@@ -207,6 +244,45 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				st.Desks = append(st.Desks, d)
 			}
 			return &struct{ Body Status }{st}, nil
+		}))
+
+	huma.Register(a, api.Op("desk-models", http.MethodGet, "/v1/desk/models", "desk models", api.RiskRead, "List the models that can answer",
+		"The Claude and OpenAI models a front desk can use, whether the box has an API key for each, and roughly what an answer costs. "+
+			"Name a project to see its own cost: the more its pages say, the more an answer costs. Choose one with desk set --model.", tag),
+		api.Wrap(func(ctx context.Context, in *struct {
+			Project string `query:"project" doc:"Prices for this project's site"`
+		}) (*struct {
+			Body struct {
+				Models []ModelChoice `json:"models"`
+			}
+		}, error) {
+			if err := ready(); err != nil {
+				return nil, err
+			}
+			chars := maxKnowledge / 2
+			if in.Project != "" {
+				if err := allow(ctx, tokens.ScopeRead, in.Project); err != nil {
+					return nil, err
+				}
+				k, err := m.store.knowledge(ctx, in.Project)
+				if err != nil {
+					return nil, err
+				}
+				if k.Chars > 0 {
+					chars = k.Chars
+				}
+			}
+			keys, err := m.keys(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := &struct {
+				Body struct {
+					Models []ModelChoice `json:"models"`
+				}
+			}{}
+			out.Body.Models = models(keys, chars)
+			return out, nil
 		}))
 
 	huma.Register(a, api.Op("desk-show", http.MethodGet, "/v1/projects/{project}/desk", "desk show", api.RiskRead, "Show a project's front desk",
@@ -236,15 +312,29 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			if err != nil {
 				return nil, err
 			}
-			was := s.Enabled
+			was, had := s.Enabled, s.model()
 			if err := in.Body.apply(&s); err != nil {
 				return nil, err
+			}
+			// Another maker's model without its key would take the button off
+			// the pages without a word.
+			if md := s.model(); md.Provider != had.Provider {
+				keys, err := m.keys(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if keys[md.Provider] == "" {
+					pv, _ := llm.ProviderOf(md.Provider)
+					pb := api.NewProblem(409, "precondition", md.Name+" needs an "+pv.Company+" API key, and this box has none for its front desks")
+					pb.Hint = "the box's owner adds it once: tiffin desk key"
+					return nil, pb
+				}
 			}
 			b, _ := json.Marshal(s)
 			if err := p.DB.KVPut(ctx, kvNS, "site/"+in.Project, b); err != nil {
 				return nil, err
 			}
-			audit(ctx, "desk.set", in.Project, map[string]any{"enabled": s.Enabled})
+			audit(ctx, "desk.set", in.Project, map[string]any{"enabled": s.Enabled, "model": s.model().ID})
 			if s.Enabled {
 				if k, err := m.store.knowledge(ctx, in.Project); err == nil && k.At.IsZero() {
 					go func() {
@@ -281,7 +371,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 		}))
 
 	huma.Register(a, api.Outbound(api.Op("desk-ask", http.MethodPost, "/v1/projects/{project}/desk/ask", "desk ask", api.RiskWrite, "Try a question",
-		"Answers a question the way a visitor would get it, before or after the button is on. It is kept as a test, outside the numbers, and costs what a visitor's question costs (a fraction of a cent).", tag)),
+		"Answers a question the way a visitor would get it, before or after the button is on. It is kept as a test, outside the numbers, and costs what a visitor's question costs (desk models shows it).", tag)),
 		api.Wrap(func(ctx context.Context, in *struct {
 			Project string `path:"project" doc:"Project"`
 			Body    struct {
@@ -389,36 +479,46 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 		}))
 
 	huma.Register(a, api.Op("desk-key", http.MethodPut, "/v1/desk/key", "desk key", api.RiskWrite, "Give the front desks an API key",
-		"Sets the Anthropic API key every front desk on the box uses: paste it, or name a project on this box whose ANTHROPIC_API_KEY to copy (the value never leaves the box). Box owner only.", tag),
+		"Sets the Anthropic or OpenAI API key every front desk on the box uses, one of each: paste it, or name a project on this box to copy its ANTHROPIC_API_KEY from, or its OPENAI_API_KEY with provider openai (the value never leaves the box). Box owner only.", tag),
 		api.Wrap(func(ctx context.Context, in *struct {
 			Body struct {
-				Key  string `json:"key,omitempty" maxLength:"400" doc:"The key"`
-				From string `json:"from,omitempty" doc:"Copy ANTHROPIC_API_KEY from this project instead"`
+				Key      string `json:"key,omitempty" maxLength:"400" doc:"The key"`
+				From     string `json:"from,omitempty" doc:"Copy the key from this project instead"`
+				Provider string `json:"provider,omitempty" enum:"anthropic,openai" doc:"Whose key it is. Default: told from the key, and anthropic with from."`
 			}
 		}) (*struct{}, error) {
 			if err := owner(ctx); err != nil {
 				return nil, err
 			}
 			k := strings.TrimSpace(in.Body.Key)
+			pv, ok := llm.ProviderOfKey(k)
+			if in.Body.Provider != "" {
+				pv, ok = llm.ProviderOf(in.Body.Provider)
+			} else if in.Body.From != "" {
+				pv, ok = llm.ProviderOf("anthropic")
+			}
 			if in.Body.From != "" {
 				all, err := p.Secrets.All(ctx, in.Body.From)
 				if err != nil {
 					return nil, err
 				}
-				k = all[keySecret]
+				k = all[pv.KeyName]
 			}
 			if k == "" {
-				return nil, api.NewProblem(422, "validation", "give a key, or from: a project that has "+keySecret)
+				return nil, api.NewProblem(422, "validation", "give a key, or from: a project that has it as ANTHROPIC_API_KEY or OPENAI_API_KEY")
 			}
-			if err := p.Secrets.Set(ctx, secretsProject, keySecret, k, api.PrincipalFrom(ctx).TokenID); err != nil {
+			if !ok {
+				return nil, api.NewProblem(422, "validation", "that looks like neither an Anthropic key (sk-ant-…) nor an OpenAI key (sk-…); say whose it is with provider")
+			}
+			if err := p.Secrets.Set(ctx, secretsProject, pv.KeyName, k, api.PrincipalFrom(ctx).TokenID); err != nil {
 				return nil, err
 			}
-			audit(ctx, "desk.key", in.Body.From, nil)
+			audit(ctx, "desk.key", in.Body.From, map[string]any{"provider": pv.ID})
 			return &struct{}{}, p.RefreshRoutes(ctx)
 		}))
 
 	huma.Register(a, api.Op("desk-limits", http.MethodPut, "/v1/desk/limits", "desk limits", api.RiskWrite, "Cap what the front desks spend",
-		"The most all front desks together may spend on Claude in a day (UTC). Beyond it visitors can only leave a message. Each visitor also gets at most 6 messages a minute and 40 a day, each project 400 a day. Box owner only.", tag),
+		"The most all front desks together may spend on answers in a day (UTC). Beyond it visitors can only leave a message. Each visitor also gets at most 6 messages a minute and 40 a day, each project 400 a day. Box owner only.", tag),
 		api.Wrap(func(ctx context.Context, in *struct {
 			Body struct {
 				DailyDollars float64 `json:"dailyDollars" minimum:"0" maximum:"1000" doc:"Dollars a day; 0 stops answers"`
