@@ -83,6 +83,7 @@ function Topics({ project }: { project: string }) {
   const most = Math.max(1, ...list.map((t) => t.messages));
   return (
     <Group label="The last 30 days, most asked first" className="mt-8">
+      {list.length > 0 && <p className="mb-3 text-[0.875rem] text-ink-3">Every question by subject. One conversation can hold several.</p>}
       {topics.isPending && <Skeleton className="h-40" />}
       {topics.isError && <ProblemNote error={topics.error} />}
       {topics.isSuccess && list.length === 0 && <p className="border-t border-rule py-4 text-[0.875rem] text-ink-3">Nobody has asked anything yet.</p>}
@@ -105,7 +106,7 @@ function Topics({ project }: { project: string }) {
                   <span className="block h-full rounded-full bg-data" style={{ width: `${(100 * t.messages) / most}%` }} />
                 </span>
                 <span className="text-right">
-                  <span className="block text-ink tnum">{int(t.messages)}</span>
+                  <span className="block text-ink tnum">{int(t.messages)} {t.messages === 1 ? "question" : "questions"}</span>
                   {t.unanswered > 0 && <span className="block text-xs text-warn-ink">{int(t.unanswered)} without an answer</span>}
                 </span>
               </Link>
