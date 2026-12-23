@@ -167,6 +167,7 @@ func (m *Module) runJournal(ctx context.Context) {
 			}
 			if ok {
 				m.batch.Add(0, "unit", rec)
+				m.signInProblem(rec)
 			}
 			if time.Since(lastSave) > 2*time.Second && cursor != "" {
 				_ = m.store.SetSetting(ctx, "journal.cursor", cursor)

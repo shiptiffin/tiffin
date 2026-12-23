@@ -15,7 +15,7 @@ type Problem struct {
 	Project string // empty: the box itself (not kept as an issue)
 	App     string
 	// Source is the part of the box that noticed: edge, log, email, job,
-	// webhook, deploy, browser, assistant.
+	// webhook, deploy, browser, assistant, sign-in.
 	Source string
 	// Group identifies the problem: reports of one project, app and source
 	// with the same Group are one issue. Keep IDs, addresses and times out

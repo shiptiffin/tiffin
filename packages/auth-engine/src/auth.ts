@@ -16,6 +16,7 @@ import { altcha } from "./altcha";
 import { reportDeleted } from "./analytics";
 import { isSocial, SOCIAL, type ProjectConfig } from "./config";
 import { currentFacts } from "./context";
+import { engineLog } from "./failures";
 import { effectiveRole, inviteLinks, type Member } from "./invite-links";
 import { rateLimitStore } from "./ratelimit";
 import { send, templates, type Brand } from "./mail";
@@ -705,7 +706,7 @@ export function buildOptions(project: string, c: ProjectConfig, pool: pg.Pool): 
     telemetry: { enabled: false },
     logger: {
       level: "warn",
-      log: (level, message) => console.log(JSON.stringify({ level, msg: message, project, source: "better-auth" })),
+      log: engineLog(project),
     },
     // The auth tables live in the app's own database, which the app, and
     // anyone with read-only SQL on the project, can read. Nothing there may
@@ -878,7 +879,7 @@ export function createPool(project: string, databaseUrl: string): pg.Pool {
     options: `-c search_path=${SCHEMA},public`,
     application_name: "tiffin-auth",
   });
-  pool.on("error", (err) => console.error(JSON.stringify({ level: "error", msg: "postgres connection error", project, err: String(err) })));
+  pool.on("error", (err) => console.error(JSON.stringify({ level: "warn", msg: "postgres connection error", project, err: String(err) })));
   return pool;
 }
 

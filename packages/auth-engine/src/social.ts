@@ -30,6 +30,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { symmetricDecrypt } from "better-auth/crypto";
 import { genericOAuth, oAuthProxy } from "better-auth/plugins";
 import { isSocial, SOCIAL, type OAuthApp, type ProxyConfig, type Social } from "./config";
+import { engineLog } from "./failures";
 
 export const PROVIDER_NAMES: Record<Social, string> = {
   google: "Google",
@@ -247,7 +248,7 @@ export function createProxyInstance(cfg: ProxyConfig): ProxyInstance {
     telemetry: { enabled: false },
     logger: {
       level: "warn",
-      log: (level, message) => console.log(JSON.stringify({ level, msg: message, project: "(sign-in callback)", source: "better-auth" })),
+      log: engineLog("(sign-in callback)"),
     },
     rateLimit: { enabled: true, storage: "memory", window: 60, max: 120 },
     advanced: { cookiePrefix: "tiffin-callback", useSecureCookies: !cfg.url.startsWith("http://") },

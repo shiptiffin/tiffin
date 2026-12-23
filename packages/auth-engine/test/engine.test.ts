@@ -202,6 +202,30 @@ describe("passwordless", () => {
 });
 
 describe("nothing in the auth tables works as a credential", () => {
+  test("an email link that doesn't work, and a refused form, are reported", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const say = console.error;
+    console.error = (l: unknown) => void (typeof l === "string" && l.startsWith("{") && lines.push(JSON.parse(l)));
+    try {
+      const c = new Client(handle);
+      const r = await c.raw("/magic-link/verify?token=made-up&callbackURL=%2F");
+      expect(r.headers.get("location")).toContain("error=");
+      expect(lines).toMatchObject([{ level: "warn", project: "shop", problem: "link:invalid_token" }]);
+      // The app's own form without its captcha: a broken page. From elsewhere: a scanner.
+      const body = JSON.stringify({ email: "x@example.com", password: "correct horse battery", name: "X" });
+      const post = (origin: string) => {
+        lines.length = 0;
+        return handle(new Request(`${ORIGIN}/api/auth/sign-up/email`, { method: "POST", body, headers: { host: new URL(ORIGIN).host, origin, "content-type": "application/json" } }));
+      };
+      expect((await post(ORIGIN)).status).toBe(400);
+      expect(lines).toMatchObject([{ level: "warn", project: "shop", problem: "form:CAPTCHA_REQUIRED" }]);
+      expect((await post("https://evil.example")).status).toBeGreaterThanOrEqual(400);
+      expect(lines).toEqual([]);
+    } finally {
+      console.error = say;
+    }
+  });
+
   test("reset and magic-link tokens and one-time codes are not stored as sent", async () => {
     const db = new pg.Pool({ connectionString: dbUrl, max: 1 });
     try {

@@ -159,7 +159,8 @@ func eventID() string {
 
 // urgentSources are the problems a customer is waiting on right now: mail
 // that did not go out, a job or webhook that was given up on.
-var urgentSources = map[string]string{"email": "Email is failing", "job": "A job was given up on", "webhook": "A webhook could not be delivered"}
+var urgentSources = map[string]string{"email": "Email is failing", "job": "A job was given up on", "webhook": "A webhook could not be delivered",
+	"sign-in": "People can't sign in"}
 
 // noticeEvery spaces the notices of one kind for one project.
 const noticeEvery = 6 * time.Hour

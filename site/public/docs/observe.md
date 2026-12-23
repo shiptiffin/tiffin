@@ -60,6 +60,7 @@ Everything that fails becomes an issue, without code in the app:
 | `email` | Mail that can't be sent, a refused sender, bounces |
 | `job`, `webhook` | Jobs that ran out of attempts, events that can't be delivered |
 | `deploy` | Deploys that failed |
+| `sign-in` | Sign-ins that send the visitor back with an error: refused keys, a wrong redirect address, a used or expired email link. Pressing Cancel isn't one |
 | `browser` | JavaScript errors in visitors' browsers |
 | `assistant` | The [front desk](https://shiptiffin.com/docs/front-desk.md) couldn't answer, or a visitor reports a problem |
 

@@ -9,6 +9,8 @@ export type RequestFacts = {
   newUser?: boolean;
   /** The account the request made, once it is saved (reported to analytics). */
   newUserId?: string;
+  /** What Better Auth logged about this request: the cause, if it fails. */
+  said?: string[];
   /** Set when the request authenticates with an API key (x-api-key). */
   apiKey?: { id: string; userId: string; maxRole: string | null };
 };
