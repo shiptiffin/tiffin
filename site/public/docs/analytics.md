@@ -94,7 +94,9 @@ same filters as the overview, and are under **Analytics › Journeys** in the da
 - Recorded: the words on a button or link (long numbers and email addresses masked), where a link goes, a
   form's name, seconds in view, scroll depth and errors in the browser, which also become
   [issues](https://shiptiffin.com/docs/observe.md#errors). Never recorded: what people type, or the page's content.
-- Put `data-tiffin-private` on an element to keep clicks inside it out.
+- A label that repeats what the visitor typed on the page, or a file's name, is not
+  recorded. Put `data-tiffin-private` on lists of people or other private data that your
+  server sends, to keep clicks inside them out.
 - Browsers sending Global Privacy Control, and test tools, record nothing.
 - The script is `/_tiffin/site.js` on the app's own host. The edge adds it only to HTML pages it loads
   for a visitor, and not where the page's content security policy would refuse it. An app

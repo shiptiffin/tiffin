@@ -37,6 +37,13 @@ for (const path of ['../src/journey.js', '../../../internal/mod/analytics/journe
       fire('click', { target: link(text, to) })
     expect(events.map(e => [e.p.text, e.p.to])).toEqual([['', '/invoices/…'], ['', '/c/…/edit'], ['', '/i/…'], ['', '/p/…'], ['2026 code guide', '/guides/nec-2026-changes'], ['Pricing', '/pricing']])
   })
+  test(path + ': a label with something the visitor typed, or their file, loses its words', () => {
+    const { events, fire, document } = setup(code)
+    document.querySelectorAll = () => [{ value: 'Ruth Müller' }]
+    fire('change', { target: { matches: () => true, value: 'Uncle Omar' } })
+    for (const t of ['Edit Ruth', 'Omar (1950)', 'Müller family', 'Remove statement.pdf', 'Save changes']) fire('click', { target: button(t) })
+    expect(events.map(e => e.p.text)).toEqual(['', '', '', '', 'Save changes'])
+  })
   test(path + ': hammering one button counts once, then as a rage click', () => {
     const { events, fire } = setup(code)
     for (let i = 0; i < 6; i++) fire('click', { target: button('Pay') })

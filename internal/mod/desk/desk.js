@@ -178,12 +178,14 @@ textarea::placeholder,input::placeholder{color:#6a7079}
   text.addEventListener('keydown', e => {
     // The page's own shortcuts stay out of what is typed here.
     e.stopPropagation()
+    if (e.key === 'Escape' && !e.isComposing) return show(false)
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(text.value) }
   })
 
   let begun
   const show = on => {
     box.className = on ? 'on' : ''
+    host.style.removeProperty('bottom')
     state.open = on
     save()
     if (!on) return open.focus()
@@ -206,8 +208,34 @@ textarea::placeholder,input::placeholder{color:#6a7079}
   close.addEventListener('click', () => show(false))
   root.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); show(false) } })
 
-  const place = () => { host.hidden = hidden() }
+  // Above whatever the page keeps at the bottom of the window (a buy bar, a
+  // "next question" bar, a cookie notice), never on top of it.
+  const clear = () => {
+    host.style.removeProperty('bottom')
+    if (box.className || host.hidden) return
+    let up = 0
+    for (let i = 0; i < 3; i++) {
+      const r = open.getBoundingClientRect()
+      const bar = [[r.left, r.bottom], [r.right, r.bottom], [r.left, r.top], [r.right, r.top], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]]
+        .flatMap(([x, y]) => d.elementsFromPoint(Math.min(Math.max(x, 1), innerWidth - 1), Math.min(y, innerHeight - 1)))
+        .filter(n => n !== host).map(n => {
+          for (; n && n !== d.body && n !== d.documentElement; n = n.parentElement) if (/fixed|sticky/.test(getComputedStyle(n).position)) return n.getBoundingClientRect()
+        }).find(b => b && b.top > innerHeight / 2 && b.height < innerHeight / 2)
+      if (!bar) return
+      up = innerHeight - bar.top + 12
+      if (up > innerHeight * .6) return
+      host.style.setProperty('bottom', up + 'px')
+    }
+  }
+  let soon
+  const later = () => { clearTimeout(soon); soon = setTimeout(clear, 150) }
+  const place = () => { host.hidden = hidden(); later() }
   place()
+  addEventListener('scroll', later, { passive: true })
+  addEventListener('resize', later)
+  // Bars that open later: after an answer is picked, or once a page has loaded its data.
+  d.addEventListener('click', () => setTimeout(clear, 400), { passive: true })
+  setTimeout(clear, 1500)
   for (const k of ['pushState', 'replaceState']) {
     const orig = history[k]
     history[k] = function (...a) { const r = orig.apply(this, a); place(); return r }

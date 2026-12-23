@@ -55,11 +55,22 @@
 
   // ---- clicks ----
   let last = '', at = 0, n = 0
+  // A label that repeats what the visitor typed ("Edit Ruth") or a file of
+  // theirs is their text, not the page's: the click counts, the words stay here.
+  const typed = new Set()
+  const FIELDS = 'input:not([type]),input[type=text],input[type=search],input[type=email],input[type=tel],textarea,[contenteditable]'
+  const keep = f => (f.value ?? f.innerText ?? '').slice(0, 5000).split(/[^\p{L}\p{N}]+/u).forEach(x => x.length > 2 && typed.size < 3000 && typed.add(x))
+  d.addEventListener('change', e => { if (e.target?.matches?.(FIELDS)) keep(e.target) }, true)
+  const theirs = s => {
+    if (/\.[a-z][a-z\d]{1,4}\b/i.test(s)) return true
+    d.querySelectorAll?.(FIELDS).forEach(keep)
+    return s.split(/[^\p{L}\p{N}]+/u).some(x => typed.has(x))
+  }
   d.addEventListener('click', ({ target }) => {
     const el = target?.closest?.('a[href],button,summary,[role=button],[role=tab],[role=menuitem],input[type=submit],input[type=button]')
     if (!el || el.closest('[data-tiffin-private],[contenteditable]') || ++clicks > 200) return
     const text = clean(el.getAttribute('aria-label') || el.innerText || el.title || (el.tagName === 'INPUT' ? el.value : '') || el.querySelector?.('img')?.alt)
-    const p = { text, tag: el.tagName.toLowerCase() }
+    const p = { text: theirs(text) ? '' : text, tag: el.tagName.toLowerCase() }
     if (el.id && el.id.length < 60) p.id = el.id
     if (el.tagName === 'A' && /^https?:$/.test(el.protocol)) p.to = (el.host === loc.host ? '' : el.host) + el.pathname
     // A link to one record (/invoices/4821) is often called after a person: keep what kind of page it was, not whose.
