@@ -29,7 +29,7 @@ export function boxDeps(request: Request): Deps | null {
     log: (msg, err) => console.error(msg, err instanceof Error ? err.message : err),
     send: async (m) => {
       if (!process.env.SMTP_URL) throw new Error("no SMTP_URL: the project has no email service");
-      const r = await send({ ...m, from: from() });
+      const r = await send({ replyTo: "hello@shiptiffin.com", ...m, from: from() });
       if (r.accepted.length === 0) throw new Error(`refused: ${r.response}`);
     },
   };

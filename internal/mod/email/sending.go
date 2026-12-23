@@ -655,6 +655,11 @@ func (m *Module) registerSendingAPI(a huma.API, p *platform.Platform, base, tag 
 		if !domainNameRE.MatchString(domain) || len(domain) > 253 {
 			return nil, api.NewProblem(422, "validation", "domain: a domain name, e.g. example.com")
 		}
+		// The box's own domain carries the box's mail, so no project may use
+		// other addresses on it (senderRule): say so instead of setting it up.
+		if domain == strings.ToLower(p.Domain) {
+			return nil, api.NewProblem(422, "validation", fmt.Sprintf("%s is this box's own domain, already set up: %s sends from it as %s. Set services.email.from to that address (or leave it out)", domain, in.Project, defaultFrom(p, in.Project)))
+		}
 		local := strings.TrimSpace(in.Body.Local)
 		if local == "" {
 			local = "hello"

@@ -72,6 +72,10 @@ func (m *Module) senderFault(ctx context.Context, p *platform.Platform, project,
 		return ""
 	}
 	_, domain, _ := strings.Cut(a.Address, "@")
+	if strings.EqualFold(domain, p.Domain) {
+		return fmt.Sprintf("services.email.from is %s, which is kept for the box's own mail, so every email it sends is refused, sign-in links included. "+
+			"Set it to %s, or leave it out", a.Address, defaultFrom(p, project))
+	}
 	return fmt.Sprintf("services.email.from is %s, but %s is not verified for this project, so every email it sends is refused, sign-in links included. "+
 		"Run `tiffin email sending-domain set %s --domain %s` and add the records it lists", a.Address, domain, project, domain)
 }

@@ -49,7 +49,8 @@ export default defineConfig({
   },
   services: {
     auth: { methods: ["magic-link", "google", "github"], organizations: false },
-    email: { from: "hello@shiptiffin.com" },
+    // hello@ is the box's own sender; replies go there.
+    email: { from: "website@shiptiffin.com" },
     // Marketing attribution: campaign tags, each account's source and, with
     // Stripe connected, each payment's. Only a person turns it on (the owner
     // token, or the dashboard with a recent sign-in); the privacy page says so.
