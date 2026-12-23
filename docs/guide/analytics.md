@@ -89,7 +89,9 @@ and links clicked, with those clicked again and again because nothing happened; 
 begun against forms sent. `journeys` follows single visits from page to page. Both take the
 same filters as the overview, and are under **Analytics › Journeys** in the dashboard.
 
-- A visit **bounced** when it saw one page and did nothing on it. It **converted** when it
+- A visit **bounced** when it saw one page and did nothing on it. Events a page sends by
+  itself don't count as doing something: those in its first three seconds, and names such as
+  `offer_seen` or `pricing_view`. It **converted** when it
   reached a `Signup`, `Purchase` or similar event, or the end of the project's funnel.
 - Only visits where a browser said what happened are in them. One that loaded pages and said
   nothing is counted apart, as `silent`: mostly scrapers that call themselves Chrome, with

@@ -140,6 +140,13 @@ const maxVisitSteps = 100
 // goalNames are events that mean a visit did what the site is for.
 var goalNames = regexp.MustCompile(`(?i)^(?:purchase|purchased|paid|payment|order|subscribe|subscribed|sign[ _-]?up|signed[ _-]?up|account[ _-]?created|checkout[ _-]?(?:complete|completed|success)|lead)$`)
 
+// shownNames are events a page sends when something is shown, not done.
+var shownNames = regexp.MustCompile(`(?i)(?:^|[ _-])(?:seen|views?|viewed|shown|loaded|landing|landed|impressions?)$`)
+
+// byItself is how soon after a page opens an event is the page's own doing:
+// nobody reads and acts that fast, and scrapers that run scripts send them.
+const byItself = 3 * time.Second
+
 // EachVisit calls fn with every visit in q's range, in no useful order.
 // goal is the event or page:/path that ends the project's funnel.
 func (s *sqliteStore) EachVisit(ctx context.Context, q Query, goal string, fn func(*Visit)) error {
@@ -199,6 +206,7 @@ func buildVisit(evs []Event, goal string) *Visit {
 	v := &Visit{ID: fmt.Sprintf("%x", f.Session), App: f.App, StartedAt: start, Source: f.RefSource, Campaign: f.UTMCamp, Country: f.Country,
 		Device: f.Device, Browser: f.Browser, Landing: f.Path, Exit: f.Path, Outcome: "left"}
 	did := false
+	opened := f.TS
 	lastPage := map[string]int{} // path -> its last page step
 	step := func(s Step) {
 		if len(v.Steps) < maxVisitSteps {
@@ -216,13 +224,15 @@ func buildVisit(evs []Event, goal string) *Visit {
 		if e.Kind == kindAuto && e.Props != "" {
 			_ = json.Unmarshal([]byte(e.Props), &p)
 		}
-		if e.Kind != "pageview" {
+		later := e.TS.Sub(opened) >= byItself
+		if e.Kind == kindAuto || e.Kind == "event" && later {
 			v.seen = true
 		}
 		reached := ""
 		switch {
 		case e.Kind == "pageview":
 			v.Pages++
+			opened = e.TS
 			v.Exit = e.Path
 			if len(v.Steps) < maxVisitSteps {
 				lastPage[e.Path] = len(v.Steps)
@@ -249,14 +259,14 @@ func buildVisit(evs []Event, goal string) *Visit {
 			did = true
 			step(Step{At: at, Kind: e.Name[1:], Page: e.Path, Text: p.Form})
 		case e.Kind == "event":
-			did = true
+			did = did || later && !shownNames.MatchString(e.Name)
 			step(Step{At: at, Kind: "event", Page: e.Path, Text: e.Name})
 			if e.Name == goal || goalNames.MatchString(e.Name) {
 				reached = e.Name
 			}
 		}
 		if reached != "" {
-			v.Outcome, v.Goal = "converted", reached
+			v.Outcome, v.Goal, v.seen = "converted", reached, true
 		}
 	}
 	for _, s := range v.Steps {

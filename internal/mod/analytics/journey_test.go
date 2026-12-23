@@ -182,3 +182,28 @@ func TestSilentVisitsAreLeftOut(t *testing.T) {
 		}
 	}
 }
+
+// What a page sends by itself is not something its visitor did: it neither
+// saves a visit from having bounced nor makes a scraper a visitor.
+func TestAPagesOwnEventsAreNotActs(t *testing.T) {
+	at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	ev := func(sec int, kind, name string) Event {
+		return Event{TS: at.Add(time.Duration(sec) * time.Second), Session: 1, Kind: kind, Name: name, Path: "/"}
+	}
+	open := ev(0, "pageview", "pageview")
+	for name, c := range map[string]struct {
+		evs     []Event
+		outcome string
+		seen    bool
+	}{
+		"read and left":     {[]Event{open, ev(1, "event", "funnel_landing"), ev(20, "event", "offer_seen"), ev(60, kindAuto, "$leave")}, "bounced", true},
+		"scraper":           {[]Event{open, ev(1, "event", "study_start")}, "bounced", false},
+		"did something":     {[]Event{open, ev(1, "event", "funnel_landing"), ev(12, "event", "calculated")}, "left", true},
+		"bought at once":    {[]Event{open, ev(1, "event", "Purchase")}, "converted", true},
+		"soon on a 2nd one": {[]Event{open, ev(30, "pageview", "pageview"), ev(31, "event", "study_start")}, "left", false},
+	} {
+		if v := buildVisit(c.evs, ""); v.Outcome != c.outcome || v.seen != c.seen {
+			t.Errorf("%s: %s, seen %t", name, v.Outcome, v.seen)
+		}
+	}
+}
