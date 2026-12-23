@@ -192,7 +192,7 @@ func TestOlderStoreIsUpgraded(t *testing.T) {
 	const secret = "/m/8T_GorHXzyWg12KwqMlIwg2kzXtg4yXtCKYMfPzDBSo"
 	for _, q := range []string{
 		strings.Replace(sqliteSchema[0], ", person TEXT NOT NULL DEFAULT ''", "", 1),
-		`INSERT INTO events VALUES (1, 1, '2026-12-20', 'shop', 'web', 'pageview', 'pageview', '', '` + secret + `', '', '', '', '', '', '', '', '', '', 1, 1, '', 'edge')`,
+		`INSERT INTO events VALUES (1, 1, '2026-12-20', 'shop', 'web', 'pageview', 'pageview', '', '` + secret + `', 'google', '', '', '', '', '', '', '', '', 1, 1, '', 'edge')`,
 		`INSERT INTO events VALUES (2, 2, '2026-12-20', 'shop', 'web', 'auto', '$click', '', '/', '', '', '', '', '', '', '', '', '', 1, 1, '{"text":"Mine","to":"` + secret + `"}', 'script')`,
 		`INSERT INTO events VALUES (3, 3, '2026-12-20', 'shop', 'web', 'event', 'File Download', '', '/', '', '', '', '', '', '', '', '', '', 1, 1, '{"url":"https://x.test` + secret + `"}', 'script')`,
 	} {
@@ -206,7 +206,7 @@ func TestOlderStoreIsUpgraded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows, err := st.(*sqliteStore).db.Query(`SELECT path || props || person FROM events ORDER BY id`)
+		rows, err := st.(*sqliteStore).db.Query(`SELECT path || ref_source || props || person FROM events ORDER BY id`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +218,7 @@ func TestOlderStoreIsUpgraded(t *testing.T) {
 		}
 		rows.Close()
 		st.Close()
-		if s := strings.Join(all, "\n"); s != `/m/[private]
+		if s := strings.Join(all, "\n"); s != `/m/[private]Google
 /{"text":"Mine","to":"/m/[private]"}
 /{"url":"https://x.test/m/[private]"}` {
 			t.Fatal(s)

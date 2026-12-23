@@ -197,7 +197,8 @@ Attribution answers "which sources and campaigns bring us customers". With it on
 
 - **Campaigns** (`campaigns`, default on): `utm_source`, `utm_medium`, `utm_campaign`
   (and `utm_term`, `utm_content`) and `ref` tags are kept, and filter everything like any
-  other dimension.
+  other dimension. A tag that names a known site is that site: `utm_source=google` and a
+  click from google.com are both Google.
 - **Sign-ups** (`signups`, default on): each new account keeps where the visit it signed
   up in came from: the source, the referrer site, the campaign tags, the first page and
   the country. A visit is found when the sign-up comes from the same browser and network

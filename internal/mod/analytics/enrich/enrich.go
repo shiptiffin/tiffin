@@ -408,6 +408,7 @@ var knownSources = map[string]string{
 	"linkedin.com":         "LinkedIn",
 	"lnkd.in":              "LinkedIn",
 	"reddit.com":           "Reddit",
+	"com.reddit.frontpage": "Reddit", // the Reddit app (android-app:// referrer)
 	"old.reddit.com":       "Reddit",
 	"out.reddit.com":       "Reddit",
 	"news.ycombinator.com": "Hacker News",
@@ -434,9 +435,9 @@ var searchEngines = map[string]string{"google": "Google", "yandex": "Yandex"}
 // empty strings for direct and internal traffic.
 func Referrer(ref, pageHost string, utm map[string]string) (source, host string) {
 	if s := utm["utm_source"]; s != "" {
-		source = s
+		source = SourceName(s)
 	} else if s := utm["ref"]; s != "" {
-		source = s
+		source = SourceName(s)
 	}
 	ref = strings.TrimSpace(ref)
 	if ref != "" {
@@ -485,6 +486,32 @@ var paymentHosts = map[string]bool{
 func PaymentHost(host string) bool {
 	host = strings.TrimPrefix(host, "www.")
 	return paymentHosts[host] || strings.HasSuffix(host, ".lemonsqueezy.com")
+}
+
+// tagNames are the names links are tagged with (utm_source, ref), in lower
+// case, for sources that referrers name too.
+var tagNames = func() map[string]string {
+	m := map[string]string{"twitter": "X (Twitter)", "x": "X (Twitter)", "fb": "Facebook", "ig": "Instagram", "hn": "Hacker News", "hackernews": "Hacker News"}
+	for _, names := range []map[string]string{knownSources, searchEngines} {
+		for _, n := range names {
+			m[strings.ToLower(n)] = n
+		}
+	}
+	return m
+}()
+
+// SourceName is a tagged link's source under the name its referrer would
+// have, so utm_source=google and a click from google.com are one source.
+// Any other tag stays as it was written.
+func SourceName(tag string) string {
+	t := strings.ToLower(strings.TrimSpace(tag))
+	if n, ok := tagNames[t]; ok {
+		return n
+	}
+	if n := sourceName(strings.TrimPrefix(t, "www.")); n != strings.TrimPrefix(t, "www.") {
+		return n
+	}
+	return tag
 }
 
 func sourceName(host string) string {

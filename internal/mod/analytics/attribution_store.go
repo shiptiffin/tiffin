@@ -90,7 +90,7 @@ func openAttrStore(path string) (*attrStore, error) {
 			return nil, err
 		}
 	}
-	if err := redactLandings(db); err != nil {
+	if err := upgradeAttribution(db); err != nil {
 		db.Close()
 		return nil, err
 	}

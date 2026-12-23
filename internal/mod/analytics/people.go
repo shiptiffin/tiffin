@@ -39,8 +39,8 @@ func upgradeEvents(db *sql.DB) error {
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS events_person ON events(project, person, ts) WHERE person != ''`); err != nil {
 		return err
 	}
-	return once(db, 1, func(tx *sql.Tx) error {
-		if err := redactColumn(tx, "events", "path"); err != nil {
+	if err := once(db, 1, func(tx *sql.Tx) error {
+		if err := rewriteColumn(tx, "events", "path", enrich.RedactPath); err != nil {
 			return err
 		}
 		rows, err := tx.Query(`SELECT id, props FROM events WHERE props LIKE '%/%' AND name IN ('$click', 'Outbound Link: Click', 'File Download')`)
@@ -80,15 +80,30 @@ func upgradeEvents(db *sql.DB) error {
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	return once(db, 2, func(tx *sql.Tx) error { return rewriteColumn(tx, "events", "ref_source", enrich.SourceName) })
 }
 
-// redactLandings does the same for the landing pages attribution keeps.
-func redactLandings(db *sql.DB) error {
-	return once(db, 1, func(tx *sql.Tx) error {
+// upgradeAttribution does the same for the landing pages and sources
+// attribution keeps.
+func upgradeAttribution(db *sql.DB) error {
+	if err := once(db, 1, func(tx *sql.Tx) error {
 		for _, c := range [][2]string{{"signups", "landing"}, {"signups", "first_landing"}, {"checkouts", "landing"}, {"first_visits", "landing"},
 			{"payments", "first_landing"}, {"payments", "last_landing"}} {
-			if err := redactColumn(tx, c[0], c[1]); err != nil {
+			if err := rewriteColumn(tx, c[0], c[1], enrich.RedactPath); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return once(db, 2, func(tx *sql.Tx) error {
+		for _, c := range [][2]string{{"signups", "source"}, {"signups", "first_source"}, {"checkouts", "source"}, {"first_visits", "source"},
+			{"payments", "first_source"}, {"payments", "last_source"}} {
+			if err := rewriteColumn(tx, c[0], c[1], enrich.SourceName); err != nil {
 				return err
 			}
 		}
@@ -117,28 +132,29 @@ func once(db *sql.DB, version int, work func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func redactColumn(tx *sql.Tx, table, col string) error {
-	rows, err := tx.Query(`SELECT DISTINCT ` + col + ` FROM ` + table + ` WHERE length(` + col + `) > 16`)
+// rewriteColumn puts each value of a column through to.
+func rewriteColumn(tx *sql.Tx, table, col string, to func(string) string) error {
+	rows, err := tx.Query(`SELECT DISTINCT ` + col + ` FROM ` + table + ` WHERE ` + col + ` != ''`)
 	if err != nil {
 		return err
 	}
-	var paths []string
+	var old []string
 	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil {
+		var v string
+		if err := rows.Scan(&v); err != nil {
 			rows.Close()
 			return err
 		}
-		if enrich.RedactPath(p) != p {
-			paths = append(paths, p)
+		if to(v) != v {
+			old = append(old, v)
 		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, p := range paths {
-		if _, err := tx.Exec(`UPDATE `+table+` SET `+col+` = ? WHERE `+col+` = ?`, enrich.RedactPath(p), p); err != nil {
+	for _, v := range old {
+		if _, err := tx.Exec(`UPDATE `+table+` SET `+col+` = ? WHERE `+col+` = ?`, to(v), v); err != nil {
 			return err
 		}
 	}
