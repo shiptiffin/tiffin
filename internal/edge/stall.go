@@ -1,8 +1,10 @@
 package edge
 
 import (
+	"errors"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/caddyserver/caddy/v2"
@@ -47,17 +49,32 @@ func stallHandler() obj {
 	return obj{"handler": "tiffin_stall", "timeout": int64(stallTimeout)}
 }
 
-// ServeHTTP bounds the request's body reads and the response's writes.
+// statusVisitorLeft is what the access log shows for a request its visitor
+// gave up on (nginx's 499), as in the switchboard.
+const statusVisitorLeft = 499
+
+// ServeHTTP bounds the request's body reads and the response's writes. A
+// request that failed because its body never arrived whole is the visitor's
+// leaving, not the app's failure: Caddy says so only when it hears of the
+// closed connection first, and 502 when the read fails first.
 func (g StallGuard) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
 	d := time.Duration(g.Timeout)
 	if d <= 0 {
 		return next.ServeHTTP(w, r)
 	}
 	rc := http.NewResponseController(w)
+	var body *stallReader
 	if r.Body != nil && r.Body != http.NoBody {
-		r.Body = &stallReader{ReadCloser: r.Body, rc: rc, d: d}
+		body = &stallReader{ReadCloser: r.Body, rc: rc, d: d}
+		r.Body = body
 	}
-	return next.ServeHTTP(&stallWriter{ResponseWriter: w, rc: rc, d: d}, r)
+	err := next.ServeHTTP(&stallWriter{ResponseWriter: w, rc: rc, d: d}, r)
+	var he caddyhttp.HandlerError
+	if body != nil && body.broke.Load() && errors.As(err, &he) && he.StatusCode >= 500 {
+		he.StatusCode = statusVisitorLeft
+		return he
+	}
+	return err
 }
 
 type stallReader struct {
@@ -65,6 +82,8 @@ type stallReader struct {
 	rc  *http.ResponseController
 	d   time.Duration
 	off bool // deadlines unsupported (HTTP/3)
+	// broke is set when the body ended before all of it came.
+	broke atomic.Bool
 }
 
 func (s *stallReader) Read(p []byte) (int, error) {
@@ -72,6 +91,9 @@ func (s *stallReader) Read(p []byte) (int, error) {
 		s.off = s.rc.SetReadDeadline(time.Now().Add(s.d)) != nil
 	}
 	n, err := s.ReadCloser.Read(p)
+	if err != nil && err != io.EOF && !errors.Is(err, http.ErrBodyReadAfterClose) {
+		s.broke.Store(true)
+	}
 	if !s.off && (err == nil || err == io.EOF) {
 		// Left set, the deadline would end the request later: HTTP/1.1
 		// watches the connection for a client that goes away once the
