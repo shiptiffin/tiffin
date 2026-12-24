@@ -164,6 +164,11 @@ func (d *DB) move(ctx context.Context, tx Tx, mv Move) (map[string]int, error) {
 		return nil, err
 	}
 	for _, t := range mv.Tables {
+		// Until the planner knows the size of what came in, it joins as if the
+		// tables were empty, and a page can take minutes.
+		if _, err := tx.Exec(ctx, `ANALYZE `+t); err != nil {
+			return nil, err
+		}
 		var n int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM `+t).Scan(&n); err != nil {
 			return nil, err
