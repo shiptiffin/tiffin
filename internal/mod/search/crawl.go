@@ -178,8 +178,23 @@ func (m *Module) seedCrawl(ctx context.Context) {
 		}
 		var r crawlRecord
 		if json.Unmarshal(raw, &r) == nil {
-			_ = m.hist.putCrawl(ctx, host, &r)
+			m.keepCrawl(ctx, host, &r)
 		}
+	}
+}
+
+// keepCrawl puts a host's counts in the history. A host without a record yet
+// waits for the next time: the counts hold 30 days.
+func (m *Module) keepCrawl(ctx context.Context, host string, c *crawlRecord) {
+	if m.hist == nil {
+		return
+	}
+	r, err := m.record(ctx, host)
+	if err == nil && r != nil {
+		err = m.hist.putCrawl(ctx, r.Project, host, c)
+	}
+	if err != nil {
+		m.p.Log.Warn("search: crawler history", "host", host, "err", err)
 	}
 }
 
@@ -421,11 +436,7 @@ func (m *Module) track(ctx context.Context, hosts map[string]bool, now time.Time
 		}
 		raw, _ := json.Marshal(r)
 		_ = m.p.DB.KVPut(ctx, kvNS, m.crawlKV(host), raw)
-		if m.hist != nil {
-			if err := m.hist.putCrawl(ctx, host, r); err != nil {
-				m.p.Log.Warn("search: crawler history", "err", err)
-			}
-		}
+		m.keepCrawl(ctx, host, r)
 	}
 	cl.dirty = map[string]bool{}
 }

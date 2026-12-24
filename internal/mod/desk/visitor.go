@@ -182,13 +182,10 @@ func (m *Module) visitor(w http.ResponseWriter, r *http.Request) (c *Chat, in vi
 		return
 	}
 	if in.Chat != "" {
-		if c, err = m.store.chat(r.Context(), in.Chat); err != nil {
+		if c, err = m.store.chat(r.Context(), site.Project, in.Chat); err != nil {
 			m.failed(r.Context(), site.Project, "store", err)
 			reply(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong. Please try again."})
 			return
-		}
-		if c != nil && c.Project != site.Project {
-			c = nil
 		}
 	}
 	if c == nil {
@@ -357,7 +354,7 @@ func (m *Module) visitorContact(w http.ResponseWriter, r *http.Request) {
 		c.Messages = append(c.Messages, msg)
 		m.note(ctx, r, c, in.Page, msg.Topic)
 	}
-	if err := m.store.setEmail(ctx, c.ID, a.Address); err != nil {
+	if err := m.store.setEmail(ctx, c, a.Address); err != nil {
 		m.failed(ctx, c.Project, "store", err)
 		reply(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong. Please try again."})
 		return

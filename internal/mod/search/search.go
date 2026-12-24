@@ -19,7 +19,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -29,6 +28,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/edge"
 	"github.com/shiptiffin/tiffin/internal/mod/backup"
 	"github.com/shiptiffin/tiffin/internal/mod/domains"
+	"github.com/shiptiffin/tiffin/internal/mod/platdb"
 	"github.com/shiptiffin/tiffin/internal/mod/runtime"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
@@ -142,12 +142,16 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 	if root == "" {
 		root = "/var/lib/tiffin"
 	}
-	hist, err := openHist(filepath.Join(root, "search", "search.db"))
-	if err != nil {
-		return err
+	if db := platdb.Of(); db != nil {
+		m.hist = &histStore{db}
+		go func() {
+			select {
+			case <-db.Ready():
+				m.seedCrawl(ctx)
+			case <-ctx.Done():
+			}
+		}()
 	}
-	m.hist = hist
-	m.seedCrawl(ctx)
 	m.startCrawlLog(ctx, root)
 	go m.loop(ctx)
 	return nil
@@ -345,13 +349,18 @@ func (m *Module) saveRecord(ctx context.Context, r *hostRecord) error {
 	return m.p.DB.KVPut(ctx, kvNS, "host/"+r.Host, raw)
 }
 
+// forget drops a host for good. Its history goes first: while the database
+// is down the record stays, and a later pass tries again.
 func (m *Module) forget(ctx context.Context, host string) {
+	if m.hist != nil {
+		if err := m.hist.forget(ctx, host); err != nil {
+			m.p.Log.Warn("search: dropping an address's history", "host", host, "err", err)
+			return
+		}
+	}
 	_ = m.p.DB.KVDelete(ctx, kvNS, "host/"+host)
 	_ = m.p.DB.KVDelete(ctx, kvNS, "urls/"+host)
 	_ = m.p.DB.KVDelete(ctx, kvNS, "gdata/"+host)
-	if m.hist != nil {
-		m.hist.forget(ctx, host, true)
-	}
 }
 
 // pass finds new findable hosts and deploys, then checks the hosts due.
@@ -445,8 +454,11 @@ func (m *Module) pass(ctx context.Context) {
 	sort.Strings(hosts)
 	m.googlePass(ctx, hosts)
 	if m.hist != nil && now.Sub(m.prunedAt) >= 24*time.Hour {
-		m.hist.prune(ctx, now)
-		m.prunedAt = now
+		if err := m.hist.prune(ctx, now); err != nil {
+			m.p.Log.Warn("search: dropping old history", "err", err)
+		} else {
+			m.prunedAt = now
+		}
 	}
 }
 

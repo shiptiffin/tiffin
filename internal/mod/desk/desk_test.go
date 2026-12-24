@@ -2,7 +2,6 @@ package desk
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,20 +9,24 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/change"
 	"github.com/shiptiffin/tiffin/internal/llm"
 	"github.com/shiptiffin/tiffin/internal/manifest"
+	"github.com/shiptiffin/tiffin/internal/mod/platdb"
+	"github.com/shiptiffin/tiffin/internal/mod/platdb/pgtest"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/state"
 	"github.com/shiptiffin/tiffin/internal/tokens"
 )
+
+func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 
 type fixture struct {
 	t     *testing.T
@@ -81,11 +84,7 @@ func setup(t *testing.T) *fixture {
 		Authorize: func(*change.Plan) error { return nil }}); err != nil {
 		t.Fatal(err)
 	}
-	st, err := openStore(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.db.Close() })
+	st := &store{pgtest.Open(t, db)}
 	f := &fixture{t: t, p: p, owner: owner, says: answer{Reply: "It's $5 a person each month. See /pricing.", Answered: true, Kind: "question", Topic: "Price", micros: 2000}}
 	for _, x := range platform.Modules() {
 		if m, ok := x.(*Module); ok {
@@ -345,7 +344,9 @@ func TestInbox(t *testing.T) {
 	}
 	f.call("DELETE", "/v1/desk/chats/"+id, nil)
 	var n int
-	if err := f.m.store.db.QueryRow(`SELECT COUNT(*) FROM replies`).Scan(&n); err != nil || n != 0 {
+	if err := f.m.store.db.Every(t.Context(), func(tx platdb.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM support.messages WHERE conversation = $1) + (SELECT count(*) FROM support.replies WHERE conversation = $1)`, id).Scan(&n)
+	}); err != nil || n != 0 {
 		t.Fatalf("replies left after deleting: %d %v", n, err)
 	}
 }
@@ -366,62 +367,7 @@ func TestReplyNeedsAMailbox(t *testing.T) {
 	}
 }
 
-func TestOlderStoreGetsWaiting(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "desk.db")
-	db, err := sql.Open("sqlite3", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{
-		`CREATE TABLE chats (id TEXT PRIMARY KEY, project TEXT NOT NULL, app TEXT NOT NULL, host TEXT NOT NULL, page TEXT NOT NULL,
-			started INTEGER NOT NULL, last INTEGER NOT NULL, email TEXT NOT NULL DEFAULT '', test INTEGER NOT NULL DEFAULT 0)`,
-		`INSERT INTO chats VALUES ('a', 'crisp', 'web', 'h', '/', 1, 1, 'jane@example.com', 0), ('b', 'crisp', 'web', 'h', '/', 1, 1, '', 0)`} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	db.Close()
-	for range 2 { // the second time there is nothing left to do
-		st, err := openStore(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n, err := st.waiting(t.Context(), "crisp"); err != nil || n != 1 {
-			t.Fatalf("waiting %d %v", n, err)
-		}
-		st.db.Close()
-	}
-}
-
 func must[T any](v T, _ error) T { return v }
-
-// The page a private link opens is kept without its code, in older conversations too.
-func TestPagesLoseTheirCodes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "desk.db")
-	st, err := openStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const secret = "/m/8T_GorHXzyWg12KwqMlIwg2kzXtg4yXtCKYMfPzDBSo"
-	c := &Chat{ID: "a", Project: "crisp", App: "web", Host: "h", Page: secret, Visit: "1f"}
-	if err := st.add(t.Context(), c, Message{At: time.Now(), Page: secret, Question: "Hi"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := st.chat(t.Context(), "a"); got.Visit != "1f" {
-		t.Fatalf("visit %q", got.Visit)
-	}
-	if _, err := st.db.Exec(`ALTER TABLE chats DROP COLUMN visit`); err != nil {
-		t.Fatal(err)
-	}
-	st.db.Close()
-	if st, err = openStore(path); err != nil {
-		t.Fatal(err)
-	}
-	defer st.db.Close()
-	if got, _ := st.chat(t.Context(), "a"); got.Page != "/m/[private]" || got.Messages[0].Page != "/m/[private]" {
-		t.Fatalf("%+v", got)
-	}
-}
 
 func TestLimitsAndFailures(t *testing.T) {
 	f := setup(t)

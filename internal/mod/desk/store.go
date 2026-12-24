@@ -2,124 +2,21 @@ package desk
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"errors"
-	"net/url"
-	"os"
-	"path/filepath"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/shiptiffin/tiffin/internal/mod/analytics/enrich"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/shiptiffin/tiffin/internal/mod/platdb"
 	"github.com/shiptiffin/tiffin/internal/page"
 )
 
-var schema = []string{
-	`CREATE TABLE IF NOT EXISTS knowledge (project TEXT PRIMARY KEY, at INTEGER NOT NULL, title TEXT NOT NULL, pages TEXT NOT NULL, body TEXT NOT NULL)`,
-	`CREATE TABLE IF NOT EXISTS chats (
-		id TEXT PRIMARY KEY, project TEXT NOT NULL, app TEXT NOT NULL, host TEXT NOT NULL, page TEXT NOT NULL,
-		started INTEGER NOT NULL, last INTEGER NOT NULL, email TEXT NOT NULL DEFAULT '', test INTEGER NOT NULL DEFAULT 0,
-		waiting INTEGER NOT NULL DEFAULT 0, visit TEXT NOT NULL DEFAULT '')`,
-	`CREATE INDEX IF NOT EXISTS chats_project ON chats(project, last DESC)`,
-	`CREATE TABLE IF NOT EXISTS messages (
-		id INTEGER PRIMARY KEY AUTOINCREMENT, chat TEXT NOT NULL, project TEXT NOT NULL, at INTEGER NOT NULL,
-		page TEXT NOT NULL, question TEXT NOT NULL, reply TEXT NOT NULL,
-		answered INTEGER NOT NULL, kind TEXT NOT NULL, topic TEXT NOT NULL, test INTEGER NOT NULL)`,
-	`CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat, id)`,
-	`CREATE INDEX IF NOT EXISTS messages_project ON messages(project, at)`,
-	`CREATE TABLE IF NOT EXISTS replies (
-		id INTEGER PRIMARY KEY AUTOINCREMENT, chat TEXT NOT NULL, project TEXT NOT NULL, at INTEGER NOT NULL,
-		author TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, message TEXT NOT NULL)`,
-	`CREATE INDEX IF NOT EXISTS replies_chat ON replies(chat, id)`,
-	`CREATE TABLE IF NOT EXISTS spend (day TEXT NOT NULL, project TEXT NOT NULL, calls INTEGER NOT NULL, micros REAL NOT NULL, PRIMARY KEY(day, project))`,
-}
-
-// addWaiting gives a store from before v0.41 the column; whoever had left an
-// address by then is waiting.
-func addWaiting(db *sql.DB) error {
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name = 'waiting'`).Scan(&n); err != nil || n > 0 {
-		return err
-	}
-	if _, err := db.Exec(`ALTER TABLE chats ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0`); err != nil {
-		return err
-	}
-	_, err := db.Exec(`UPDATE chats SET waiting = 1 WHERE email != '' AND test = 0`)
-	return err
-}
-
-// addVisit gives a store from before v0.42 the column, and takes the codes
-// in private links out of the pages kept until then.
-func addVisit(db *sql.DB) error {
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name = 'visit'`).Scan(&n); err != nil || n > 0 {
-		return err
-	}
-	for _, table := range []string{"chats", "messages"} {
-		rows, err := db.Query(`SELECT DISTINCT page FROM ` + table)
-		if err != nil {
-			return err
-		}
-		var pages []string
-		for rows.Next() {
-			var p string
-			if err := rows.Scan(&p); err != nil {
-				rows.Close()
-				return err
-			}
-			pages = append(pages, p)
-		}
-		rows.Close()
-		for _, p := range pages {
-			if q := enrich.RedactPath(p); q != p {
-				if _, err := db.Exec(`UPDATE `+table+` SET page = ? WHERE page = ?`, q, p); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	_, err := db.Exec(`ALTER TABLE chats ADD COLUMN visit TEXT NOT NULL DEFAULT ''`)
-	return err
-}
-
-type store struct{ db *sql.DB }
-
-func openStore(path string) (*store, error) {
-	dsn := "file::memory:"
-	if path != ":memory:" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			return nil, err
-		}
-		dsn = "file:" + (&url.URL{Path: path}).EscapedPath()
-	}
-	db, err := sql.Open("sqlite3", dsn+"?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=synchronous(normal)&_pragma=journal_mode(wal)")
-	if err != nil {
-		return nil, err
-	}
-	if path == ":memory:" {
-		db.SetMaxOpenConns(1)
-	}
-	for _, s := range schema {
-		if _, err := db.Exec(s); err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
-	if err := addWaiting(db); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := addVisit(db); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if path != ":memory:" {
-		_ = os.Chmod(path, 0o600)
-	}
-	return &store{db}, nil
-}
+// store keeps the conversations in the platform database, schema support
+// (internal/mod/platdb/sql).
+type store struct{ db *platdb.DB }
 
 // Knowledge is what the assistant read on the site.
 type Knowledge struct {
@@ -131,32 +28,37 @@ type Knowledge struct {
 }
 
 func (s *store) knowledge(ctx context.Context, project string) (Knowledge, error) {
-	var k Knowledge
-	var at int64
-	var pages string
-	err := s.db.QueryRowContext(ctx, `SELECT at, title, pages, body FROM knowledge WHERE project = ?`, project).Scan(&at, &k.Title, &pages, &k.body)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Knowledge{Pages: []string{}}, nil
-	}
-	if err != nil {
-		return k, err
-	}
-	k.At, k.Chars = time.UnixMilli(at).UTC(), len(k.body)
-	return k, json.Unmarshal([]byte(pages), &k.Pages)
+	k := Knowledge{Pages: []string{}}
+	err := s.db.In(ctx, project, func(tx platdb.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT at, title, pages, body FROM support.knowledge WHERE project_id = $1`, tx.Project).Scan(&k.At, &k.Title, &k.Pages, &k.body)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	k.At, k.Chars = k.At.UTC(), len(k.body)
+	return k, err
 }
 
 func (s *store) putKnowledge(ctx context.Context, project string, k Knowledge) error {
-	pages, _ := json.Marshal(k.Pages)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO knowledge(project, at, title, pages, body) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(project) DO UPDATE SET at = excluded.at, title = excluded.title, pages = excluded.pages, body = excluded.body`,
-		project, k.At.UnixMilli(), k.Title, string(pages), k.body)
-	return err
+	pages := []string{}
+	for _, p := range k.Pages {
+		pages = append(pages, platdb.Text(p))
+	}
+	return s.db.In(ctx, project, func(tx platdb.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO support.knowledge (project_id, at, title, pages, body) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (project_id) DO UPDATE SET at = excluded.at, title = excluded.title, pages = excluded.pages, body = excluded.body`,
+			tx.Project, platdb.MS(k.At), platdb.Text(k.Title), pages, platdb.Text(k.body))
+		return err
+	})
 }
 
 func (s *store) touchKnowledge(ctx context.Context, project string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO knowledge(project, at, title, pages, body) VALUES (?, ?, '', '[]', '')
-		ON CONFLICT(project) DO UPDATE SET at = excluded.at`, project, time.Now().UnixMilli())
-	return err
+	return s.db.In(ctx, project, func(tx platdb.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO support.knowledge (project_id, at, title, pages, body) VALUES ($1, $2, '', '{}', '')
+			ON CONFLICT (project_id) DO UPDATE SET at = excluded.at`, tx.Project, platdb.MS(time.Now()))
+		return err
+	})
 }
 
 // Chat is one visitor's conversation.
@@ -204,104 +106,135 @@ type Message struct {
 // chat then offers a reply by email.
 func (m Message) wantsPerson() bool { return !m.Answered || m.Kind == "problem" || m.Kind == "request" }
 
-func (s *store) chat(ctx context.Context, id string) (*Chat, error) {
-	c := &Chat{ID: id, Messages: []Message{}, Replies: []Reply{}}
-	var start, last int64
-	err := s.db.QueryRowContext(ctx, `SELECT project, app, host, page, started, last, email, test, waiting, visit FROM chats WHERE id = ?`, id).
-		Scan(&c.Project, &c.App, &c.Host, &c.Page, &start, &last, &c.Email, &c.Test, &c.Waiting, &c.Visit)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+// chat reads one conversation: of a project, or with project "" whoever's it
+// is. nil: there is none.
+func (s *store) chat(ctx context.Context, project, id string) (*Chat, error) {
+	var out []*Chat
+	err := s.db.For(ctx, project, func(tx platdb.Tx) (err error) {
+		out, err = load(ctx, tx, []string{platdb.Text(id)})
+		return err
+	})
+	if err != nil || len(out) == 0 {
 		return nil, err
 	}
-	c.StartedAt, c.LastAt = time.UnixMilli(start).UTC(), time.UnixMilli(last).UTC()
-	rows, err := s.db.QueryContext(ctx, `SELECT at, page, question, reply, answered, kind, topic FROM messages WHERE chat = ? ORDER BY id`, id)
+	return out[0], nil
+}
+
+// load reads whole conversations, in the order of ids.
+func load(ctx context.Context, tx platdb.Tx, ids []string) ([]*Chat, error) {
+	out, by := []*Chat{}, map[string]*Chat{}
+	rows, err := tx.Query(ctx, `SELECT c.id, p.name, c.app, c.host, c.page, c.started_at, c.last_at, c.email, c.test, c.waiting, c.visit
+		FROM support.conversations c JOIN core.projects p ON p.id = c.project_id
+		WHERE c.id = ANY ($1) ORDER BY array_position($1, c.id)`, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var m Message
-		var at int64
-		if err := rows.Scan(&at, &m.Page, &m.Question, &m.Reply, &m.Answered, &m.Kind, &m.Topic); err != nil {
+		c := &Chat{Messages: []Message{}, Replies: []Reply{}}
+		if err := rows.Scan(&c.ID, &c.Project, &c.App, &c.Host, &c.Page, &c.StartedAt, &c.LastAt, &c.Email, &c.Test, &c.Waiting, &c.Visit); err != nil {
 			return nil, err
 		}
-		m.At = time.UnixMilli(at).UTC()
-		c.Messages = append(c.Messages, m)
+		c.StartedAt, c.LastAt = c.StartedAt.UTC(), c.LastAt.UTC()
+		out, by[c.ID] = append(out, c), c
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
-	sent, err := s.db.QueryContext(ctx, `SELECT at, author, recipient, subject, body, message FROM replies WHERE chat = ? ORDER BY id`, id)
+	rows, err = tx.Query(ctx, `SELECT conversation, at, page, question, reply, answered, kind, topic FROM support.messages WHERE conversation = ANY ($1) ORDER BY id`, ids)
 	if err != nil {
 		return nil, err
 	}
-	defer sent.Close()
-	for sent.Next() {
-		var r Reply
-		var at int64
-		if err := sent.Scan(&at, &r.By, &r.To, &r.Subject, &r.Text, &r.Message); err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var m Message
+		if err := rows.Scan(&id, &m.At, &m.Page, &m.Question, &m.Reply, &m.Answered, &m.Kind, &m.Topic); err != nil {
 			return nil, err
 		}
-		r.At = time.UnixMilli(at).UTC()
-		c.Replies = append(c.Replies, r)
+		m.At = m.At.UTC()
+		if c := by[id]; c != nil {
+			c.Messages = append(c.Messages, m)
+		}
 	}
-	return c, sent.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = tx.Query(ctx, `SELECT conversation, at, author, recipient, subject, body, message FROM support.replies WHERE conversation = ANY ($1) ORDER BY id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var r Reply
+		if err := rows.Scan(&id, &r.At, &r.By, &r.To, &r.Subject, &r.Text, &r.Message); err != nil {
+			return nil, err
+		}
+		r.At = r.At.UTC()
+		if c := by[id]; c != nil {
+			c.Replies = append(c.Replies, r)
+		}
+	}
+	return out, rows.Err()
+}
+
+// one reports a write that found nothing to change.
+func one(what string, n int64, err error) error {
+	if err == nil && n == 0 {
+		return fmt.Errorf("%s: the conversation is gone", what)
+	}
+	return err
 }
 
 // addReply keeps an email the team sent: the visitor is no longer waiting.
 func (s *store) addReply(ctx context.Context, c *Chat, r Reply) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	return s.db.In(ctx, c.Project, func(tx platdb.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO support.replies (project_id, conversation, at, author, recipient, subject, body, message) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			tx.Project, c.ID, platdb.MS(r.At), platdb.Text(r.By), platdb.Text(r.To), platdb.Text(r.Subject), platdb.Text(r.Text), r.Message); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE support.conversations SET waiting = false, last_at = $3 WHERE project_id = $1 AND id = $2`, tx.Project, c.ID, platdb.MS(r.At))
 		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO replies(chat, project, at, author, recipient, subject, body, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Project, r.At.UnixMilli(), r.By, r.To, r.Subject, r.Text, r.Message); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE chats SET waiting = 0, last = ? WHERE id = ?`, r.At.UnixMilli(), c.ID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
-func (s *store) setWaiting(ctx context.Context, id string, waiting bool) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE chats SET waiting = ? WHERE id = ?`, waiting, id)
-	return err
+func (s *store) setWaiting(ctx context.Context, c *Chat, waiting bool) error {
+	return s.db.In(ctx, c.Project, func(tx platdb.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE support.conversations SET waiting = $3 WHERE project_id = $1 AND id = $2`, tx.Project, c.ID, waiting)
+		return one("set waiting", tag.RowsAffected(), err)
+	})
 }
 
 // waiting counts the visitors of a project nobody has written back to.
 func (s *store) waiting(ctx context.Context, project string) (n int, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM chats WHERE project = ? AND waiting = 1 AND test = 0`, project).Scan(&n)
+	err = s.db.In(ctx, project, func(tx platdb.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM support.conversations WHERE project_id = $1 AND waiting AND NOT test`, tx.Project).Scan(&n)
+	})
 	return
 }
 
 // add keeps a message. One without a good answer, from a visitor whose
 // address we have, waits for a person.
 func (s *store) add(ctx context.Context, c *Chat, m Message) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	at := platdb.MS(m.At)
+	return s.db.In(ctx, c.Project, func(tx platdb.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO support.conversations AS c (project_id, id, app, host, page, started_at, last_at, test, visit) VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8)
+			ON CONFLICT (project_id, id) DO UPDATE SET last_at = excluded.last_at, waiting = c.waiting OR (c.email <> '' AND $9)`,
+			tx.Project, c.ID, c.App, platdb.Text(c.Host), platdb.Text(c.Page), at, c.Test, c.Visit, m.wantsPerson()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO support.messages (project_id, conversation, at, page, question, reply, answered, kind, topic) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			tx.Project, c.ID, at, platdb.Text(m.Page), platdb.Text(m.Question), platdb.Text(m.Reply), m.Answered, m.Kind, platdb.Text(m.Topic))
 		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO chats(id, project, app, host, page, started, last, test, visit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET last = excluded.last, waiting = CASE WHEN email != '' AND ? THEN 1 ELSE waiting END`,
-		c.ID, c.Project, c.App, c.Host, c.Page, m.At.UnixMilli(), m.At.UnixMilli(), c.Test, c.Visit, m.wantsPerson()); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO messages(chat, project, at, page, question, reply, answered, kind, topic, test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Project, m.At.UnixMilli(), m.Page, m.Question, m.Reply, m.Answered, m.Kind, m.Topic, c.Test); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
-func (s *store) setEmail(ctx context.Context, id, email string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE chats SET email = ?, waiting = 1 WHERE id = ?`, email, id)
-	return err
+func (s *store) setEmail(ctx context.Context, c *Chat, email string) error {
+	return s.db.In(ctx, c.Project, func(tx platdb.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE support.conversations SET email = $3, waiting = true WHERE project_id = $1 AND id = $2`, tx.Project, c.ID, platdb.Text(email))
+		return one("set email", tag.RowsAffected(), err)
+	})
 }
 
 type chatFilter struct {
@@ -318,66 +251,60 @@ var likeText = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // chats lists conversations, the latest activity first.
 func (s *store) chats(ctx context.Context, f chatFilter) ([]*Chat, error) {
-	where, args := `test = 0`, []any{}
-	and := func(cond string, vs ...any) { where, args = where+` AND `+cond, append(args, vs...) }
+	where, args := `NOT c.test`, []any{}
+	// and adds a condition; each ? in it stands for the value v.
+	and := func(cond string, v any) {
+		if v != nil {
+			args = append(args, v)
+			cond = strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args)))
+		}
+		where += ` AND ` + cond
+	}
 	if !f.since.IsZero() {
-		and(`last >= ?`, f.since.UnixMilli())
+		and(`c.last_at >= ?`, f.since)
 	}
-	if f.project != "" {
-		and(`project = ?`, f.project)
-	}
+	const messages, replies = `EXISTS (SELECT FROM support.messages m WHERE m.project_id = c.project_id AND m.conversation = c.id`, `EXISTS (SELECT FROM support.replies r WHERE r.project_id = c.project_id AND r.conversation = c.id`
 	switch f.show {
 	case "waiting":
-		and(`waiting = 1`)
+		and(`c.waiting`, nil)
 	case "unanswered":
-		and(`EXISTS (SELECT 1 FROM messages m WHERE m.chat = chats.id AND m.answered = 0)`)
+		and(messages+` AND NOT m.answered)`, nil)
 	case "replied":
-		and(`EXISTS (SELECT 1 FROM replies r WHERE r.chat = chats.id)`)
+		and(replies+`)`, nil)
 	}
 	if f.kind != "" {
-		and(`EXISTS (SELECT 1 FROM messages m WHERE m.chat = chats.id AND m.kind = ?)`, f.kind)
+		and(messages+` AND m.kind = ?)`, f.kind)
 	}
 	for _, w := range f.words {
-		l := `%` + likeText.Replace(w) + `%`
-		and(`(email LIKE ? ESCAPE '\' OR host LIKE ? ESCAPE '\' OR page LIKE ? ESCAPE '\'
-			OR EXISTS (SELECT 1 FROM messages m WHERE m.chat = chats.id AND (m.question LIKE ? ESCAPE '\' OR m.reply LIKE ? ESCAPE '\' OR m.topic LIKE ? ESCAPE '\'))
-			OR EXISTS (SELECT 1 FROM replies r WHERE r.chat = chats.id AND r.body LIKE ? ESCAPE '\'))`, l, l, l, l, l, l, l)
+		and(`(c.email ILIKE ? OR c.host ILIKE ? OR c.page ILIKE ? OR `+messages+` AND (m.question ILIKE ? OR m.reply ILIKE ? OR m.topic ILIKE ?)) OR `+replies+` AND r.body ILIKE ?))`,
+			`%`+likeText.Replace(platdb.Text(w))+`%`)
 	}
 	if len(f.before) == 2 {
 		last, err := strconv.ParseInt(f.before[0], 10, 64)
 		if err != nil {
 			return nil, page.ErrBadCursor
 		}
-		and(`(last < ? OR last = ? AND id < ?)`, last, last, f.before[1])
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM chats WHERE `+where+` ORDER BY last DESC, id DESC LIMIT ?`, append(args, f.limit)...)
-	if err != nil {
-		return nil, err
-	}
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+		args = append(args, time.UnixMilli(last), platdb.Text(f.before[1]))
+		and(fmt.Sprintf(`(c.last_at, c.id) < ($%d, $%d)`, len(args)-1, len(args)), nil)
 	}
 	out := []*Chat{}
-	for _, id := range ids {
-		c, err := s.chat(ctx, id)
+	err := s.db.For(ctx, f.project, func(tx platdb.Tx) error {
+		if f.project != "" {
+			and(`c.project_id = ?`, tx.Project)
+		}
+		args = append(args, f.limit)
+		rows, err := tx.Query(ctx, `SELECT c.id FROM support.conversations c WHERE `+where+` ORDER BY c.last_at DESC, c.id DESC LIMIT $`+strconv.Itoa(len(args)), args...)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if c != nil {
-			out = append(out, c)
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(ids) == 0 {
+			return err
 		}
-	}
-	return out, nil
+		out, err = load(ctx, tx, ids)
+		return err
+	})
+	return out, err
 }
 
 // Topic is something visitors keep asking about.
@@ -391,27 +318,21 @@ type Topic struct {
 }
 
 func (s *store) topics(ctx context.Context, project string, since time.Time, limit int) ([]Topic, error) {
-	where, args := `at >= ? AND test = 0`, []any{since.UnixMilli()}
-	if project != "" {
-		where, args = where+` AND project = ?`, append(args, project)
-	}
-	// A bare column beside MAX() comes from the row with the maximum.
-	rows, err := s.db.QueryContext(ctx, `SELECT project, lower(topic) AS t, kind, COUNT(*), SUM(answered = 0), question, MAX(id)
-		FROM messages WHERE `+where+` GROUP BY project, t, kind ORDER BY COUNT(*) DESC, MAX(id) DESC LIMIT ?`, append(args, limit)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	out := []Topic{}
-	for rows.Next() {
-		var t Topic
-		var id int64
-		if err := rows.Scan(&t.Project, &t.Topic, &t.Kind, &t.Messages, &t.Unanswered, &t.Example, &id); err != nil {
-			return nil, err
+	err := s.db.For(ctx, project, func(tx platdb.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT p.name, lower(m.topic) AS t, m.kind, count(*), count(*) FILTER (WHERE NOT m.answered), (array_agg(m.question ORDER BY m.id DESC))[1]
+			FROM support.messages m
+			JOIN support.conversations c ON c.project_id = m.project_id AND c.id = m.conversation
+			JOIN core.projects p ON p.id = m.project_id
+			WHERE m.at >= $1 AND NOT c.test GROUP BY p.name, t, m.kind ORDER BY count(*) DESC, max(m.id) DESC LIMIT $2`, since, limit)
+		if err != nil {
+			return err
 		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+		var t Topic
+		_, err = pgx.ForEachRow(rows, []any{&t.Project, &t.Topic, &t.Kind, &t.Messages, &t.Unanswered, &t.Example}, func() error { out = append(out, t); return nil })
+		return err
+	})
+	return out, err
 }
 
 type usage struct {
@@ -421,54 +342,45 @@ type usage struct {
 
 func today() string { return time.Now().UTC().Format(time.DateOnly) }
 
-func (s *store) spent(ctx context.Context, project, day string) (usage, error) {
-	var u usage
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(calls), 0), COALESCE(SUM(micros), 0) / 1e6 FROM spend WHERE day = ? AND (?2 = '' OR project = ?2)`, day, project).
-		Scan(&u.Calls, &u.Dollars)
-	return u, err
-}
-
-func (s *store) spend(ctx context.Context, project string, micros float64) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO spend(day, project, calls, micros) VALUES (?, ?, 1, ?)
-		ON CONFLICT(day, project) DO UPDATE SET calls = calls + 1, micros = micros + excluded.micros`, today(), project, micros)
-	return err
-}
-
-func (s *store) counts(ctx context.Context, project string, since time.Time) (chats, messages, unanswered, contacts int, err error) {
-	if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(email != ''), 0) FROM chats WHERE project = ? AND test = 0 AND last >= ?`, project, since.UnixMilli()).
-		Scan(&chats, &contacts); err != nil {
-		return
-	}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(answered = 0), 0) FROM messages WHERE project = ? AND test = 0 AND at >= ?`, project, since.UnixMilli()).
-		Scan(&messages, &unanswered)
+// spent is what a project ("": all of them) used on a day.
+func (s *store) spent(ctx context.Context, project, day string) (u usage, err error) {
+	err = s.db.For(ctx, project, func(tx platdb.Tx) error {
+		return tx.QueryRow(ctx, `SELECT coalesce(sum(calls), 0), coalesce(sum(micros), 0) / 1e6 FROM support.spend WHERE day = $1::text::date`, day).Scan(&u.Calls, &u.Dollars)
+	})
 	return
 }
 
-func (s *store) deleteChat(ctx context.Context, id string) error {
-	for _, q := range []string{`DELETE FROM messages WHERE chat = ?`, `DELETE FROM replies WHERE chat = ?`} {
-		if _, err := s.db.ExecContext(ctx, q, id); err != nil {
-			return err
-		}
-	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM chats WHERE id = ?`, id)
-	return err
+func (s *store) spend(ctx context.Context, project string, micros float64) error {
+	return s.db.In(ctx, project, func(tx platdb.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO support.spend AS s (project_id, day, calls, micros) VALUES ($1, $2::text::date, 1, $3)
+			ON CONFLICT (project_id, day) DO UPDATE SET calls = s.calls + 1, micros = s.micros + excluded.micros`, tx.Project, today(), micros)
+		return err
+	})
 }
 
-func (s *store) deleteProject(ctx context.Context, project string) error {
-	for _, q := range []string{`DELETE FROM messages WHERE project = ?`, `DELETE FROM replies WHERE project = ?`, `DELETE FROM chats WHERE project = ?`, `DELETE FROM knowledge WHERE project = ?`} {
-		if _, err := s.db.ExecContext(ctx, q, project); err != nil {
+func (s *store) counts(ctx context.Context, project string, since time.Time) (chats, messages, unanswered, contacts int, err error) {
+	err = s.db.In(ctx, project, func(tx platdb.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE email <> '') FROM support.conversations WHERE project_id = $1 AND NOT test AND last_at >= $2`, tx.Project, since).
+			Scan(&chats, &contacts); err != nil {
 			return err
 		}
-	}
-	return nil
+		return tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE NOT m.answered) FROM support.messages m
+			JOIN support.conversations c ON c.project_id = m.project_id AND c.id = m.conversation
+			WHERE m.project_id = $1 AND NOT c.test AND m.at >= $2`, tx.Project, since).Scan(&messages, &unanswered)
+	})
+	return
+}
+
+func (s *store) deleteChat(ctx context.Context, c *Chat) error {
+	return s.db.In(ctx, c.Project, func(tx platdb.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM support.conversations WHERE project_id = $1 AND id = $2`, tx.Project, c.ID)
+		return err
+	})
 }
 
 func (s *store) purge(ctx context.Context, before time.Time) error {
-	for _, t := range []string{"messages", "replies"} {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+t+` WHERE chat IN (SELECT id FROM chats WHERE last < ?)`, before.UnixMilli()); err != nil {
-			return err
-		}
-	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM chats WHERE last < ?`, before.UnixMilli())
-	return err
+	return s.db.Every(ctx, func(tx platdb.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM support.conversations WHERE last_at < $1`, before)
+		return err
+	})
 }

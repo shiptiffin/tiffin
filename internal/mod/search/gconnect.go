@@ -328,7 +328,9 @@ func (m *Module) disconnectGoogle(ctx context.Context) error {
 		}
 	}
 	if m.hist != nil {
-		m.hist.forget(ctx, "", false)
+		if err := m.hist.forgetGoogle(ctx); err != nil {
+			return err
+		}
 	}
 	m.gc = nil
 	return nil
@@ -788,9 +790,13 @@ func (m *Module) pullHistory(ctx context.Context, g *gclient, prop, host string,
 		return
 	}
 	d.HistAt = now
+	r, err := m.record(ctx, host)
+	if err != nil || r == nil {
+		return // not looked at yet: the next pass has it
+	}
 	day := func(t time.Time) string { return t.UTC().Format(time.DateOnly) }
 	from := now.AddDate(0, 0, 1-gRecentDays)
-	inc, err := m.pullRange(ctx, g, prop, host, from, now)
+	inc, err := m.pullRange(ctx, g, r.Project, prop, host, from, now)
 	if err != nil {
 		m.p.Log.Warn("search: google history", "host", host, "err", err)
 		return
@@ -815,7 +821,7 @@ func (m *Module) pullHistory(ctx context.Context, g *gclient, prop, host string,
 		if start.Before(floor) {
 			start = floor
 		}
-		if _, err := m.pullRange(ctx, g, prop, host, start, end); err != nil {
+		if _, err := m.pullRange(ctx, g, r.Project, prop, host, start, end); err != nil {
 			m.p.Log.Warn("search: google history", "host", host, "err", err)
 			return
 		}
@@ -826,7 +832,7 @@ func (m *Module) pullHistory(ctx context.Context, g *gclient, prop, host string,
 // pullRange reads one host's days, queries and pages from..to and replaces
 // what the store holds for those days. It returns the first day Google is
 // still filling in, when Google says.
-func (m *Module) pullRange(ctx context.Context, g *gclient, prop, host string, from, to time.Time) (string, error) {
+func (m *Module) pullRange(ctx context.Context, g *gclient, project, prop, host string, from, to time.Time) (string, error) {
 	filter := hostFilter(host)
 	var sets [3][]gscRow
 	var incomplete string
@@ -840,7 +846,7 @@ func (m *Module) pullRange(ctx context.Context, g *gclient, prop, host string, f
 			incomplete = inc
 		}
 	}
-	return incomplete, m.hist.putGSC(ctx, host, from.UTC().Format(time.DateOnly), to.UTC().Format(time.DateOnly), sets[0], sets[1], sets[2])
+	return incomplete, m.hist.putGSC(ctx, project, host, from.UTC().Format(time.DateOnly), to.UTC().Format(time.DateOnly), sets[0], sets[1], sets[2])
 }
 
 func gscRows(ctx context.Context, g *gclient, prop string, from, to time.Time, dims []string, filter map[string]any) ([]gscRow, string, error) {

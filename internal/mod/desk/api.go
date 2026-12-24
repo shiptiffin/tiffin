@@ -489,7 +489,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				return nil, err
 			}
 			audit(ctx, "desk.reply", c.Project, map[string]any{"chat": c.ID})
-			if c, err = m.store.chat(ctx, c.ID); err != nil {
+			if c, err = m.store.chat(ctx, c.Project, c.ID); err != nil {
 				return nil, err
 			}
 			return &struct{ Body *Chat }{c}, m.mailSide(ctx, c)
@@ -510,7 +510,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			if in.Body.Waiting && c.Email == "" {
 				return nil, api.NewProblem(409, "precondition", "this visitor left no address to reply to")
 			}
-			if err := m.store.setWaiting(ctx, c.ID, in.Body.Waiting); err != nil {
+			if err := m.store.setWaiting(ctx, c, in.Body.Waiting); err != nil {
 				return nil, err
 			}
 			audit(ctx, "desk.chat.set", c.Project, map[string]any{"chat": c.ID, "waiting": in.Body.Waiting})
@@ -527,7 +527,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			if err != nil {
 				return nil, err
 			}
-			if err := m.store.deleteChat(ctx, c.ID); err != nil {
+			if err := m.store.deleteChat(ctx, c); err != nil {
 				return nil, err
 			}
 			audit(ctx, "desk.chat.delete", c.Project, map[string]any{"chat": c.ID})
@@ -646,7 +646,7 @@ func (m *Module) theirs(ctx context.Context, ready func() error, scope tokens.Sc
 	if err := ready(); err != nil {
 		return nil, err
 	}
-	c, err := m.store.chat(ctx, id)
+	c, err := m.store.chat(ctx, "", id)
 	if err != nil {
 		return nil, err
 	}

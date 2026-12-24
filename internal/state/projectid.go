@@ -5,15 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // ErrNoProject: there is no project of that name.
 var ErrNoProject = errors.New("no such project")
 
-// ProjectUID is a project's permanent id.
+// ProjectUID is a project's permanent id. A destroyed project has none.
 func (s *DB) ProjectUID(ctx context.Context, project string) (string, error) {
 	var uid string
-	err := s.sql.QueryRowContext(ctx, `SELECT uid FROM projects WHERE name = ?`, project).Scan(&uid)
+	err := s.sql.QueryRowContext(ctx, `SELECT uid FROM projects WHERE name = ?1 AND EXISTS (SELECT 1 FROM resources WHERE project = ?1)`, project).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoProject
 	}
@@ -32,17 +34,17 @@ func (s *DB) RetireProject(ctx context.Context, project string) error {
 		time.Now().UTC().Format(time.RFC3339Nano), project); err != nil {
 		return err
 	}
-	// The version stays: a project made again under the name goes on counting.
-	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE again AS SELECT name, version FROM projects WHERE name = ?`, project); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET uid = ? WHERE name = ?`, uuid.NewString(), project); err != nil {
 		return err
 	}
-	for _, q := range []string{`DELETE FROM projects WHERE name IN (SELECT name FROM again)`,
-		`INSERT INTO projects(name, version) SELECT name, version FROM again`, `DROP TABLE again`} {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
-			return err
-		}
-	}
 	return tx.Commit()
+}
+
+// AdoptProjectUID sets a project's id to the one its data is filed under:
+// the two part when an update was undone and with it the state's new ids.
+func (s *DB) AdoptProjectUID(ctx context.Context, project, uid string) error {
+	_, err := s.sql.ExecContext(ctx, `UPDATE projects SET uid = ? WHERE name = ?`, uid, project)
+	return err
 }
 
 // GoneProjects are the ids of deleted projects whose data is still to go.

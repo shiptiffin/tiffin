@@ -28,6 +28,9 @@ func projects(t *testing.T, names ...string) *state.DB {
 		if _, err := s.SQL().Exec(`INSERT INTO projects(name, version) VALUES (?, 1)`, n); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := s.SQL().Exec(`INSERT INTO resources(project, address, spec) VALUES (?, 'project', '{}')`, n); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return s
 }

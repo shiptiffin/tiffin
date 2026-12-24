@@ -81,10 +81,10 @@ func DSN(t testing.TB) string {
 	return fmt.Sprintf("postgres://%s:x@127.0.0.1:%d/%s", name, cfg.Port, name)
 }
 
-// Open is a connected platform database for ps's projects.
-func Open(t testing.TB, ps platdb.Projects) *platdb.DB {
+// Open is a connected platform database for st's projects.
+func Open(t testing.TB, st platdb.State) *platdb.DB {
 	t.Helper()
-	d := platdb.New(ps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d := platdb.New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := d.Open(context.Background(), DSN(t)); err != nil {
 		t.Fatal(err)
 	}

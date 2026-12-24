@@ -17,7 +17,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +26,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/llm"
 	"github.com/shiptiffin/tiffin/internal/mod/backup"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
+	"github.com/shiptiffin/tiffin/internal/mod/platdb"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
@@ -100,15 +100,7 @@ func (m *Module) setup(p *platform.Platform, st *store) {
 // Start opens the store, serves the visitors' side and keeps what the
 // assistants know up to date.
 func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
-	root := p.DataRoot
-	if root == "" {
-		root = "/var/lib/tiffin"
-	}
-	st, err := openStore(filepath.Join(root, "desk", "desk.db"))
-	if err != nil {
-		return err
-	}
-	m.setup(p, st)
+	m.setup(p, &store{platdb.Of()})
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		m.listErr = err
@@ -145,7 +137,7 @@ func (m *Module) ProjectDeleted(ctx context.Context, p *platform.Platform, proje
 	if err := p.DB.KVDelete(ctx, kvNS, "site/"+project); err != nil {
 		return err
 	}
-	return m.store.deleteProject(ctx, project)
+	return nil // the conversations go with the project (platdb)
 }
 
 func (m *Module) settings(ctx context.Context, project string) (Settings, error) {
@@ -245,7 +237,9 @@ func (m *Module) upkeep(ctx context.Context) {
 			return
 		case <-time.After(20 * time.Minute):
 		}
-		_ = m.store.purge(ctx, time.Now().Add(-keepChats))
+		if err := m.store.purge(ctx, time.Now().Add(-keepChats)); err != nil {
+			m.p.Log.Error("front desk: dropping old conversations", "err", err)
+		}
 		projects, err := m.p.DB.ListProjects(ctx)
 		if err != nil {
 			continue

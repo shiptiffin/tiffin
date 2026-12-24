@@ -35,22 +35,30 @@ import (
 const Name = "tiffin_platform"
 
 // ErrNotReady: Postgres is not up yet, or data is still moving in. Try again.
-var ErrNotReady = errors.New("the platform database is starting; try again in a moment")
+var ErrNotReady = platform.ErrDatabaseStarting
 
 //go:embed sql/*.sql
 var files embed.FS
 
-// Projects is what the database needs from the platform state.
-type Projects interface {
+// State is what the database needs from the platform state (state.DB).
+type State interface {
+	ListProjects(ctx context.Context) ([]string, error)
 	ProjectUID(ctx context.Context, project string) (string, error)
+	AdoptProjectUID(ctx context.Context, project, uid string) error
+	RetireProject(ctx context.Context, project string) error
 	GoneProjects(ctx context.Context) ([]string, error)
 	ForgetGone(ctx context.Context, uid string) error
+	KVGet(ctx context.Context, ns, key string) ([]byte, bool, error)
+	KVPut(ctx context.Context, ns, key string, value []byte) error
+	KVList(ctx context.Context, ns string) (map[string][]byte, error)
 }
 
 // DB is the database. Its methods answer ErrNotReady until it is connected.
 type DB struct {
-	projects Projects
-	log      *slog.Logger
+	// Root is where the data of before v0.43 is ("": nothing to move in).
+	Root  string
+	state State
+	log   *slog.Logger
 
 	mu     sync.RWMutex
 	pool   *pgxpool.Pool
@@ -61,8 +69,8 @@ type DB struct {
 }
 
 // New makes a DB that is not connected yet.
-func New(ps Projects, log *slog.Logger) *DB {
-	return &DB{projects: ps, log: log, status: "starting", known: map[string]bool{}, ready: make(chan struct{})}
+func New(st State, log *slog.Logger) *DB {
+	return &DB{state: st, log: log, status: "starting", known: map[string]bool{}, ready: make(chan struct{})}
 }
 
 // Open connects to dsn and brings the schemas up to date.
@@ -81,7 +89,14 @@ func (d *DB) Open(ctx context.Context, dsn string) error {
 	if err != nil {
 		return err
 	}
-	if err := migrate(ctx, pool); err != nil {
+	err = migrate(ctx, pool)
+	if err == nil {
+		err = d.adopt(ctx, pool)
+	}
+	if err == nil {
+		err = d.moveIn(ctx, pool)
+	}
+	if err != nil {
 		pool.Close()
 		return err
 	}
@@ -164,6 +179,14 @@ type Tx struct {
 	Project string
 }
 
+// For is In for a project, and Every for "".
+func (d *DB) For(ctx context.Context, project string, fn func(Tx) error) error {
+	if project == "" {
+		return d.Every(ctx, fn)
+	}
+	return d.In(ctx, project, fn)
+}
+
 // In runs fn in a transaction that sees and writes one project's rows only.
 func (d *DB) In(ctx context.Context, project string, fn func(Tx) error) error {
 	d.mu.RLock()
@@ -172,7 +195,7 @@ func (d *DB) In(ctx context.Context, project string, fn func(Tx) error) error {
 	if pool == nil {
 		return ErrNotReady
 	}
-	uid, err := d.projects.ProjectUID(ctx, project)
+	uid, err := d.state.ProjectUID(ctx, project)
 	if err != nil {
 		return err
 	}
@@ -215,6 +238,10 @@ func (d *DB) Every(ctx context.Context, fn func(Tx) error) error {
 	if pool == nil {
 		return ErrNotReady
 	}
+	return every(ctx, pool, fn)
+}
+
+func every(ctx context.Context, pool *pgxpool.Pool, fn func(Tx) error) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT set_config('tiffin.every', 'on', true)`); err != nil {
 			return err
@@ -223,10 +250,49 @@ func (d *DB) Every(ctx context.Context, fn func(Tx) error) error {
 	})
 }
 
+// adopt gives projects the ids their data here is filed under, where the
+// state has others: an update that was undone took the state's new ids with
+// it, not this database's.
+func (d *DB) adopt(ctx context.Context, pool *pgxpool.Pool) error {
+	gone, err := d.state.GoneProjects(ctx)
+	if err != nil {
+		return err
+	}
+	have := map[string]string{} // name: id here
+	ids := map[string]bool{}
+	if err := every(ctx, pool, func(tx Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text, name FROM core.projects WHERE id::text <> ALL ($1) ORDER BY created_at`, append([]string{}, gone...)) // never NULL
+		if err != nil {
+			return err
+		}
+		var id, name string
+		_, err = pgx.ForEachRow(rows, []any{&id, &name}, func() error { have[name], ids[id] = id, true; return nil })
+		return err
+	}); err != nil {
+		return err
+	}
+	projects, err := d.state.ListProjects(ctx)
+	if err != nil {
+		return err
+	}
+	for _, name := range projects {
+		uid, err := d.state.ProjectUID(ctx, name)
+		if err != nil {
+			return err
+		}
+		if id := have[name]; id != "" && !ids[uid] {
+			if err := d.state.AdoptProjectUID(ctx, name, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Sweep deletes what deleted projects left. Each stays listed until its data
 // is gone, so an outage only delays it.
 func (d *DB) Sweep(ctx context.Context) error {
-	gone, err := d.projects.GoneProjects(ctx)
+	gone, err := d.state.GoneProjects(ctx)
 	if err != nil {
 		return err
 	}
@@ -243,7 +309,7 @@ func (d *DB) Sweep(ctx context.Context) error {
 		d.mu.Lock()
 		delete(d.known, uid)
 		d.mu.Unlock()
-		if err := d.projects.ForgetGone(ctx, uid); err != nil {
+		if err := d.state.ForgetGone(ctx, uid); err != nil {
 			return err
 		}
 	}
@@ -279,6 +345,9 @@ type systemDatabases interface {
 // box must start without it.
 func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 	m.db = New(p.DB, p.Log)
+	if m.db.Root = p.DataRoot; m.db.Root == "" {
+		m.db.Root = "/var/lib/tiffin"
+	}
 	go m.db.run(ctx, func() (string, error) {
 		for _, x := range platform.Modules() {
 			if s, ok := x.(systemDatabases); ok {
@@ -309,7 +378,7 @@ func (d *DB) run(ctx context.Context, dsn func() (string, error)) {
 		wait = min(wait*2, 30*time.Second)
 	}
 	for {
-		if err := d.Sweep(ctx); err != nil && ctx.Err() == nil {
+		if err := d.Sweep(ctx); err != nil && ctx.Err() == nil { // tried again in a minute
 			d.log.Error("platform database: deleted projects' data", "err", err)
 		}
 		select {
@@ -319,6 +388,21 @@ func (d *DB) run(ctx context.Context, dsn func() (string, error)) {
 		case <-time.After(time.Minute):
 		}
 	}
+}
+
+// ProjectDeleted drops everything the platform collected about a project.
+// Postgres may be down: the project then stays on the list for run's sweep.
+func (m *Module) ProjectDeleted(ctx context.Context, p *platform.Platform, project string) error {
+	if m.db == nil {
+		return nil
+	}
+	if err := p.DB.RetireProject(ctx, project); err != nil {
+		return err
+	}
+	if err := m.db.Sweep(ctx); err != nil && !errors.Is(err, ErrNotReady) {
+		return err
+	}
+	return nil
 }
 
 // Of is the box's platform database (nil before the modules start).

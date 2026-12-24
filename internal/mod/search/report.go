@@ -210,7 +210,10 @@ func (m *Module) report(ctx context.Context, in *reportIn) (Report, error) {
 	today := now.Format(time.DateOnly)
 	var first, last string
 	if m.hist != nil {
-		first, last = m.hist.gscSpan(ctx, hosts)
+		var err error
+		if first, last, err = m.hist.gscSpan(ctx, in.Project, hosts); err != nil {
+			return r, err
+		}
 	}
 	complete := m.completeThrough(ctx, hosts, now)
 	var from, to time.Time
@@ -256,7 +259,11 @@ func (m *Module) report(ctx context.Context, in *reportIn) (Report, error) {
 	}
 
 	if m.hist != nil {
-		if f := m.hist.crawlFirst(ctx, hosts); f > r.CrawlFrom && f <= r.CrawlTo {
+		f, err := m.hist.crawlFirst(ctx, in.Project, hosts)
+		if err != nil {
+			return r, err
+		}
+		if f > r.CrawlFrom && f <= r.CrawlTo {
 			r.CrawlFrom = f // the log started later
 		}
 	}
@@ -388,17 +395,17 @@ func totals(days []SearchDay) SearchTotals {
 func (m *Module) reportSearches(ctx context.Context, r *Report, hosts []string, last, prevData string) (*Searches, error) {
 	s := &Searches{Through: last, PreviousData: prevData, Daily: []SearchDay{}, PrevDays: []SearchDay{}, Queries: []GTop{}, Pages: []GTop{}}
 	var err error
-	if s.Daily, err = m.hist.gscDays(ctx, hosts, r.From, r.To); err != nil {
+	if s.Daily, err = m.hist.gscDays(ctx, r.Project, hosts, r.From, r.To); err != nil {
 		return nil, err
 	}
-	if s.PrevDays, err = m.hist.gscDays(ctx, hosts, r.PrevFrom, r.PrevTo); err != nil {
+	if s.PrevDays, err = m.hist.gscDays(ctx, r.Project, hosts, r.PrevFrom, r.PrevTo); err != nil {
 		return nil, err
 	}
 	s.Totals, s.Previous = totals(s.Daily), totals(s.PrevDays)
-	if s.Queries, err = m.hist.gscTop(ctx, hosts, "gsc_query", "query", r.From, r.To, 50); err != nil {
+	if s.Queries, err = m.hist.gscTop(ctx, r.Project, hosts, "queries", "query", r.From, r.To, 50); err != nil {
 		return nil, err
 	}
-	if s.Pages, err = m.hist.gscTop(ctx, hosts, "gsc_page", "page", r.From, r.To, 50); err != nil {
+	if s.Pages, err = m.hist.gscTop(ctx, r.Project, hosts, "pages", "page", r.From, r.To, 50); err != nil {
 		return nil, err
 	}
 	for i := range s.Pages {
@@ -482,12 +489,12 @@ func (m *Module) moved(ctx context.Context, r *Report, hosts []string) (*Moved, 
 	for _, t := range []struct {
 		table, col string
 		up, down   *[]Mover
-	}{{"gsc_query", "query", &out.QueriesUp, &out.QueriesDown}, {"gsc_page", "page", &out.PagesUp, &out.PagesDown}} {
-		now, err := m.hist.gscTop(ctx, hosts, t.table, t.col, r.From, r.To, moveDepth)
+	}{{"queries", "query", &out.QueriesUp, &out.QueriesDown}, {"pages", "page", &out.PagesUp, &out.PagesDown}} {
+		now, err := m.hist.gscTop(ctx, r.Project, hosts, t.table, t.col, r.From, r.To, moveDepth)
 		if err != nil {
 			return nil, err
 		}
-		before, err := m.hist.gscTop(ctx, hosts, t.table, t.col, r.PrevFrom, r.PrevTo, moveDepth)
+		before, err := m.hist.gscTop(ctx, r.Project, hosts, t.table, t.col, r.PrevFrom, r.PrevTo, moveDepth)
 		if err != nil {
 			return nil, err
 		}
@@ -563,10 +570,10 @@ func (m *Module) reportCrawlers(ctx context.Context, r *Report, hosts []string, 
 	sums := map[string][2]int{}
 	if m.hist != nil {
 		var err error
-		if sums, r.Fakes, err = m.hist.crawlTotals(ctx, hosts, r.CrawlFrom, r.CrawlTo); err != nil {
+		if sums, r.Fakes, err = m.hist.crawlTotals(ctx, r.Project, hosts, r.CrawlFrom, r.CrawlTo); err != nil {
 			return err
 		}
-		if r.CrawlDays, err = m.hist.crawlDays(ctx, hosts, r.CrawlFrom, r.CrawlTo); err != nil {
+		if r.CrawlDays, err = m.hist.crawlDays(ctx, r.Project, hosts, r.CrawlFrom, r.CrawlTo); err != nil {
 			return err
 		}
 	}

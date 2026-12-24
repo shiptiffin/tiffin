@@ -48,6 +48,10 @@ type Check struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// ErrDatabaseStarting: the platform's own database can't answer yet, because
+// Postgres is still starting or is down.
+var ErrDatabaseStarting = errors.New("the platform database is not running yet")
+
 // Module is a named plug-in. See the package doc for the optional interfaces.
 type Module interface{ Name() string }
 

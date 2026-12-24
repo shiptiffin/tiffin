@@ -18,10 +18,16 @@ func TestProjectUID(t *testing.T) {
 		if _, err := s.SQL().Exec(`INSERT INTO projects(name, version) VALUES (?, 3) ON CONFLICT(name) DO UPDATE SET version = 3`, n); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := s.ProjectUID(ctx, n); err != ErrNoProject {
+			t.Fatalf("a project with nothing in it: %v", err)
+		}
+		if _, err := s.SQL().Exec(`INSERT INTO resources(project, address, spec) VALUES (?, 'project', '{}')`, n); err != nil {
+			t.Fatal(err)
+		}
 	}
 	a, _ := s.ProjectUID(ctx, "a")
 	b, _ := s.ProjectUID(ctx, "b")
-	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$`)
+	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	if !uuid.MatchString(a) || !uuid.MatchString(b) || a == b {
 		t.Fatalf("ids %q %q", a, b)
 	}
