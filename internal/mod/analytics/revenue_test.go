@@ -871,6 +871,24 @@ func TestStripeProductChoice(t *testing.T) {
 	if byID["prod_reel"].Name != "Reelbird Pro" || byID["prod_reel"].Payments != 2 || byID["prod_dibs"].Payments != 1 || byID["prod_oss"].Payments != 0 || !byID["prod_dibs"].Counted {
 		t.Fatalf("products %+v", list.Products)
 	}
+	// Products that share a name keep one order, whatever order they were read in.
+	for _, id := range []string{"prod_twin5", "prod_twin2", "prod_twin4", "prod_twin1", "prod_twin3"} {
+		if err := h.m.attr.putProductName(t.Context(), "shop", id, "Twin", true, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		h.call("GET", "/v1/analytics/stripe/products?project=shop", nil, &list)
+		twins := ""
+		for _, p := range list.Products {
+			if p.Name == "Twin" {
+				twins += p.ID[len(p.ID)-1:]
+			}
+		}
+		if twins != "12345" {
+			t.Fatalf("twins came back as %s", twins)
+		}
+	}
 
 	if c, out := set(map[string]any{"products": []string{"prod_reel"}}); c != 200 || out.All || out.NoProduct {
 		t.Fatalf("choose reelbird %d %+v", c, out)
