@@ -204,11 +204,14 @@ func (m *Module) follow(ctx context.Context, root string) {
 			return pos, true
 		},
 		Save: func(pos logtail.Position) {
-			if skipped {
+			// Only past what is stored: a restart reads the rest again.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if skipped || m.pipe.Flush(ctx) != nil {
 				return
 			}
 			b, _ := json.Marshal(pos)
-			_ = p.DB.KVPut(context.WithoutCancel(ctx), "analytics", "access-log", b)
+			_ = p.DB.KVPut(ctx, "analytics", "access-log", b)
 		},
 		Line: func(line []byte) {
 			for m.pipe.Away() {
