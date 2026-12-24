@@ -56,8 +56,10 @@ type State interface {
 
 // DB is the database. Its methods answer ErrNotReady until it is connected.
 type DB struct {
-	// Root is where the data of before v0.43 is ("": nothing to move in).
+	// Root is where the data of before v0.43 is ("": nothing to move in), and
+	// Moves what is moved in from there.
 	Root  string
+	Moves []Move
 	state State
 	log   *slog.Logger
 
@@ -71,7 +73,7 @@ type DB struct {
 
 // New makes a DB that is not connected yet.
 func New(st State, log *slog.Logger) *DB {
-	return &DB{state: st, log: log, status: "starting", known: map[string]bool{}, ready: make(chan struct{})}
+	return &DB{Moves: moves, state: st, log: log, status: "starting", known: map[string]bool{}, ready: make(chan struct{})}
 }
 
 // Open connects to dsn and brings the schemas up to date.

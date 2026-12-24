@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,9 +25,10 @@ import (
 // one of them is put back to before the move (an update undone, Postgres
 // restored), it runs again from the file, replacing what it brought before.
 type Move struct {
-	Name   string   // the schema
-	File   string   // under the data root
-	Tables []string // what it fills; emptied first
+	Name   string            // the schema
+	File   string            // under the data root
+	Attach map[string]string // more files, by the name their tables go by
+	Tables []string          // what it fills, parents first; emptied first
 	Copy   func(ctx context.Context, m *Mover) error
 }
 
@@ -50,7 +52,7 @@ func (d *DB) moveIn(ctx context.Context, pool *pgxpool.Pool) error {
 	if d.Root == "" {
 		return nil
 	}
-	for _, mv := range moves {
+	for _, mv := range d.Moves {
 		path := filepath.Join(d.Root, mv.File)
 		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -67,7 +69,7 @@ func (d *DB) moveIn(ctx context.Context, pool *pgxpool.Pool) error {
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM core.moves WHERE name = $1)`, mv.Name).Scan(&here); err != nil || here && inState {
 				return err
 			}
-			rows, err = d.move(ctx, tx, mv, path)
+			rows, err = d.move(ctx, tx, mv)
 			return err
 		}); err != nil {
 			return fmt.Errorf("moving %s in: %w", mv.File, err)
@@ -84,12 +86,19 @@ func (d *DB) moveIn(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func (d *DB) move(ctx context.Context, tx Tx, mv Move, path string) (map[string]int, error) {
-	old, err := sql.Open("sqlite3", "file:"+(&url.URL{Path: path}).EscapedPath()+"?_pragma=busy_timeout(5000)&_pragma=query_only(true)")
+func (d *DB) move(ctx context.Context, tx Tx, mv Move) (map[string]int, error) {
+	file := func(name string) string { return "file:" + (&url.URL{Path: filepath.Join(d.Root, name)}).EscapedPath() }
+	old, err := sql.Open("sqlite3", file(mv.File)+"?_pragma=busy_timeout(5000)&_pragma=query_only(true)")
 	if err != nil {
 		return nil, err
 	}
 	defer old.Close()
+	old.SetMaxOpenConns(1) // ATTACH is a connection's own
+	for name, f := range mv.Attach {
+		if _, err := old.ExecContext(ctx, `ATTACH DATABASE ? AS `+name, file(f)); err != nil {
+			return nil, err
+		}
+	}
 	m := &Mover{Tx: tx, Old: old, State: d.state, Rows: map[string]int{}, ids: map[string]string{}}
 	names, err := d.state.ListProjects(ctx)
 	if err != nil {
@@ -146,16 +155,22 @@ func (m *Mover) ID(project string) (string, bool) {
 	return id, ok
 }
 
+// Put fills table with rows that were worked out in memory.
+func (m *Mover) Put(ctx context.Context, table string, cols []string, rows [][]any) error {
+	schema, name, _ := strings.Cut(table, ".")
+	n, err := m.Tx.CopyFrom(ctx, pgx.Identifier{schema, name}, cols, pgx.CopyFromRows(rows))
+	if err != nil {
+		return fmt.Errorf("%s: %w", table, err)
+	}
+	m.Rows[table] += int(n)
+	return nil
+}
+
 // Copy fills table from query, which reads the old file. row scans one of its
 // rows into the new columns' values, or returns none to leave it behind: its
 // project was deleted. Every row read is either written or counted as left.
 func (m *Mover) Copy(ctx context.Context, table string, cols []string, query string, row func(scan func(...any) error) ([]any, error)) error {
-	schema, name := table, ""
-	for i := range table {
-		if table[i] == '.' {
-			schema, name = table[:i], table[i+1:]
-		}
-	}
+	schema, name, _ := strings.Cut(table, ".")
 	rows, err := m.Old.QueryContext(ctx, query)
 	if err != nil {
 		return err

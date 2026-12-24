@@ -61,6 +61,7 @@ type Module struct {
 	settings settingsCache
 	recent   *recent // who requested what lately, for the edge's bot check
 	started  atomic.Bool
+	practice practice // the move to Postgres, tried on a copy
 	listErr  atomic.Value
 }
 
@@ -163,6 +164,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 		Line: func(line []byte) { m.handleEdge(ctx, line) }}
 	go tl.Run(ctx)
 	go m.retentionLoop(ctx)
+	go m.rehearse(ctx, root)
 	m.started.Store(true)
 	return nil
 }
@@ -429,6 +431,9 @@ func (m *Module) Checks(ctx context.Context, p *platform.Platform) []platform.Ch
 		out = append(out, platform.Check{Name: "analytics.geoip", OK: true, Detail: "DB-IP Lite " + geoVersion})
 	} else {
 		out = append(out, platform.Check{Name: "analytics.geoip", OK: true, Detail: "no country database: countries show as unknown (re-run tiffin up to download it)"})
+	}
+	if d := m.practice.detail(); d != "" {
+		out = append(out, platform.Check{Name: "analytics.postgres", OK: true, Detail: d})
 	}
 	return out
 }
