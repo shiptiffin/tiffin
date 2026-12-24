@@ -44,7 +44,7 @@ header small{display:block;font-size:12px;font-weight:400;opacity:.82}
 .err{background:#fdecec;color:#8a1c1c}
 .wait{display:flex;gap:4px;padding:14px}.wait i{width:6px;height:6px;border-radius:50%;background:#80868f;animation:b 1s infinite alternate}.wait i:nth-child(2){animation-delay:.2s}.wait i:nth-child(3){animation-delay:.4s}
 @keyframes b{to{opacity:.25}}
-@media(prefers-reduced-motion:reduce){.wait i{animation:none}}
+@media(prefers-reduced-motion:reduce){.wait i{animation:none}.open{transition:none!important}}
 .sug{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .sug button{border:1px solid #cfd3d8;border-radius:10px;padding:10px 12px;min-height:44px;text-align:left}.sug button:hover{background:#f6f7f8}
 form{flex:none;display:flex;align-items:flex-end;gap:8px;padding:10px 12px;border-top:1px solid #e4e6e9}
@@ -56,7 +56,10 @@ textarea::placeholder,input::placeholder{color:#6a7079}
 .go:disabled{opacity:.55;cursor:default}
 .note{flex:none;margin:0;padding:0 14px 10px;font-size:11.5px;color:#666c75}
 button,a,textarea,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-@media ${phone}{.on{position:fixed;inset:0;background:#fff}.on .panel{width:100%;height:100%;border-radius:0;box-shadow:none}
+@media ${phone}{:host{bottom:max(12px,env(safe-area-inset-bottom));${side}:12px}
+.open{width:44px;height:44px;transition:transform .2s,opacity .2s}.open svg{width:21px;height:21px}
+.away .open:not(:focus-visible){transform:translateY(72px);opacity:0;pointer-events:none}
+.on{position:fixed;inset:0;background:#fff}.on .panel{width:100%;height:100%;border-radius:0;box-shadow:none}
 .m{font-size:16px}
 header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right))}
 .panel>form{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
@@ -242,7 +245,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     host.style.removeProperty('bottom')
     state.open = on
     save()
-    if (!on) return open.focus()
+    if (!on) { later(); return open.focus({ preventScroll: true }) }
     if (!begun) {
       begun = 1
       say('desk', c.greeting)
@@ -267,10 +270,10 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   // "next question" bar, a cookie notice), never on top of it.
   const clear = () => {
     host.style.removeProperty('bottom')
-    if (box.className || host.hidden) return
+    if (box.classList.contains('on') || host.hidden) return
     let up = 0
     for (let i = 0; i < 3; i++) {
-      const r = open.getBoundingClientRect()
+      const r = box.getBoundingClientRect()
       const bar = [[r.left, r.bottom], [r.right, r.bottom], [r.left, r.top], [r.right, r.top], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]]
         .flatMap(([x, y]) => d.elementsFromPoint(Math.min(Math.max(x, 1), innerWidth - 1), Math.min(y, innerHeight - 1)))
         .filter(n => n !== host).map(n => {
@@ -282,15 +285,39 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
       host.style.setProperty('bottom', up + 'px')
     }
   }
+  // On a phone the button steps aside while someone reads down the page or
+  // types, and when it would sit on a button, link or field. It is back as
+  // they scroll up. Keyboards and screen readers reach it all the same.
+  const control = 'a[href],button,input,select,textarea,summary,label,[role=button],[role=tab],[role=slider],[contenteditable]'
+  const covers = () => {
+    const r = box.getBoundingClientRect()
+    return [[r.left, r.top], [r.right, r.top], [r.left, r.bottom], [r.right, r.bottom], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]].some(([x, y]) =>
+      d.elementsFromPoint(Math.min(Math.max(x, 1), innerWidth - 1), Math.min(y, innerHeight - 1)).find(n => n !== host)?.closest(control))
+  }
+  let last = scrollY, down = false
+  const aside = () => {
+    if (box.classList.contains('on')) return
+    const field = /^(INPUT|TEXTAREA|SELECT)$/.test(d.activeElement?.tagName)
+    box.classList.toggle('away', small.matches && touch.matches && (down || field || covers()))
+  }
+  const scrolled = () => {
+    if (Math.abs(scrollY - last) < 12) return
+    const was = down
+    down = scrollY > last && scrollY > 40
+    last = scrollY
+    if (was !== down) aside()
+  }
   let soon
-  const later = () => { clearTimeout(soon); soon = setTimeout(clear, 150) }
+  const later = () => { clearTimeout(soon); soon = setTimeout(() => { clear(); aside() }, 150) }
   const place = () => { host.hidden = hidden(); later() }
   place()
-  addEventListener('scroll', later, { passive: true })
+  addEventListener('scroll', () => { scrolled(); later() }, { passive: true })
+  d.addEventListener('focusin', later)
+  d.addEventListener('focusout', later)
   addEventListener('resize', later)
   // Bars that open later: after an answer is picked, or once a page has loaded its data.
-  d.addEventListener('click', () => setTimeout(clear, 400), { passive: true })
-  setTimeout(clear, 1500)
+  d.addEventListener('click', () => setTimeout(later, 250), { passive: true })
+  setTimeout(later, 1500)
   for (const k of ['pushState', 'replaceState']) {
     const orig = history[k]
     history[k] = function (...a) { const r = orig.apply(this, a); place(); return r }

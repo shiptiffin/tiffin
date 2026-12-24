@@ -13,6 +13,8 @@ tiffin desk ask shop --question "How much does it cost?"
 ```
 
 No code or deploy is needed: the edge adds the button to the project's pages.
+On a phone the chat fills the screen, and the button steps aside while someone scrolls
+down or types, and wherever it would cover a button, link or field.
 
 ## What it knows
 
