@@ -174,6 +174,14 @@ func TestScriptRunsInOlderSafari(t *testing.T) {
 	}
 }
 
+// Chrome on an iPhone puts its bar for passwords, cards and addresses over the
+// keyboard of every textarea, so the question box isn't one.
+func TestQuestionBoxIsNoFormField(t *testing.T) {
+	if js := string(widgetJS); strings.Contains(js, "el('textarea'") || !strings.Contains(js, "plaintext-only") {
+		t.Error("the question box in desk.js is a form field")
+	}
+}
+
 func TestVisitorConversation(t *testing.T) {
 	f := setup(t)
 	if hosts := f.m.scriptHosts(); hosts != nil {

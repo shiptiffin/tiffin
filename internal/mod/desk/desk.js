@@ -50,12 +50,13 @@ header small{display:block;font-size:12px;font-weight:400;opacity:.82}
 form{flex:none;display:flex;align-items:flex-end;gap:8px;padding:10px 12px;border-top:1px solid #e4e6e9}
 .mail{border:1px solid #dfe2e6;border-radius:12px;padding:10px;flex-wrap:wrap}
 .mail label{width:100%;font-size:13.5px;color:#444}
-textarea,input{flex:1;min-width:0;min-height:44px;max-height:120px;border:1px solid #b9bec5;border-radius:10px;padding:9px 11px;background:#fff;color:#1a1a1a;font-size:16px;resize:none}
-textarea::placeholder,input::placeholder{color:#6a7079}
+.text,input{flex:1;min-width:0;min-height:44px;max-height:120px;border:1px solid #b9bec5;border-radius:10px;padding:9px 11px;background:#fff;color:#1a1a1a;font-size:16px}
+.text{overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;-webkit-user-select:text;user-select:text}
+.text:empty::before{content:attr(data-hint);color:#6a7079;pointer-events:none}input::placeholder{color:#6a7079}
 .go{min-height:44px;padding:0 14px;border-radius:10px;background:${color};color:${ink};font-weight:600}
 .go:disabled{opacity:.55;cursor:default}
 .note{flex:none;margin:0;padding:0 14px 10px;font-size:11.5px;color:#666c75}
-button,a,textarea,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button,a,.text,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 @media ${phone}{:host{bottom:max(12px,env(safe-area-inset-bottom));${side}:12px}
 .open{width:44px;height:44px;transition:transform .2s,opacity .2s}.open svg{width:21px;height:21px}
 .away .open:not(:focus-visible){transform:translateY(72px);opacity:0;pointer-events:none}
@@ -90,7 +91,11 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   const open = el('button', { className: 'open', type: 'button', ariaLabel: 'Ask a question' }, icon('M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z'))
   const close = el('button', { className: 'x', type: 'button', ariaLabel: 'Close' }, icon('M6 6l12 12M18 6L6 18'))
   const log = el('div', { className: 'log', role: 'log', tabIndex: 0, ariaLabel: 'Conversation' })
-  const text = el('textarea', { rows: 1, maxLength: 1000, placeholder: 'Your question', ariaLabel: 'Your question', enterKeyHint: 'send' })
+  // Not a textarea: Chrome on an iPhone puts its bar for passwords, cards and
+  // addresses over the keyboard of every form field, and a question needs none.
+  const text = el('div', { className: 'text', role: 'textbox', tabIndex: 0, ariaLabel: 'Your question', ariaMultiLine: 'true', enterKeyHint: 'send' })
+  text.dataset.hint = 'Your question'
+  try { text.contentEditable = 'plaintext-only' } catch { text.contentEditable = 'true' }
   const go = el('button', { className: 'go', type: 'submit', textContent: 'Send' })
   const form = el('form', {}, text, go)
   const panel = el('div', { className: 'panel', role: 'dialog', ariaLabel: c.name },
@@ -104,7 +109,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   // the page to the field: while someone types, the chat is exactly the part
   // of the screen that is left. Zoomed in, it stays as it is.
   const view = window.visualViewport
-  const typing = () => /^(TEXTAREA|INPUT)$/.test(root.activeElement?.tagName)
+  const typing = () => root.activeElement === text || root.activeElement?.tagName === 'INPUT'
   const fit = () => {
     const on = box.classList.contains('on') && small.matches && touch.matches && typing() && view && view.scale < 1.05
     const end = log.scrollHeight - log.scrollTop - log.clientHeight < 40
@@ -128,11 +133,13 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     panel.ariaModal = on ? 'true' : null
   }
   small.addEventListener('change', () => { hold(); fit() })
-  const grow = () => {
-    text.style.removeProperty('height')
-    if (text.value) text.style.setProperty('height', Math.min(text.scrollHeight + 2, 120) + 'px')
-  }
-  text.addEventListener('input', grow)
+  // An emptied box can keep a line break, which would hide its hint.
+  text.addEventListener('input', () => { if (!text.innerText.trim() && text.innerText.length < 2) text.replaceChildren() })
+  text.addEventListener('paste', e => {
+    if (text.contentEditable === 'plaintext-only') return
+    e.preventDefault()
+    d.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
+  })
 
   // The conversation stays with the tab while the visitor moves between pages.
   const key = 'tiffin-desk'
@@ -202,8 +209,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     if (!q || busy) return
     busy = go.disabled = true
     sug?.remove()
-    text.value = ''
-    grow()
+    text.replaceChildren()
     // The keyboard makes room for the answer.
     if (touch.matches) text.blur()
     if (!state.log.length) track('Asked the front desk')
@@ -224,17 +230,17 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     } catch (e) {
       wait.remove()
       say('desk', problem(e), 'err')
-      text.value = q
-      grow()
+      text.textContent = q
+      if (root.activeElement === text) { const at = getSelection(); at.selectAllChildren(text); at.collapseToEnd() }
     }
     busy = go.disabled = false
   }
-  form.addEventListener('submit', e => { e.preventDefault(); ask(text.value) })
+  form.addEventListener('submit', e => { e.preventDefault(); ask(text.innerText) })
   text.addEventListener('keydown', e => {
     // The page's own shortcuts stay out of what is typed here.
     e.stopPropagation()
     if (e.key === 'Escape' && !e.isComposing) return show(false)
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(text.value) }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(text.innerText) }
   })
 
   let begun
