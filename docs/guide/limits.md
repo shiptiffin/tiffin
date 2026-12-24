@@ -562,7 +562,7 @@ the box unless you [copy them off it](data.md#copies-off-the-box).
 ## Backups
 
 - **Point-in-time restore is for Postgres only.** Valkey (KV), files (buckets, mail,
-  analytics, app disk folders) and the platform state keep no log between backups, so a
+  app disk folders) and the platform state keep no log between backups, so a
   restore to a moment puts them back to the newest backup set at or before it: up to 6
   hours earlier with the default schedule (more often: `tiffin backups schedule
   --incremental-every-hours 1`).

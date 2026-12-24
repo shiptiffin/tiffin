@@ -655,12 +655,19 @@ visit statistics and the request logs.
 
 ## Storage and limits
 
-Events and daily rollups live in one SQLite file on the data disk
-(`/var/lib/tiffin/analytics/analytics.db`), written in batches every second; the
-realtime view is kept in memory and rebuilt from the file when the box restarts.
-This comfortably handles side-project traffic (hundreds of thousands of events a
-day). The store sits behind a small interface so a Postgres store (partitioned
-events) can replace it for busier boxes. Deleting the project deletes its analytics
-data; shortening `retentionDays` deletes older events.
+Events, visits, people and sales live in the box's Postgres, in the platform's own
+database (`tiffin_platform`), written in batches every second and backed up with the
+rest of it. No app can read that database. The realtime view is kept in memory and
+rebuilt when the box restarts. This comfortably handles side-project traffic (hundreds
+of thousands of events a day). Deleting the project deletes its analytics data;
+shortening `retentionDays` deletes older events.
+
+While Postgres is down your sites keep being counted: page views wait in the access
+log, Stripe events in the webhook inbox, clicks, sign-ups and Web Vitals in memory. Only
+those in memory are lost if the box also restarts before Postgres is back.
+
+A box from before v0.44 moves its analytics over from the SQLite files it used, in the
+first start after the update. It asks both sides every question the dashboard asks, and
+stays on the files if one answer differs. `tiffin doctor` says which it is on.
 
 What analytics doesn't do yet: see [What works and what doesn't](limits.md#analytics).
