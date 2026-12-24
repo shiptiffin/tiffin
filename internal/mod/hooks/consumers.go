@@ -116,6 +116,7 @@ func (m *Module) takeSome(ctx context.Context, c consumer, evs []waiting) bool {
 		ectx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		rec, err := m.st.get(ectx, w.event)
 		if err == nil {
+			rec.Project = w.project // the event's own row may not have it yet: process saves it last
 			err = c.fn(ectx, rec.event())
 		}
 		cancel()
@@ -180,8 +181,9 @@ func Again(ctx context.Context, consumer, project, eventID string) error {
 }
 
 type waiting struct {
-	event int64
-	tries int
+	event   int64
+	project string
+	tries   int
 }
 
 func (s *store) hand(ctx context.Context, r *record, consumer string) error {
@@ -194,7 +196,7 @@ func (s *store) hand(ctx context.Context, r *record, consumer string) error {
 }
 
 func (s *store) toTake(ctx context.Context, consumer string, now time.Time, limit int) ([]waiting, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT event, tries FROM taken WHERE state = ? AND next_try <= ? AND consumer = ? ORDER BY event LIMIT ?`,
+	rows, err := s.db.QueryContext(ctx, `SELECT event, project, tries FROM taken WHERE state = ? AND next_try <= ? AND consumer = ? ORDER BY event LIMIT ?`,
 		takeWaiting, now.UnixMilli(), consumer, limit)
 	if err != nil {
 		return nil, err
@@ -203,7 +205,7 @@ func (s *store) toTake(ctx context.Context, consumer string, now time.Time, limi
 	var out []waiting
 	for rows.Next() {
 		var w waiting
-		if err := rows.Scan(&w.event, &w.tries); err != nil {
+		if err := rows.Scan(&w.event, &w.project, &w.tries); err != nil {
 			return nil, err
 		}
 		out = append(out, w)

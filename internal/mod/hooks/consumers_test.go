@@ -21,6 +21,9 @@ func TestConsumers(t *testing.T) {
 	var answer error
 	var got []string
 	Subscribe("sales", func(_ context.Context, e Event) error {
+		if e.Project != "shop" {
+			t.Errorf("%s came without its project", e.EventID)
+		}
 		if answer == nil {
 			got = append(got, e.EventID)
 		}
@@ -30,11 +33,12 @@ func TestConsumers(t *testing.T) {
 	h.m.now = func() time.Time { return now }
 	send := func(id string) *record {
 		t.Helper()
-		r := &record{Source: "pay", EventID: id, Provider: "stripe", Type: "charge.succeeded", ReceivedAt: now, Body: json.RawMessage(`{}`), Project: "shop"}
+		r := &record{Source: "pay", EventID: id, Provider: "stripe", Type: "charge.succeeded", ReceivedAt: now, Body: json.RawMessage(`{}`)}
 		var err error
 		if r.ID, _, err = h.m.st.insert(ctx, r); err != nil {
 			t.Fatal(err)
 		}
+		r.Project = "shop" // routed; process saves it once the event is handed on
 		if err := h.m.hand(ctx, r); err != nil {
 			t.Fatal(err)
 		}
