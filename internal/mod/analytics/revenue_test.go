@@ -3,6 +3,7 @@ package analytics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -290,11 +291,11 @@ func newRevHarness(t *testing.T) *revHarness {
 	}
 	t.Cleanup(func() { st.Close() })
 	m.attr = openTestRecords(t, st)
-	m.queue, _ = m.attr.(*attrStore) // one file today; the queue alone once the rest is on Postgres
 	m.setup(p, st, nil)
 	revStates.Delete(m)
 	m.rev().lastSweep = time.Now().Add(time.Hour) // no background sweeps: tests sweep themselves
 	stripeInline = true
+	m.started.Store(true)
 	oldUser, oldExists, oldOwns := userByEmail, userExists, stripeOwns
 	t.Cleanup(func() {
 		stripeInline, userByEmail, userExists, stripeOwns = false, oldUser, oldExists, oldOwns
@@ -341,7 +342,7 @@ func (h *revHarness) call(method, path string, body any, into any) int {
 // hook hands revenue a Stripe event the hooks module routed to project.
 func (h *revHarness) hook(project string, body []byte) {
 	h.t.Helper()
-	if err := h.m.hookEvent(context.Background(), hooks.Event{ID: "hook_1", Source: "pay", Provider: "stripe", Project: project, Body: body}); err != nil {
+	if err := h.m.hookEvent(context.Background(), hooks.Event{ID: "hook_1", Source: "pay", Provider: "stripe", Project: project, Body: body}); err != nil && !errors.Is(err, hooks.Skip) {
 		h.t.Fatal(err)
 	}
 }
@@ -549,12 +550,9 @@ func TestStripeRevenue(t *testing.T) {
 		t.Fatal("another project's event was applied")
 	}
 	h.hook("shop", body)
-	h.hook("shop", body) // replayed: the same event id counts once
+	h.hook("shop", body) // replayed: it counts once
 	if p := pay("ch_7"); p.MatchedBy != "reference" || p.Kind != kindPayment || p.Checkout != "cs_7" || p.AccountAmount != 3000 {
 		t.Fatalf("ch_7 %+v", p)
-	}
-	if n, _, _, _ := h.m.queue.eventStats(ctx, "shop"); n != 1 {
-		t.Fatalf("%d events stored", n)
 	}
 	// charge.succeeded for the same charge later changes nothing.
 	body = event("evt_2", "charge.succeeded", map[string]any{"id": "ch_7", "object": "charge"}, time.Now())
@@ -636,7 +634,7 @@ func TestStripeRevenue(t *testing.T) {
 	if c := h.call("DELETE", "/v1/analytics/data?project=shop&what=sales&confirm="+pv.Confirm, nil, nil); c != 200 {
 		t.Fatalf("delete: %d", c)
 	}
-	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 0 || rows["subscriptions"] != 0 || rows["stripe_events"] != 0 || rows["signups"] != before["signups"] {
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 0 || rows["subscriptions"] != 0 || rows["signups"] != before["signups"] {
 		t.Fatalf("after delete: %v", rows)
 	}
 }
@@ -977,7 +975,6 @@ func TestMRRDiscounts(t *testing.T) {
 	// The half-off discount is removed: the subscription pays its list price again.
 	plain := withDisc(stSub("sub_half", "cus_2", "active", "usd", 1000, "month"), "in_half")
 	h.hook("shop", event("evt_d1", "customer.subscription.updated", plain, time.Now()))
-	h.m.drainStripe(context.Background())
 	if got := mrr(); got != 0+1000+800+300 {
 		t.Fatalf("MRR after the discount went %d, want 2100", got)
 	}

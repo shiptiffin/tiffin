@@ -11,7 +11,7 @@ import (
 // Revenue's tables in attribution.db: they go with the project's other
 // attribution data (attribution off, project deleted) and on disconnect.
 func init() {
-	registerAttrSchema([]string{"payments", "subscriptions", "stripe_events"},
+	registerAttrSchema([]string{"payments", "subscriptions"},
 		// One row per payment (a Stripe charge, or a revenue() call) and per
 		// refund (negative, with parent the payment). amount is as charged;
 		// account_amount is what reached the Stripe account (its balance
@@ -39,13 +39,6 @@ func init() {
 			project TEXT NOT NULL, id TEXT NOT NULL, customer TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, currency TEXT NOT NULL,
 			monthly INTEGER NOT NULL, ref_user TEXT NOT NULL DEFAULT '', started INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0,
 			updated INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(project, id)) WITHOUT ROWID`,
-		// Stripe events received: dedupe by id, and the queue the worker
-		// processes (done = 1). Kept 30 days.
-		`CREATE TABLE IF NOT EXISTS stripe_events (
-			project TEXT NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL, created INTEGER NOT NULL, received INTEGER NOT NULL,
-			object BLOB NOT NULL, done INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
-			UNIQUE(project, id))`,
-		`CREATE INDEX IF NOT EXISTS stripe_events_todo ON stripe_events(done)`,
 	)
 }
 
@@ -311,7 +304,7 @@ func (s *attrStore) hasPayments(ctx context.Context, project, provider string) b
 func (s *attrStore) deleteSales(ctx context.Context, project string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, t := range []string{"payments", "subscriptions", "subscription_discounts", "stripe_items", "stripe_products", "stripe_events"} {
+	for _, t := range []string{"payments", "subscriptions", "subscription_discounts", "stripe_items", "stripe_products"} {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+t+` WHERE project = ?`, project); err != nil {
 			return err
 		}
@@ -408,81 +401,4 @@ func (s *attrStore) activeSubscriptions(ctx context.Context, project string, now
 		}
 	}
 	return subs, rates, nil
-}
-
-// ---- Stripe events ----
-
-// addEvent queues a Stripe event; false when it was received before.
-func (s *attrStore) addEvent(ctx context.Context, project string, ev *stEvent, now time.Time) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO stripe_events (project, id, type, created, received, object) VALUES (?,?,?,?,?,?) ON CONFLICT(project, id) DO NOTHING`,
-		project, ev.ID, ev.Type, ev.Created, now.UnixMilli(), []byte(ev.Data.Object))
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
-}
-
-type queuedEvent struct {
-	rowid    int64
-	project  string
-	ev       stEvent
-	attempts int
-}
-
-// pendingEvents are queued events not done yet, oldest first.
-func (s *attrStore) pendingEvents(ctx context.Context, limit int) ([]queuedEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT rowid, project, id, type, created, object, attempts FROM stripe_events WHERE done = 0 ORDER BY rowid LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []queuedEvent
-	for rows.Next() {
-		var q queuedEvent
-		var obj []byte
-		if err := rows.Scan(&q.rowid, &q.project, &q.ev.ID, &q.ev.Type, &q.ev.Created, &obj, &q.attempts); err != nil {
-			return nil, err
-		}
-		q.ev.Data.Object = obj
-		out = append(out, q)
-	}
-	return out, rows.Err()
-}
-
-// eventDone counts an attempt at an event: done (errText says why it
-// failed for good, "" when it worked), or to try again later.
-func (s *attrStore) eventDone(ctx context.Context, rowid int64, errText string, retry bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	done := 1
-	if retry {
-		done = 0
-	}
-	// A done event keeps its id (dedupe), not its payload.
-	_, err := s.db.ExecContext(ctx, `UPDATE stripe_events SET done = ?, attempts = attempts + 1, error = ?, object = CASE WHEN ? = 1 THEN x'' ELSE object END WHERE rowid = ?`,
-		done, errText, done, rowid)
-	return err
-}
-
-// eventStats counts a project's events: received in all, still waiting,
-// failed for good, and when the last one came.
-func (s *attrStore) eventStats(ctx context.Context, project string) (received, waiting, failed int64, last time.Time) {
-	var lastMS sql.NullInt64
-	_ = s.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(done = 0), 0), coalesce(sum(done = 1 AND error != ''), 0), max(received) FROM stripe_events WHERE project = ?`,
-		project).Scan(&received, &waiting, &failed, &lastMS)
-	if lastMS.Valid {
-		last = fromMS(lastMS.Int64)
-	}
-	return
-}
-
-// purgeEvents forgets processed events after 30 days (Stripe retries for 3).
-func (s *attrStore) purgeEvents(ctx context.Context, now time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, `DELETE FROM stripe_events WHERE done = 1 AND received < ?`, now.Add(-30*24*time.Hour).UnixMilli())
-	return err
 }

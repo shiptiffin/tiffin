@@ -193,8 +193,6 @@ func (m *Module) rehearsal(ctx context.Context, root, dsn string) (r Rehearsal) 
 	}
 	defer attr.close()
 	was, is := m.shadow(lite, attr), m.shadow(newPGStore(db, st), nil)
-	defer was.queue.close()
-	defer is.queue.close()
 	defer revStates.Delete(was)
 	defer revStates.Delete(is)
 

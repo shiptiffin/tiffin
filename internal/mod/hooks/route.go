@@ -49,21 +49,6 @@ type Routing struct {
 	Via string `json:"via" doc:"Where it was found: source (a project's own source), metadata, payment_intent, subscription, invoice, product, products, or the routeBy path"`
 }
 
-type consumer struct {
-	name string
-	fn   func(context.Context, Event) error
-}
-
-// Subscribe has fn called with every event routed to a project, from any
-// source, as it is routed and again on replay (so fn must be idempotent:
-// an event's ID and EventID stay the same). For the box's own modules
-// (analytics reads Stripe events for revenue). Call from init.
-func Subscribe(name string, fn func(context.Context, Event) error) {
-	consumersMu.Lock()
-	defer consumersMu.Unlock()
-	consumers = append(consumers, consumer{name, fn})
-}
-
 // hookDeliverer is what the queue module offers (queue.HookDeliverer).
 type hookDeliverer interface {
 	DeliverHook(ctx context.Context, p *platform.Platform, project, app, path string, payload json.RawMessage) (string, error)
@@ -87,8 +72,8 @@ func (m *Module) deliverer() (hookDeliverer, error) {
 func (m *Module) process(ctx context.Context, rec *record) {
 	cl, err := m.route(ctx, rec)
 	if err == nil && rec.Project != "" {
-		m.consume(ctx, rec)
-		if cl.Path != "" {
+		err = m.hand(ctx, rec)
+		if err == nil && cl.Path != "" {
 			err = m.enqueue(ctx, rec, cl)
 		}
 	}
@@ -292,20 +277,6 @@ func (rec *record) event() Event {
 func (rec *record) payload() Payload {
 	return Payload{ID: PublicID(rec.ID), Source: rec.Source, Provider: rec.Provider, EventID: rec.EventID, Type: rec.Type,
 		ReceivedAt: rec.ReceivedAt, Routing: Routing{Key: rec.RouteKey, Via: rec.RouteVia}, Event: rec.Body}
-}
-
-// consume tells the box's consumers. Their failures are logged: the
-// event is still the app's to have.
-func (m *Module) consume(ctx context.Context, rec *record) {
-	consumersMu.Lock()
-	cs := append([]consumer(nil), consumers...)
-	consumersMu.Unlock()
-	ev := rec.event()
-	for _, c := range cs {
-		if err := c.fn(ctx, ev); err != nil {
-			m.p.Log.Error("hooks: consumer", "consumer", c.name, "event", ev.ID, "err", err)
-		}
-	}
 }
 
 // enqueue hands the event to the queue for the claim's app and path.

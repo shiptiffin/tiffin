@@ -10,35 +10,33 @@ import (
 
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/hooks"
+	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
-// hookEvent takes a Stripe event the hooks module routed to a project:
-// once per event id, it is queued and the worker applies it (fetching
-// what it needs with the source's key). Events of other providers, of
-// projects without a connection or attribution, and types revenue does
-// not read are skipped.
+// hookEvent applies a Stripe event the hooks module routed to a project. The
+// inbox keeps it and calls again when this fails, or when Postgres is down.
 func (m *Module) hookEvent(ctx context.Context, e hooks.Event) error {
-	if m == nil || m.p == nil || m.attr == nil || e.Provider != manifest.VerifyStripe || e.Project == "" {
-		return nil
-	}
-	if _, ok := m.stripeConn(ctx, e.Project); !ok || !m.Settings(ctx, e.Project).Attribution {
-		return nil
+	if e.Provider != manifest.VerifyStripe || e.Project == "" {
+		return hooks.Skip
 	}
 	var ev stEvent
 	if err := json.Unmarshal(e.Body, &ev); err != nil || ev.ID == "" || !contains(stripeEvents, ev.Type) {
-		return nil
+		return hooks.Skip
 	}
-	fresh, err := m.queue.addEvent(ctx, e.Project, &ev, time.Now())
-	if err != nil {
-		return err
+	if m == nil || !m.started.Load() {
+		return platform.ErrDatabaseStarting
 	}
-	if fresh {
-		m.kickStripe()
+	if _, ok := m.stripeConn(ctx, e.Project); !ok || !m.Settings(ctx, e.Project).Attribution {
+		return hooks.Skip
 	}
-	return nil
+	err := m.processEvent(ctx, e.Project, &ev)
+	if permanent(err) {
+		return hooks.GiveUp(err)
+	}
+	return err
 }
 
-// stripeInline processes events and back-fills in the request (tests).
+// stripeInline back-fills in the request (tests).
 var stripeInline = false
 
 // stripeGone answers what Stripe still sends to /_tiffin/stripe, the
@@ -47,73 +45,6 @@ var stripeInline = false
 func (m *Module) stripeGone(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusGone, map[string]string{"error": "/_tiffin/stripe is retired: Stripe events go to /_tiffin/hooks/<source> on the box " +
 		"(see tiffin hooks sources list), and revenue reads them from the project's Stripe hook. Delete this endpoint in the Stripe Dashboard."})
-}
-
-// kickStripe has the worker look at the queue (in tests: works it now).
-func (m *Module) kickStripe() {
-	if stripeInline {
-		m.drainStripe(context.Background())
-		return
-	}
-	st := m.rev()
-	st.worker.Do(func() {
-		go func() {
-			for {
-				m.drainStripe(context.Background())
-				select {
-				case <-st.wake:
-				case <-time.After(time.Minute):
-				}
-			}
-		}()
-	})
-	select {
-	case st.wake <- struct{}{}:
-	default:
-	}
-}
-
-const maxEventAttempts = 6
-
-// drainStripe processes the queued events, oldest first. A failure is tried
-// again on the next pass (a minute later), up to maxEventAttempts times.
-func (m *Module) drainStripe(ctx context.Context) {
-	st := m.rev()
-	if time.Since(st.purged) > time.Hour {
-		st.purged = time.Now()
-		_ = m.queue.purgeEvents(ctx, time.Now())
-	}
-	seen := map[int64]bool{}
-	for {
-		evs, err := m.queue.pendingEvents(ctx, 50)
-		if err != nil || len(evs) == 0 {
-			return
-		}
-		progress := false
-		for _, q := range evs {
-			if seen[q.rowid] {
-				continue
-			}
-			seen[q.rowid], progress = true, true
-			ectx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			err := m.processEvent(ectx, q.project, &q.ev)
-			cancel()
-			switch {
-			case err == nil:
-				_ = m.queue.eventDone(ctx, q.rowid, "", false)
-			case q.attempts+1 >= maxEventAttempts || permanent(err):
-				_ = m.queue.eventDone(ctx, q.rowid, err.Error(), false)
-				if m.p != nil && m.p.Log != nil {
-					m.p.Log.Error("analytics: Stripe event", "project", q.project, "event", q.ev.ID, "err", err)
-				}
-			default:
-				_ = m.queue.eventDone(ctx, q.rowid, err.Error(), true)
-			}
-		}
-		if !progress {
-			return
-		}
-	}
 }
 
 // permanent: Stripe refused the request for good (a missing permission, an

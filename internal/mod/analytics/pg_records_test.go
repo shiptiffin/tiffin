@@ -98,9 +98,6 @@ func TestWhatWasSold(t *testing.T) {
 	if got := said(t, h.m.store, "shop", `SELECT d.external_id AS id, p.external_id AS payment, d.status FROM sales.disputes d LEFT JOIN sales.payments p ON p.id = d.payment_id`); got != `{"id":"dp_1","payment":"ch_1","status":"lost"}` {
 		t.Fatalf("disputes: %s", got)
 	}
-	if _, waiting, failed, _ := h.m.queue.eventStats(ctx, "shop"); waiting != 0 || failed != 0 {
-		t.Fatalf("%d events waiting, %d failed", waiting, failed)
-	}
 }
 
 // A refund told before its payment finds it, and a touch is kept once

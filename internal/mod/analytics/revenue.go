@@ -64,18 +64,15 @@ var (
 // revenueState is the module's revenue bookkeeping that is not in a store.
 type revenueState struct {
 	mu        sync.Mutex
-	connMu    sync.Mutex // one change to a stored connection at a time
-	wake      chan struct{}
-	worker    sync.Once
+	connMu    sync.Mutex                // one change to a stored connection at a time
 	backfills map[string]*BackfillState // running back-fills by project
 	lastSweep time.Time
-	purged    time.Time
 }
 
 var revStates sync.Map // *Module → *revenueState
 
 func (m *Module) rev() *revenueState {
-	v, _ := revStates.LoadOrStore(m, &revenueState{wake: make(chan struct{}, 1), backfills: map[string]*BackfillState{}})
+	v, _ := revStates.LoadOrStore(m, &revenueState{backfills: map[string]*BackfillState{}})
 	return v.(*revenueState)
 }
 

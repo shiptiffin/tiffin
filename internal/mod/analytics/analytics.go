@@ -124,7 +124,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 	if err != nil {
 		return err
 	}
-	m.attr, m.queue = attr, attr
+	m.attr = attr
 	m.setup(p, st, geo)
 	if geo.Loaded() { // "New sign-in" emails name the country a sign-in came from
 		api.SetLocator(func(ip string) string { return enrich.CountryName(geo.Country(ip)) })
@@ -174,13 +174,10 @@ func (m *Module) setup(p *platform.Platform, st Store, geo *enrich.Geo) {
 	m.rt = &Realtime{}
 	m.recent = &recent{}
 	m.sites = &edgelog.Sites{DB: p.DB, Domain: p.AppsDomain()}
-	if m.queue == nil {
-		m.queue, _ = openAttrStore(":memory:")
-	}
 	if pg, ok := st.(*pgStore); ok {
 		m.attr = newPGRecords(pg.db, m.stripeLive)
 	} else if m.attr == nil {
-		m.attr = m.queue
+		m.attr, _ = openAttrStore(":memory:")
 	}
 	m.settings = settingsCache{load: m.loadSettings}
 	m.pipe = &Pipeline{Store: st, Bots: enrich.NewBots(), Agents: enrich.NewAgents(), Geo: geo, RT: m.rt, Own: m.ownPage,

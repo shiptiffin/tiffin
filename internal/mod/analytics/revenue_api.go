@@ -94,13 +94,11 @@ func (m *Module) stripeStatus(ctx context.Context, project string) StripeStatus 
 	if out.Backfill.State == "failed" {
 		out.Warnings = append(out.Warnings, "importing past payments failed ("+out.Backfill.Error+"): check the source key's permissions, then run stripe connect again")
 	}
-	var last time.Time
-	out.EventsReceived, out.EventsWaiting, out.EventsFailed, last = m.queue.eventStats(ctx, project)
-	if !last.IsZero() {
-		out.LastEventAt = &last
-	}
-	if out.EventsWaiting > 0 {
-		m.kickStripe() // after a restart, the worker starts with the first look
+	if ev, err := hooks.ProgressOf(ctx, "analytics", project); err == nil {
+		out.EventsReceived, out.EventsWaiting, out.EventsFailed = ev.Received, ev.Waiting, ev.Failed
+		if !ev.Last.IsZero() {
+			out.LastEventAt = &ev.Last
+		}
 	}
 	return out
 }
