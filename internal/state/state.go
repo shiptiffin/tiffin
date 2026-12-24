@@ -308,6 +308,23 @@ var migrations = []string{
 	// newest first, for its paged list (the runtime's pageDeploys spells the
 	// expression the same way). One app's are in the primary key already.
 	`CREATE INDEX kv_deploys ON kv(substr(ns, 17, instr(substr(ns, 17), '/') - 1), key) WHERE ns GLOB 'runtime/deploys/*'`,
+	// A project's permanent id: what the platform database (tiffin_platform)
+	// files its data under. A name can be used again after its project was
+	// deleted; the id can't, so the new project never sees the old one's data.
+	`ALTER TABLE projects ADD COLUMN uid TEXT`,
+	`UPDATE projects SET uid = (SELECT substr(h,1,8)||'-'||substr(h,9,4)||'-4'||substr(h,14,3)||'-a'||substr(h,18,3)||'-'||substr(h,21,12)
+		FROM (SELECT lower(hex(randomblob(16))) || substr(projects.name, 1, 0) AS h))`,
+	`CREATE UNIQUE INDEX projects_uid ON projects(uid)`,
+	`CREATE TRIGGER projects_uid AFTER INSERT ON projects WHEN NEW.uid IS NULL BEGIN
+		UPDATE projects SET uid = (SELECT substr(h,1,8)||'-'||substr(h,9,4)||'-4'||substr(h,14,3)||'-a'||substr(h,18,3)||'-'||substr(h,21,12)
+		FROM (SELECT lower(hex(randomblob(16))) || substr(NEW.name, 1, 0) AS h)) WHERE name = NEW.name;
+	END`,
+	// Deleted projects whose data in the platform database is still to go.
+	`CREATE TABLE projects_gone (
+		uid  TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		at   TEXT NOT NULL
+	) STRICT, WITHOUT ROWID`,
 }
 
 // SchemaVersion is the state schema this build writes (box exports record
