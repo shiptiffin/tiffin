@@ -18,7 +18,7 @@ func analyticsMove(live func(ctx context.Context, project string) bool) platdb.M
 		Copy: func(ctx context.Context, m *platdb.Mover) error { return moveAnalytics(ctx, m, live) },
 		Tables: []string{"people.touches", "people.people", "people.signups", "core.connections", "sales.products", "sales.prices", "sales.checkouts", "sales.payments",
 			"sales.payment_lines", "sales.refunds", "sales.disputes", "sales.subscriptions", "sales.subscription_items", "sales.subscription_changes",
-			"analytics.visits", "analytics.events", "analytics.daily", "analytics.vitals"}}
+			"analytics.visits", "analytics.visit_people", "analytics.events", "analytics.daily", "analytics.vitals"}}
 }
 
 type scanFn = func(...any) error
@@ -128,7 +128,8 @@ func moveAnalytics(ctx context.Context, m *platdb.Mover, live func(context.Conte
 			"started_at", "ended_at", "updated_at"}},
 		{"sales.subscription_items", []string{"project_id", "subscription_id", "item", "product_id"}},
 		{"sales.subscription_changes", []string{"project_id", "subscription_id", "at", "status", "monthly", "currency"}},
-		{"analytics.visits", []string{"project_id", "id", "app", "started_at", "person_id", "country", "browser", "os", "device"}},
+		{"analytics.visits", []string{"project_id", "id", "app", "started_at", "country", "browser", "os", "device"}},
+		{"analytics.visit_people", []string{"project_id", "visit_id", "person_id", "first_at"}},
 	} {
 		if err := m.Put(ctx, w.table, w.cols, t.rows[w.table]); err != nil {
 			return err
@@ -321,10 +322,10 @@ type visitKey struct {
 }
 
 type movedVisit struct {
-	uid                                  string
-	id, ts                               int64
-	person, country, browser, os, device string
-	personAt                             int64
+	uid                          string
+	id, ts                       int64
+	country, browser, os, device string
+	people                       map[string]int64 // who was there, and since when
 }
 
 // visits works out the visits from their events: a visit is as its first
@@ -357,8 +358,13 @@ func (t *tables) visits(ctx context.Context) (map[visitKey]*movedVisit, error) {
 			v.country, v.browser, v.os, v.device = country, browser, os, device
 		}
 		v.ts = min(v.ts, ts)
-		if person != "" && (v.person == "" || ts < v.personAt) {
-			v.person, v.personAt = person, ts
+		if person != "" {
+			if at, ok := v.people[person]; !ok || ts < at {
+				if v.people == nil {
+					v.people = map[string]int64{}
+				}
+				v.people[person] = ts
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -386,15 +392,14 @@ func (t *tables) visits(ctx context.Context) (map[visitKey]*movedVisit, error) {
 			v.id = int64(h.Sum64() >> 1)
 			t.m.Rows["visits given a number of their own"]++
 		}
-		var p *int64
-		if v.person != "" {
-			n, isNew := t.id("people.people", v.uid+"|"+v.person)
+		t.add("analytics.visits", v.uid, v.id, k.app, fromMS(v.ts), v.country, v.browser, v.os, v.device)
+		for person, at := range v.people {
+			n, isNew := t.id("people.people", v.uid+"|"+person)
 			if isNew {
-				t.add("people.people", v.uid, n, v.person, nil, nil)
+				t.add("people.people", v.uid, n, person, nil, nil)
 			}
-			p = &n
+			t.add("analytics.visit_people", v.uid, v.id, n, fromMS(at))
 		}
-		t.add("analytics.visits", v.uid, v.id, k.app, fromMS(v.ts), p, v.country, v.browser, v.os, v.device)
 	}
 	return out, nil
 }

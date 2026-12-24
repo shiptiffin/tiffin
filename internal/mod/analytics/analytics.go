@@ -125,6 +125,9 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 		return err
 	}
 	m.attr = attr
+	if err := attr.handOver(ctx, hooks.Again); err != nil {
+		p.Log.Error("analytics: handing waiting Stripe events back to the inbox", "err", err)
+	}
 	m.setup(p, st, geo)
 	if geo.Loaded() { // "New sign-in" emails name the country a sign-in came from
 		api.SetLocator(func(ip string) string { return enrich.CountryName(geo.Country(ip)) })

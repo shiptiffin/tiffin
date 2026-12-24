@@ -302,8 +302,13 @@ func (m *Module) memory(ctx context.Context, project string) (*memory, error) {
 		return k, nil
 	}
 	for _, v := range people {
-		k.person[v.Session] = v.Person
 		k.visits[v.Person] = append(k.visits[v.Person], v)
+	}
+	for _, v := range people { // of two people in one visit, the one better known
+		was := k.person[v.Session]
+		if a, b := len(k.visits[v.Person]), len(k.visits[was]); was == "" || a > b || a == b && v.Person < was {
+			k.person[v.Session] = v.Person
+		}
 	}
 	for _, vs := range k.visits {
 		sort.Slice(vs, func(i, j int) bool { return vs[i].At.Before(vs[j].At) })

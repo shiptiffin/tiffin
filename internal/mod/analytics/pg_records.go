@@ -296,7 +296,7 @@ func (s *pgRecords) purge(ctx context.Context, now time.Time) error {
 			return err
 		}
 		return execAll(ctx, tx, nil,
-			`DELETE FROM people.people p WHERE first_at IS NULL AND NOT EXISTS (SELECT 1 FROM analytics.visits v WHERE v.project_id = p.project_id AND v.person_id = p.id)`,
+			`DELETE FROM people.people p WHERE first_at IS NULL AND NOT EXISTS (SELECT 1 FROM analytics.visit_people v WHERE v.project_id = p.project_id AND v.person_id = p.id)`,
 			`DELETE FROM people.touches t WHERE created_at < now() - interval '1 day'
 				AND NOT EXISTS (SELECT 1 FROM people.people x WHERE x.project_id = t.project_id AND x.touch_id = t.id)
 				AND NOT EXISTS (SELECT 1 FROM people.signups x WHERE x.project_id = t.project_id AND x.touch_id = t.id)

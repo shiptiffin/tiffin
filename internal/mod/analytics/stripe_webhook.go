@@ -36,6 +36,35 @@ func (m *Module) hookEvent(ctx context.Context, e hooks.Event) error {
 	return err
 }
 
+// handOver gives the Stripe events that were still waiting in this file back
+// to the inbox, which keeps them since v0.43.1, and drops the file's copy.
+func (s *attrStore) handOver(ctx context.Context, again func(ctx context.Context, consumer, project, eventID string) error) error {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'stripe_events'`).Scan(&n); err != nil || n == 0 {
+		return err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT project, id FROM stripe_events WHERE done = 0 ORDER BY rowid`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var project, id string
+		if err := rows.Scan(&project, &id); err != nil {
+			return err
+		}
+		if err := again(ctx, "analytics", project, id); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	_, err = s.db.ExecContext(ctx, `DROP TABLE stripe_events`)
+	return err
+}
+
 // stripeInline back-fills in the request (tests).
 var stripeInline = false
 

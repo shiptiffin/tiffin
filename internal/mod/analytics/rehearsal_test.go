@@ -50,6 +50,9 @@ func busySite(t *testing.T, h *revHarness, root string) {
 				Country: pick("US", "DE", "", "PK"), Browser: pick("Chrome", "Mobile Safari", "Firefox"), OS: pick("Android", "iOS", "Mac OS X", ""), Device: pick("desktop", "mobile", "tablet"), Src: "edge"}
 			src := [][5]string{{}, {"Google", "google.com"}, {"Reddit", "reddit.com"}, {"news", "", "news", "email", "launch"}, {"Zeitung ü", "zeitung.de"}}[r.IntN(5)]
 			for n := range 1 + r.IntN(5) {
+				if n == 2 && person != "" && i%10 == 0 { // a private window beside the usual one
+					e.Person = fmt.Sprintf("%s-q%d", project, r.IntN(30))
+				}
 				e.TS = begin.Add(time.Duration(n*r.IntN(400)) * time.Second)
 				e.Kind, e.Name, e.Props = "pageview", "pageview", ""
 				e.Path = pick("/", "/pricing", "/a", "/B", "/é", "/docs/start")
@@ -59,7 +62,7 @@ func busySite(t *testing.T, h *revHarness, root string) {
 				}
 				evs = append(evs, e)
 				if r.IntN(3) == 0 {
-					e.Kind, e.Name, e.Props, e.Src = "event", pick("trial_started", "Zoom", "checkout"), `{"plan":"`+pick("a", "b")+`","n":1.5}`, "script"
+					e.Kind, e.Name, e.Props, e.Src = "event", pick("trial_started", "Zoom", "checkout"), fmt.Sprintf(`{"plan":"%s","n":1.5,"seat":"s%d"}`, pick("a", "b"), r.IntN(60)), "script"
 					e.TS = e.TS.Add(time.Second)
 					evs = append(evs, e)
 					e.Src = "edge"

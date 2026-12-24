@@ -161,6 +161,24 @@ func ProgressOf(ctx context.Context, consumer, project string) (Progress, error)
 	return mod.st.progress(ctx, consumer, project)
 }
 
+// Again puts a stored event up for one consumer, by the sender's event id.
+// One the inbox no longer has is left out: nothing can be read from it.
+func Again(ctx context.Context, consumer, project, eventID string) error {
+	if mod.st == nil {
+		return errors.New("the webhook inbox is not open")
+	}
+	recs, err := mod.st.query(ctx, `SELECT `+cols+` FROM events WHERE event_id = ? AND project = ?`, eventID, project)
+	if err != nil {
+		return err
+	}
+	for _, r := range recs {
+		if err := mod.st.hand(ctx, r, consumer); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type waiting struct {
 	event int64
 	tries int

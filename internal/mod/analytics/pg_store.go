@@ -105,21 +105,28 @@ func (s *pgStore) Insert(ctx context.Context, evs []Event) error {
 func insertEvents(ctx context.Context, tx platdb.Tx, evs []*Event) error {
 	var v, c columns
 	visits := map[int64]int{} // id: its place in v
+	type seen struct {
+		visit  int64
+		cookie string
+	}
+	people := map[seen]time.Time{}
 	for _, e := range evs {
 		at := platdb.MS(e.TS)
 		i, ok := visits[e.Session]
 		if !ok {
 			i = len(v.id)
 			visits[e.Session] = i
-			v.id, v.at, v.app, v.cookie = append(v.id, e.Session), append(v.at, at), append(v.app, platdb.Text(e.App)), append(v.cookie, "")
+			v.id, v.at, v.app = append(v.id, e.Session), append(v.at, at), append(v.app, platdb.Text(e.App))
 			v.country, v.browser = append(v.country, platdb.Text(e.Country)), append(v.browser, platdb.Text(e.Browser))
 			v.os, v.device = append(v.os, platdb.Text(e.OS)), append(v.device, platdb.Text(e.Device))
 		}
 		if at.Before(v.at[i]) {
 			v.at[i] = at
 		}
-		if v.cookie[i] == "" {
-			v.cookie[i] = platdb.Text(e.Person)
+		if who := (seen{e.Session, platdb.Text(e.Person)}); who.cookie != "" {
+			if t, ok := people[who]; !ok || at.Before(t) {
+				people[who] = at
+			}
 		}
 		c.id, c.visit, c.visitor, c.at = append(c.id, e.id), append(c.visit, e.Session), append(c.visitor, e.Visitor), append(c.at, at)
 		c.kind, c.name = append(c.kind, e.Kind), append(c.name, platdb.Text(e.Name))
@@ -128,19 +135,30 @@ func insertEvents(ctx context.Context, tx platdb.Tx, evs []*Event) error {
 		c.uSource, c.uMedium = append(c.uSource, platdb.Text(e.UTMSource)), append(c.uMedium, platdb.Text(e.UTMMedium))
 		c.uCampaign, c.props, c.sentBy = append(c.uCampaign, platdb.Text(e.UTMCamp)), append(c.props, jsonText(e.Props)), append(c.sentBy, e.Src)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO people.people (project_id, cookie) SELECT $1, c FROM (SELECT DISTINCT unnest($2::text[]) AS c) AS x
-		WHERE c <> '' ON CONFLICT (project_id, cookie) DO NOTHING`, tx.Project, v.cookie); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO analytics.visits AS v (project_id, id, app, started_at, country, browser, os, device)
+		SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::timestamptz[], $5::text[], $6::text[], $7::text[], $8::text[])
+		ON CONFLICT (project_id, id) DO UPDATE SET started_at = excluded.started_at WHERE excluded.started_at < v.started_at`,
+		tx.Project, v.id, v.app, v.at, v.country, v.browser, v.os, v.device); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO analytics.visits AS v (project_id, id, app, started_at, person_id, country, browser, os, device)
-		SELECT $1, u.id, u.app, u.at, p.id, u.country, u.browser, u.os, u.device
-		FROM unnest($2::bigint[], $3::text[], $4::timestamptz[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[])
-			AS u (id, app, at, cookie, country, browser, os, device)
-		LEFT JOIN people.people p ON p.project_id = $1 AND p.cookie = u.cookie
-		ON CONFLICT (project_id, id) DO UPDATE SET started_at = LEAST(v.started_at, excluded.started_at), person_id = coalesce(v.person_id, excluded.person_id)
-		WHERE excluded.started_at < v.started_at OR v.person_id IS NULL AND excluded.person_id IS NOT NULL`,
-		tx.Project, v.id, v.app, v.at, v.cookie, v.country, v.browser, v.os, v.device); err != nil {
-		return err
+	if len(people) > 0 {
+		var visit []int64
+		var cookie []string
+		var at []time.Time
+		for who, t := range people {
+			visit, cookie, at = append(visit, who.visit), append(cookie, who.cookie), append(at, t)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO people.people (project_id, cookie) SELECT DISTINCT $1::uuid, c FROM unnest($2::text[]) AS c
+			ORDER BY c ON CONFLICT (project_id, cookie) DO NOTHING`, tx.Project, cookie); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO analytics.visit_people AS v (project_id, visit_id, person_id, first_at)
+			SELECT $1, u.visit, p.id, u.at FROM unnest($2::bigint[], $3::text[], $4::timestamptz[]) AS u (visit, cookie, at)
+			JOIN people.people p ON p.project_id = $1 AND p.cookie = u.cookie
+			ON CONFLICT (project_id, visit_id, person_id) DO UPDATE SET first_at = excluded.first_at WHERE excluded.first_at < v.first_at`,
+			tx.Project, visit, cookie, at); err != nil {
+			return err
+		}
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO analytics.events (project_id, id, visit_id, at, kind, name, host, path, source, ref_host,
 			utm_source, utm_medium, utm_campaign, visitor, props, sent_by)
@@ -536,7 +554,7 @@ func (s *pgStore) EachVisit(ctx context.Context, q Query, goal string, fn func(*
 
 func (s *pgStore) People(ctx context.Context, project string) (out []PersonVisit, err error) {
 	err = s.in(ctx, project, func(tx platdb.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT p.cookie, v.id, v.started_at FROM analytics.visits v JOIN people.people p ON p.project_id = v.project_id AND p.id = v.person_id
+		rows, err := tx.Query(ctx, `SELECT p.cookie, v.visit_id, v.first_at FROM analytics.visit_people v JOIN people.people p ON p.project_id = v.project_id AND p.id = v.person_id
 			WHERE v.project_id = $1`, tx.Project)
 		if err != nil {
 			return err
@@ -578,7 +596,7 @@ func (s *pgStore) ForgetPeople(ctx context.Context, project, id string, before t
 			_, err := tx.Exec(ctx, `DELETE FROM people.people WHERE project_id = $1 AND ($2 = '' OR cookie = $2)`, tx.Project, id)
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE analytics.visits v SET person_id = NULL WHERE project_id = $1 AND person_id IS NOT NULL AND started_at < $3
+		_, err := tx.Exec(ctx, `DELETE FROM analytics.visit_people v WHERE project_id = $1 AND first_at < $3
 			AND ($2 = '' OR EXISTS (SELECT 1 FROM people.people p WHERE p.project_id = $1 AND p.id = v.person_id AND p.cookie = $2))`, tx.Project, id, platdb.MS(before))
 		return err
 	})
