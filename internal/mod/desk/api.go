@@ -109,6 +109,8 @@ type Change struct {
 	Site        *string   `json:"site,omitempty" maxLength:"80" doc:"The product's name"`
 	Greeting    *string   `json:"greeting,omitempty" maxLength:"300" doc:"First message a visitor sees"`
 	Suggestions *[]string `json:"suggestions,omitempty" maxItems:"4" doc:"Questions to offer as buttons"`
+	Bubble      *string   `json:"bubble,omitempty" maxLength:"90" doc:"A question shown once to each visitor in a bubble by the button; empty for none"`
+	BubbleTest  *bool     `json:"bubbleTest,omitempty" doc:"Show the bubble to half the visitors only; both halves are in the events, as Chat bubble shown and Chat bubble held back"`
 	Notes       *string   `json:"notes,omitempty" maxLength:"20000" doc:"What it should know beyond the site's pages. Visitors can get it to repeat this: no secrets."`
 	Color       *string   `json:"color,omitempty" doc:"#rrggbb, or empty for the page's theme-color"`
 	Side        *string   `json:"side,omitempty" enum:"right,left"`
@@ -138,6 +140,10 @@ func (c Change) apply(s *Settings) error {
 	set(&s.Site, c.Site)
 	set(&s.Greeting, c.Greeting)
 	set(&s.Notes, c.Notes)
+	set(&s.Bubble, c.Bubble)
+	if c.BubbleTest != nil {
+		s.BubbleTest = *c.BubbleTest
+	}
 	set(&s.Side, c.Side)
 	set(&s.Color, c.Color)
 	set(&s.ReplyTo, c.ReplyTo)

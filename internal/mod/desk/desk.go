@@ -60,6 +60,8 @@ type Settings struct {
 	Site        string   `json:"site,omitempty" doc:"The product's name. Default: the title of its home page."`
 	Greeting    string   `json:"greeting,omitempty" doc:"First message a visitor sees"`
 	Suggestions []string `json:"suggestions,omitempty" doc:"Up to 4 questions to offer as buttons"`
+	Bubble      string   `json:"bubble,omitempty" doc:"A question shown once to each visitor in a small bubble by the button, so they learn the chat is there. Empty: no bubble."`
+	BubbleTest  bool     `json:"bubbleTest,omitempty" doc:"Only half the visitors get the bubble, to see whether it helps"`
 	Notes       string   `json:"notes,omitempty" doc:"What the assistant should know beyond the site's own pages: answers to common questions, policies, how to do things in the product. Never put anything here that visitors must not read."`
 	Color       string   `json:"color,omitempty" doc:"Button color, #rrggbb. Default: the page's theme-color."`
 	Side        string   `json:"side,omitempty" enum:"right,left" doc:"Bottom corner the button sits in (default right)"`

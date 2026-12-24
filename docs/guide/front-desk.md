@@ -60,6 +60,22 @@ pages belong to your customers and their guests.
 Without settings it uses the site's name and the page's `theme-color`. The same settings,
 and everything below, are on the project's **Front Desk** page in the dashboard.
 
+### So people notice it
+
+On a computer the button says "Ask a question"; on a phone it is an icon.
+
+```sh
+tiffin desk set shop --bubble "Do you ship abroad?"
+```
+
+Each visitor sees that question once, in a small bubble by the button, after eight seconds
+on a page. A click opens the chat with the question ready to send. It goes away by itself, waits
+while someone types, covers no button or field, and stays off checkout and sign-in pages.
+The browser remembers that it was shown. With `--bubble-test` half the visitors get
+it: compare the visits with the events `Chat bubble shown` and `Chat bubble held back`.
+
+A link to `/#ask` anywhere on the site, such as the footer or beside a price, opens the chat too.
+
 ## What people ask
 
 ```sh

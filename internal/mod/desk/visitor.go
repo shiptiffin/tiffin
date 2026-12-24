@@ -88,6 +88,8 @@ type widgetConfig struct {
 	Name        string   `json:"name"`
 	Greeting    string   `json:"greeting"`
 	Suggestions []string `json:"suggestions,omitempty"`
+	Bubble      string   `json:"bubble,omitempty"`
+	BubbleTest  bool     `json:"bubbleTest,omitempty"`
 	Color       string   `json:"color,omitempty"`
 	Side        string   `json:"side,omitempty"`
 	Hide        []string `json:"hide,omitempty"`
@@ -107,7 +109,7 @@ func (m *Module) script(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s = m.filled(r.Context(), site.Project, s)
-	cfg, _ := json.Marshal(widgetConfig{s.Name, s.Greeting, s.Suggestions, s.Color, s.Side, s.Hide, s.Only})
+	cfg, _ := json.Marshal(widgetConfig{s.Name, s.Greeting, s.Suggestions, s.Bubble, s.BubbleTest, s.Color, s.Side, s.Hide, s.Only})
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	_, _ = io.WriteString(w, "window.__tiffinDesk="+string(cfg)+";\n")
 	_, _ = w.Write(widgetJS)

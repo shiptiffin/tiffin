@@ -30,6 +30,15 @@ button{cursor:pointer;border:0;background:none;color:inherit}
 .open{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;background:${color};color:${ink};box-shadow:0 4px 16px rgb(0 0 0/.22);margin-${side}:0;margin-${side === 'left' ? 'right' : 'left'}:auto}
 .open:focus-visible{outline-color:#fff;box-shadow:0 0 0 4px ${color}}
 .open svg{width:24px;height:24px}
+.open span{display:none}
+@media(min-width:900px) and (pointer:fine){.open{display:flex;align-items:center;gap:8px;width:auto;height:48px;border-radius:24px;padding:0 18px 0 14px}.open span{display:inline;font-weight:600;white-space:nowrap}}
+.bubble{display:none;position:absolute;bottom:calc(100% + 10px);${side}:0;width:max-content;max-width:min(280px,calc(100vw - 48px));align-items:center;background:#fff;border:1px solid #dfe2e6;border-radius:14px;border-bottom-${side}-radius:4px;box-shadow:0 6px 24px rgb(0 0 0/.18)}
+.bubble.up{display:flex;animation:up .25s ease-out}
+.bubble.try{display:flex;visibility:hidden}
+@keyframes up{from{opacity:0;transform:translateY(8px)}}
+.bubble button:first-child{flex:1;min-height:48px;padding:10px 0 10px 16px;text-align:left;font-weight:500;overflow-wrap:anywhere}
+.bubble .x svg{width:14px;height:14px}.bubble .x{color:#5b616a}.bubble .x:focus-visible{outline-color:${color}}
+.on .bubble,.away .bubble{display:none}
 .panel{display:none;flex-direction:column;width:min(370px,calc(100vw - 36px));height:min(560px,calc(100vh - 36px));height:min(560px,calc(100dvh - 36px));background:#fff;border-radius:14px;box-shadow:0 12px 44px rgb(0 0 0/.26);overflow:hidden}
 .on .panel{display:flex}.on .open{display:none}
 header{flex:none;display:flex;align-items:center;gap:8px;padding:10px 8px 10px 16px;background:${color};color:${ink}}
@@ -44,7 +53,7 @@ header small{display:block;font-size:12px;font-weight:400;opacity:.82}
 .err{background:#fdecec;color:#8a1c1c}
 .wait{display:flex;gap:4px;padding:14px}.wait i{width:6px;height:6px;border-radius:50%;background:#80868f;animation:b 1s infinite alternate}.wait i:nth-child(2){animation-delay:.2s}.wait i:nth-child(3){animation-delay:.4s}
 @keyframes b{to{opacity:.25}}
-@media(prefers-reduced-motion:reduce){.wait i{animation:none}.open{transition:none!important}}
+@media(prefers-reduced-motion:reduce){.wait i,.bubble.up{animation:none}.open{transition:none!important}}
 .sug{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .sug button{border:1px solid #cfd3d8;border-radius:10px;padding:10px 12px;min-height:44px;text-align:left}.sug button:hover{background:#f6f7f8}
 form{flex:none;display:flex;align-items:flex-end;gap:8px;padding:10px 12px;border-top:1px solid #e4e6e9}
@@ -88,7 +97,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     return s
   }
 
-  const open = el('button', { className: 'open', type: 'button', ariaLabel: 'Ask a question' }, icon('M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z'))
+  const open = el('button', { className: 'open', type: 'button', ariaLabel: 'Ask a question' }, icon('M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z'), el('span', { textContent: 'Ask a question' }))
   const close = el('button', { className: 'x', type: 'button', ariaLabel: 'Close' }, icon('M6 6l12 12M18 6L6 18'))
   const log = el('div', { className: 'log', role: 'log', tabIndex: 0, ariaLabel: 'Conversation' })
   // Not a textarea: Chrome on an iPhone puts its bar for passwords, cards and
@@ -201,8 +210,9 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     log.append(offered)
     log.scrollTop = log.scrollHeight
   }
-  const track = n => { try { window.tiffin?.track?.(n) } catch {} }
+  const track = (n, p) => { try { window.tiffin?.track?.(n, p) } catch {} }
 
+  const toEnd = () => { const at = getSelection(); at.selectAllChildren(text); at.collapseToEnd() }
   let busy, sug
   const ask = async q => {
     q = q.trim()
@@ -231,7 +241,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
       wait.remove()
       say('desk', problem(e), 'err')
       text.textContent = q
-      if (root.activeElement === text) { const at = getSelection(); at.selectAllChildren(text); at.collapseToEnd() }
+      if (root.activeElement === text) toEnd()
     }
     busy = go.disabled = false
   }
@@ -245,6 +255,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
 
   let begun
   const show = on => {
+    drop()
     box.className = on ? 'on' : ''
     hold()
     fit()
@@ -268,7 +279,17 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     // On a touch screen the keyboard waits until someone wants to type.
     touch.matches ? close.focus({ preventScroll: true }) : text.focus()
   }
-  open.addEventListener('click', () => { show(true); track('Opened the front desk') })
+  const enter = from => { show(true); track('Opened the front desk', { from }) }
+  open.addEventListener('click', () => enter('button'))
+  // A link to #ask, in a footer or beside a price, opens the chat. Where the
+  // chat is hidden it stays a link: /#ask opens it on the home page.
+  d.addEventListener('click', e => {
+    const a = e.target.closest?.('a[href*="#ask"]')
+    if (!a || a.hash !== '#ask' || a.origin !== location.origin || host.hidden || e.metaKey || e.ctrlKey || e.shiftKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (!box.classList.contains('on')) enter('link')
+  }, true)
   close.addEventListener('click', () => show(false))
   root.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); show(false) } })
 
@@ -305,6 +326,57 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     if (box.classList.contains('on')) return
     const field = /^(INPUT|TEXTAREA|SELECT)$/.test(d.activeElement?.tagName)
     box.classList.toggle('away', small.matches && touch.matches && (down || field || covers()))
+    if (bubble.classList.contains('up') && over()) drop()
+  }
+
+  // Once per visitor, after a while on a page, a bubble by the button asks a
+  // question people have, so they learn that the chat is there. It waits
+  // while someone types, for a dialog, and for room that covers no button or
+  // field; it stays away from checkouts. In a test half the visitors don't
+  // get it, and are noted at the same moment as those who do.
+  const bubble = el('div', { className: 'bubble', role: 'group', ariaLabel: 'A question you can ask' })
+  const seen = 'tiffin-desk-bubble'
+  const drop = () => { bubble.classList.remove('up'); clearTimeout(gone) }
+  const over = () => {
+    const r = bubble.getBoundingClientRect()
+    if (r.left < 0 || r.top < 0) return true
+    for (let x = r.left + 4; x < r.right; x += 24) for (let y = r.top + 4; y < r.bottom; y += 14) {
+      const n = d.elementsFromPoint(x, y).find(n => n !== host), a = n?.closest('a[href]')
+      // A link in a text may lie under it; one that is a button or a menu may not.
+      if (n?.closest('button,input,select,textarea,summary,[role=button],[contenteditable],iframe') || a && getComputedStyle(a).display !== 'inline') return true
+    }
+    return false
+  }
+  let gone, tries = 0
+  const offerBubble = () => {
+    try { if (localStorage.getItem(seen)) return } catch { return }
+    if (begun || state.log.length || tries++ > 90) return
+    const wait = () => setTimeout(offerBubble, 2000)
+    if (d.hidden || host.hidden || /(^|\/)(checkout|cart|pay|payment|buy|order|thanks?|thank-you|success|login|sign-?in|sign-?up|account)(\/|$)/i.test(location.pathname)
+      || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(d.activeElement?.tagName) || d.activeElement?.isContentEditable
+      || box.classList.contains('away') || d.querySelector('dialog[open],[aria-modal=true]')) return wait()
+    bubble.classList.add('try')
+    const no = over()
+    bubble.classList.remove('try')
+    if (no) return wait()
+    try { localStorage.setItem(seen, '1') } catch { return }
+    if (c.bubbleTest && Math.random() < .5) return track('Chat bubble held back')
+    bubble.classList.add('up')
+    track('Chat bubble shown')
+    gone = setTimeout(drop, 15000)
+  }
+  if (c.bubble) {
+    const q = el('button', { type: 'button', textContent: c.bubble })
+    const no = el('button', { className: 'x', type: 'button', ariaLabel: 'Dismiss' }, icon('M6 6l12 12M18 6L6 18'))
+    // The question is ready to send, or to change.
+    q.addEventListener('click', () => { enter('bubble'); text.textContent = c.bubble; if (!touch.matches) toEnd() })
+    no.addEventListener('click', () => { drop(); track('Chat bubble dismissed') })
+    // Someone reading it, or on it with the keyboard, keeps it.
+    bubble.addEventListener('pointerenter', () => clearTimeout(gone))
+    bubble.addEventListener('focusin', () => clearTimeout(gone))
+    bubble.append(q, no)
+    box.prepend(bubble)
+    setTimeout(offerBubble, 8000)
   }
   const scrolled = () => {
     if (Math.abs(scrollY - last) < 12) return
@@ -330,5 +402,6 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   }
   addEventListener('popstate', place)
   d.body.append(host)
-  if (state.open && !small.matches) show(true)
+  if (location.hash === '#ask' && !host.hidden) enter('link')
+  else if (state.open && !small.matches) show(true)
 })()

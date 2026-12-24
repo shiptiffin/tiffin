@@ -9942,6 +9942,10 @@ export interface components {
             topics: components["schemas"]["DeskTopic"][] | null;
         };
         DeskChange: {
+            /** @description A question shown once to each visitor in a bubble by the button; empty for none */
+            bubble?: string;
+            /** @description Show the bubble to half the visitors only; both halves are in the events, as Chat bubble shown and Chat bubble held back */
+            bubbleTest?: boolean;
             /** @description #rrggbb, or empty for the page's theme-color */
             color?: string;
             /** @description Put the button on the project's pages, or take it off */
@@ -10066,6 +10070,10 @@ export interface components {
             to: string;
         };
         DeskSettings: {
+            /** @description A question shown once to each visitor in a small bubble by the button, so they learn the chat is there. Empty: no bubble. */
+            bubble?: string;
+            /** @description Only half the visitors get the bubble, to see whether it helps */
+            bubbleTest?: boolean;
             /** @description Button color, #rrggbb. Default: the page's theme-color. */
             color?: string;
             /** @description The chat button is on the project's pages */

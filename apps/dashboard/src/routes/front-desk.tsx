@@ -262,6 +262,8 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
   const [name, setName] = useState(s.name ?? "");
   const [greeting, setGreeting] = useState(s.greeting ?? "");
   const [suggestions, setSuggestions] = useState((s.suggestions ?? []).join("\n"));
+  const [bubble, setBubble] = useState(s.bubble ?? "");
+  const [bubbleTest, setBubbleTest] = useState(s.bubbleTest ?? false);
   const [replyTo, setReplyTo] = useState(s.replyTo ?? "");
   const [notes, setNotes] = useState(s.notes ?? "");
   const [hide, setHide] = useState((s.hide ?? []).join("\n"));
@@ -271,7 +273,7 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
       className="space-y-4 border-t border-rule pt-4"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ name, greeting, notes, replyTo, suggestions: lines(suggestions).slice(0, 4), hide: lines(hide), only: lines(only) });
+        onSave({ name, greeting, bubble, bubbleTest, notes, replyTo, suggestions: lines(suggestions).slice(0, 4), hide: lines(hide), only: lines(only) });
       }}
     >
       <fieldset disabled={!editable} className="space-y-4">
@@ -286,6 +288,14 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
         <label className="block">
           <span className="text-sm text-ink-2">Questions to offer, one a line (up to four)</span>
           <textarea value={suggestions} rows={3} onChange={(e) => setSuggestions(e.target.value)} className={area} />
+        </label>
+        <label className="block">
+          <span className="text-sm text-ink-2">Question in a bubble by the button, once per visitor (empty: no bubble)</span>
+          <Input value={bubble} maxLength={90} onChange={(e) => setBubble(e.target.value)} placeholder="Do you ship abroad?" className="mt-1" />
+        </label>
+        <label className="flex items-center gap-2 text-sm text-ink-2">
+          <input type="checkbox" checked={bubbleTest} onChange={(e) => setBubbleTest(e.target.checked)} />
+          Show the bubble to half of visitors, to see whether it helps
         </label>
         <label className="block">
           <span className="text-sm text-ink-2">What it should know beyond your pages. Visitors can read it, so no secrets.</span>

@@ -196,7 +196,8 @@ func TestVisitorConversation(t *testing.T) {
 	if _, err := f.m.learn(t.Context(), "crisp"); err != nil {
 		t.Fatal(err)
 	}
-	c, d := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true, "notes": "Refunds within 30 days.", "hide": []string{"/app/*"}, "only": []string{"/", "/pricing"}})
+	c, d := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true, "notes": "Refunds within 30 days.", "hide": []string{"/app/*"}, "only": []string{"/", "/pricing"},
+		"bubble": " Can I cancel? ", "bubbleTest": true})
 	if c != 200 || d["live"] != true {
 		t.Fatalf("set: %d %v", c, d)
 	}
@@ -206,7 +207,7 @@ func TestVisitorConversation(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	f.m.handler().ServeHTTP(w, httptest.NewRequest("GET", home+scriptPath, nil))
-	if js := w.Body.String(); !strings.Contains(js, `"name":"Crisp Hours help"`) || !strings.Contains(js, `"hide":["/app/*"],"only":["/","/pricing"]`) || strings.Contains(js, "Refunds") {
+	if js := w.Body.String(); !strings.Contains(js, `"name":"Crisp Hours help"`) || !strings.Contains(js, `"hide":["/app/*"],"only":["/","/pricing"]`) || !strings.Contains(js, `"bubble":"Can I cancel?","bubbleTest":true`) || strings.Contains(js, "Refunds") {
 		t.Fatalf("script: %.300s", js)
 	}
 
