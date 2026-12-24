@@ -103,14 +103,15 @@ export function PageHeader({
 }
 
 /** Link tabs under a page header. */
-export function Tabs({ items }: { items: Array<{ to: string; params?: Record<string, string>; label: string; exact?: boolean; count?: number }> }) {
+export function Tabs({ items, label = "Sections" }: { label?: string; items: Array<{ to: string; params?: Record<string, string>; /** What of the address to keep (none by default). */ search?: (prev: Record<string, unknown>) => Record<string, unknown>; label: string; exact?: boolean; count?: number }> }) {
   return (
-    <nav className="mt-7 -mb-px flex gap-1 overflow-x-auto border-b border-rule [scrollbar-width:none]" aria-label="Sections">
+    <nav className="mt-7 -mb-px flex gap-1 overflow-x-auto border-b border-rule [scrollbar-width:none]" aria-label={label}>
       {items.map((t) => (
         <Link
           key={t.to}
           to={t.to as "/"}
           params={t.params as never}
+          search={t.search as never}
           activeOptions={{ exact: !!t.exact, includeSearch: false }}
           className="relative flex h-10 shrink-0 items-center gap-2 px-3 text-[0.875rem] text-ink-3 transition-colors first:pl-0 first:after:left-0 hover:text-ink data-[status=active]:font-[550] data-[status=active]:text-ink after:absolute after:inset-x-2 after:-bottom-px after:h-[2px] after:rounded-full after:bg-transparent data-[status=active]:after:bg-ink"
         >

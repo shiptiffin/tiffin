@@ -194,7 +194,7 @@ test("Usage lists every project's footprint, sorts, and links in", async ({ page
   await top.getByRole("button", { name: /^notes/ }).click();
   await expect(top.getByText("Database", { exact: true })).toBeVisible();
   await top.getByRole("link", { name: "notes’s resources and limits" }).click();
-  await expect(page).toHaveURL(/\/projects\/notes\/usage$/);
+  await expect(page).toHaveURL(/\/projects\/notes\/monitoring\/resources$/);
 });
 
 test("Connect shows the env, the tunnel and what's not open yet", async ({ page }) => {

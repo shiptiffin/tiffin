@@ -141,7 +141,7 @@ var ErrAttributionByKey = fmt.Errorf("%w: an API key can't turn on marketing att
 type attributionByKey string
 
 func (e attributionByKey) Error() string {
-	return "an API key can't turn on " + string(e) + ": it links visits to people and your privacy policy has to say so, so a person turns it on in the dashboard (Analytics › Attribution), or with the owner token"
+	return "an API key can't turn on " + string(e) + ": it links visits to people and your privacy policy has to say so, so a person turns it on in the dashboard (Settings › Tracking & privacy), or with the owner token"
 }
 func (e attributionByKey) Is(target error) bool {
 	return target == ErrAttributionByKey || target == ErrForbidden

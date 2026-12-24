@@ -13,8 +13,9 @@ import { Group, StateLine } from "@/components/health-kit";
 import { goalWords, OUTCOME, OutcomeBar, OutcomeKey, type Outcomes } from "@/components/journey-kit";
 import { cameFrom, VisitPanel, whoWords } from "@/components/journey-visit";
 import { ShowMore } from "@/components/more";
-import { Crumbs, NotOnBox, Page, PageHeader, Skeleton } from "@/components/page";
+import { NotOnBox, Page, Skeleton } from "@/components/page";
 import { ProblemNote } from "@/components/problem";
+import { SectionHeader } from "@/components/section-header";
 import { Segmented } from "@/components/segmented";
 import { Select } from "@/components/ui/choice";
 import { cn } from "@/lib/cn";
@@ -51,9 +52,9 @@ export function JourneysPage({ project, search }: { project: string; search: Jou
   return (
     <div className={cn(search.visit && "xl:pr-[29rem]")}>
       <Page wide>
-        <PageHeader
-          eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params: { project } }, { label: "Analytics", to: "/projects/$project/analytics", params: { project } }]} />}
-          title="Journeys"
+        <SectionHeader
+          project={project}
+          section="analytics"
           actions={<Segmented label="Period" value={period} options={PERIOD_OPTIONS} onChange={(v) => go({ period: v === "7d" ? undefined : v, visit: undefined })} />}
         />
         {paths.isPending && <Skeleton className="mt-6 h-40" />}

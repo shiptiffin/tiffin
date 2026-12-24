@@ -97,7 +97,7 @@ A bot counts when its name and network match the provider’s published list.
 Other claims are counted separately as unverified. Requests, distinct pages,
 errors and unverified claims use the same seven UTC dates including today.
 The box also reports the last visit and the last 10 errors with their address,
-path and status (`errorPaths`). Analytics › Search keeps daily counts for 16 months.
+path and status (`errorPaths`). Search keeps daily counts for 16 months.
 
 If you want search visibility while asking training crawlers to stay away,
 use separate rules in your app’s `robots.txt` for the training agents. Those
@@ -181,7 +181,7 @@ their history carry on, and the key can be deleted in Google Cloud.
 
 ## In the dashboard and for agents
 
-**Analytics › Search** in each project shows it for any days you choose, beside the
+**Search** in each project shows it for any days you choose, beside the
 project's other analytics:
 
 - **Searches**: Google's clicks, impressions, click rate and average position, each

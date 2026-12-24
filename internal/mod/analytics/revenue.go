@@ -306,7 +306,7 @@ func (m *Module) serverRevenue(w http.ResponseWriter, r *http.Request) {
 	}
 	if !m.Settings(ctx, project).Attribution {
 		reply(w, http.StatusConflict, map[string]string{"error": "revenue needs marketing attribution, which is off for project " + project +
-			": a person turns it on in the dashboard (the project's Analytics page, Attribution)"})
+			": a person turns it on in the dashboard (the project's Settings, Tracking & privacy)"})
 		return
 	}
 	if _, ok := m.stripeConn(ctx, project); ok {

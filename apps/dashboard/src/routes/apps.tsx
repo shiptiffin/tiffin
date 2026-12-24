@@ -580,7 +580,7 @@ export function Scale({
         ) : (
           <>
             {count(copies, "copy", "copies")}, sharing what {project} may use.{" "}
-            <Link to="/projects/$project/usage" params={{ project }} className="text-ink underline decoration-rule-3 underline-offset-4">
+            <Link to="/projects/$project/monitoring/resources" params={{ project }} className="text-ink underline decoration-rule-3 underline-offset-4">
               Usage
             </Link>
           </>

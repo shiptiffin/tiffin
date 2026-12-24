@@ -23,7 +23,7 @@ export function ReadOnlyBanner({ project, className }: { project: string; classN
       {h.message && <p className="mt-1 text-sm text-ink-2">{h.message}</p>}
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
         {h.reason === "limit" ? (
-          <Link to="/projects/$project/usage" params={{ project }} hash="storage" className={link}>
+          <Link to="/projects/$project/monitoring/resources" params={{ project }} hash="storage" className={link}>
             Raise its storage limit
           </Link>
         ) : (

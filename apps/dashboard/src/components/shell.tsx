@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Activity as ActivityIcon, ArchiveRestore, ArrowLeft, BarChart3, ChevronsUpDown, Gauge, Globe, HeartPulse, KeyRound, LayoutGrid, Menu as MenuIcon, MessageCircle, Search, Settings as SettingsIcon } from "lucide-react";
+import { Activity as ActivityIcon, ArchiveRestore, ArrowLeft, BarChart3, Braces, ChevronsUpDown, CircleDollarSign, Gauge, Globe, HeartPulse, House, KeyRound, LayoutGrid, Menu as MenuIcon, MessageCircle, Rocket, Search, Settings as SettingsIcon, TextSearch } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { notOnBox } from "@/api/client";
 import { mq } from "@/api/modules";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/cn";
 import { setNavigator, useConfirmRequest } from "@/lib/staged";
 import { rememberProject } from "@/lib/recent";
 import { PART_PAGE, partsOf, type Part, type ProjectPage } from "@/lib/sections";
+import { SERVICES, useServices, type Service } from "@/lib/services";
 import { listen, useShortcut } from "@/lib/shortcuts";
 import { passkeyWords, webauthnSupported } from "@/lib/webauthn";
 import { aq } from "@/api/access";
@@ -17,7 +18,8 @@ import { useMe } from "@/lib/me";
 import { noWayBack } from "@/lib/recovery";
 import { useFavicon } from "./favicon";
 import { Logo } from "./logo";
-import { rememberClick, WhoTrigger } from "./shell-triggers";
+import { SERVICE_ICON } from "./service-icons";
+import { AddServiceTrigger, rememberClick, WhoTrigger } from "./shell-triggers";
 import { Toaster } from "./toast";
 import { ProjectIcon } from "@/components/project-icon";
 
@@ -25,6 +27,7 @@ import { ProjectIcon } from "@/components/project-icon";
 // confirm dialog bring Radix and cmdk with them. They load after the first
 // paint (or when first needed), so the shell itself stays small.
 const LazyWhoMenu = lazy(() => import("./shell-menus").then((m) => ({ default: m.WhoMenu })));
+const LazyAddService = lazy(() => import("./shell-menus").then((m) => ({ default: m.AddServiceMenu })));
 const LazyNavSheet = lazy(() => import("./shell-menus").then((m) => ({ default: m.NavSheet })));
 const LazySwitcher = lazy(() => import("./shell-switcher").then((m) => ({ default: m.SwitcherPopover })));
 const LazyPalette = lazy(() => import("./palette").then((m) => ({ default: m.CommandPalette })));
@@ -172,8 +175,9 @@ function useGoKeys(project: string | undefined, openPalette: (search: string) =>
   useShortcut("g f", "Files", part("storage", "files"), "Go to");
   useShortcut("g j", "Jobs", part("jobs", "jobs"), "Go to");
   useShortcut("g w", "Webhooks", go("/projects/$project/webhooks", () => void navigate({ to: "/settings/webhooks" })), "Go to");
-  useShortcut("g l", "Logs", go("/projects/$project/logs", () => void navigate({ to: "/logs", search: {} })), "Go to");
-  useShortcut("g u", "Observability", go("/projects/$project/observability", () => void navigate({ to: "/usage" })), "Go to");
+  useShortcut("g l", "Logs", go("/projects/$project/monitoring/logs", () => void navigate({ to: "/logs", search: {} })), "Go to");
+  useShortcut("g m", "Monitoring", go("/projects/$project/monitoring", () => void navigate({ to: "/status" })), "Go to");
+  useShortcut("g a", "Analytics", go("/projects/$project/analytics", () => void navigate({ to: "/analytics" })), "Go to");
   useShortcut("g h", "Activity", go("/projects/$project/history", () => void navigate({ to: "/ledger", search: {} })), "Go to");
   useShortcut("g s", "Settings", go("/projects/$project/settings", () => void navigate({ to: "/settings" })), "Go to");
 }
@@ -339,46 +343,64 @@ function Sidebar({ onSearch, switcher }: { onSearch: () => void; switcher?: Reac
 }
 
 /**
- * A project's sections, the way a hosting dashboard reads: what's running
- * (Overview, Deployments, Logs), how it's doing (Analytics, Observability),
- * how it's reached and configured (Domains, Environment Variables), then its
- * services, then History and Settings. Database, KV, Files, Email, Analytics
- * and Jobs are always there; Auth's page offers to add it. A project with no
- * apps shows only what works without one: Overview, Database, KV, Files and
- * Jobs (schedules and queues can call any address), Activity and Settings.
+ * A project's sections, in the order they are needed: Overview (does
+ * anything need me?), then Grow (who comes, from where, and what they buy),
+ * Run (what's live and how it's doing), the services it uses with the rest
+ * behind Add, and its Activity and Settings. A project with no apps shows
+ * only what works without one: Overview, Database, KV, Files, Jobs
+ * (schedules and queues can call any address) and Webhooks.
  */
 function ProjectNav({ project, path }: { project: string; path: string }) {
   const p = useQuery(q.project(project));
   const noApps = !!p.data && !partsOf(p.data).has("apps");
+  const { inUse, ready } = useServices(project);
   const params = { project };
   const base = `/projects/${project}`;
-  const at = (s: string) => path === `${base}/${s}` || path.startsWith(`${base}/${s}/`);
-  const item = (part: Part, active?: boolean, label = PART_PAGE[part].label) => <NavItem to={PART_PAGE[part].to} params={params} label={label} active={active} />;
+  const at = (...tails: string[]) => tails.some((s) => path === `${base}/${s}` || path.startsWith(`${base}/${s}/`));
+  const open: Record<Service, boolean> = {
+    postgres: at("data") && !at("data/kv"),
+    valkey: at("data/kv"),
+    storage: at("storage"),
+    email: at("email"),
+    auth: at("users", "orgs"),
+    jobs: at("jobs"),
+    webhooks: at("webhooks"),
+  };
+  const services = SERVICES.filter((s) => !(noApps && s.app));
+  const more = services.filter((s) => !inUse.has(s.id) && !open[s.id]).map((s) => s.id);
+  const icon = "size-4 shrink-0 text-ink-3";
   return (
     <>
-      <NavItem to="/projects/$project" params={params} exact label="Overview" aside={<Failing project={project} />} />
+      <NavItem to="/projects/$project" params={params} exact label="Overview" lead={<House className={icon} />} aside={<Failing project={project} />} />
       {!noApps && (
         <>
-          <NavItem to="/projects/$project/deployments" params={params} label="Deployments" active={at("deployments") || at("apps")} />
-          <NavItem to="/projects/$project/logs" params={params} label="Logs" />
-          {item("analytics")}
-          <NavItem to="/projects/$project/observability" params={params} label="Observability" active={at("observability") || at("usage")} />
-          <NavItem to="/projects/$project/domains" params={params} label="Domains" />
-          <NavItem to="/projects/$project/env" params={params} label="Environment Variables" active={at("env") || at("secrets")} />
-          <NavHeading>Services</NavHeading>
+          <NavHeading>Grow</NavHeading>
+          <NavItem to="/projects/$project/analytics" params={params} label="Analytics" lead={<BarChart3 className={icon} />} />
+          <NavItem to="/projects/$project/search" params={params} label="Search" lead={<TextSearch className={icon} />} />
+          <NavItem to="/projects/$project/revenue" params={params} label="Revenue" lead={<CircleDollarSign className={icon} />} />
+          <NavItem to="/projects/$project/front-desk" params={params} label="Front Desk" lead={<MessageCircle className={icon} />} aside={<Waiting project={project} />} />
+          <NavHeading>Run</NavHeading>
+          <NavItem to="/projects/$project/deployments" params={params} label="Deployments" active={at("deployments", "apps")} lead={<Rocket className={icon} />} />
+          <NavItem to="/projects/$project/monitoring" params={params} label="Monitoring" lead={<HeartPulse className={icon} />} />
+          <NavItem to="/projects/$project/domains" params={params} label="Domains" lead={<Globe className={icon} />} />
+          <NavItem to="/projects/$project/env" params={params} label="Environment variables" active={at("env", "secrets")} lead={<Braces className={icon} />} />
         </>
       )}
-      {item("postgres", at("data") && !at("data/kv"))}
-      {item("valkey")}
-      {item("storage")}
-      {!noApps && item("email")}
-      {!noApps && item("auth", at("users") || at("orgs"))}
-      {item("jobs", at("queues") || at("workflows") || at("jobs") || at("schedules"))}
-      <NavItem to="/projects/$project/webhooks" params={params} label="Webhooks" active={at("webhooks")} />
-      {!noApps && <NavItem to="/projects/$project/front-desk" params={params} label="Front Desk" active={at("front-desk")} aside={<Waiting project={project} />} />}
+      <NavHeading>Services</NavHeading>
+      {services
+        .filter((s) => inUse.has(s.id) || open[s.id])
+        .map((s) => {
+          const Icon = SERVICE_ICON[s.id];
+          return <NavItem key={s.id} to={s.to} params={params} label={s.label} active={open[s.id]} lead={<Icon className={icon} />} />;
+        })}
+      {ready && more.length > 0 && (
+        <Suspense fallback={<AddServiceTrigger onClick={rememberClick("add")} />}>
+          <LazyAddService project={project} services={more} />
+        </Suspense>
+      )}
       <div className="my-2 h-px bg-rule" aria-hidden />
-      <NavItem to="/projects/$project/history" params={params} label="Activity" />
-      <NavItem to="/projects/$project/settings" params={params} label="Settings" active={at("settings")} />
+      <NavItem to="/projects/$project/history" params={params} label="Activity" lead={<ActivityIcon className={icon} />} />
+      <NavItem to="/projects/$project/settings" params={params} label="Settings" lead={<SettingsIcon className={icon} />} />
     </>
   );
 }
@@ -414,7 +436,7 @@ function NavItem({
       activeOptions={{ exact: !!exact, includeSearch: false }}
       data-force={active ? "" : undefined}
       className={cn(
-        "group relative flex items-center gap-2 rounded-[7px] text-ink-2 transition-colors duration-[var(--dur-state)] hover:bg-paper-hover hover:text-ink lg:hover:bg-side-hover",
+        "group relative flex items-center gap-2.5 rounded-[7px] text-ink-2 transition-colors duration-[var(--dur-state)] hover:bg-paper-hover hover:text-ink lg:hover:bg-side-hover",
         sub ? "h-7 pr-2 pl-[26px] text-[0.8125rem]" : "h-[30px] px-2.5 text-[0.875rem]",
         active === false ? "" : "data-[status=active]:bg-paper-select data-[status=active]:text-ink lg:data-[status=active]:bg-side-select",
         "data-[force]:bg-paper-select data-[force]:text-ink lg:data-[force]:bg-side-select",

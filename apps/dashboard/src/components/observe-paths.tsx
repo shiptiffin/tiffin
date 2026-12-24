@@ -97,7 +97,7 @@ function PathLine({ r, project, range, cols, max }: { r: PathRow; project: strin
   return (
     <li>
       <Link
-        to="/projects/$project/logs"
+        to="/projects/$project/monitoring/logs"
         params={{ project }}
         search={{ q: query, since: range }}
         className={cn("group relative -mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 rounded-[6px] px-2 py-2.5 text-[0.875rem] transition-colors duration-[var(--dur-state)] hover:bg-paper-hover", cols)}

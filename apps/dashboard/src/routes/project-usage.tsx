@@ -1,5 +1,4 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Navigate } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { request, type ManifestApp } from "@/api/client";
@@ -26,15 +25,6 @@ import { boxDiskQuery } from "@/lib/footprint";
 import { boxSettingsQuery, cpuWords, memWords, missing, shareMeans, useBoxShares, usageQuery, type ProjectResources, type ProjectUsage } from "@/lib/usage";
 
 const MB = 1048576;
-
-/**
- * The old address of a project's usage: it lives on the Observability page's
- * Resources tab now. Keeps a #storage link (the read-only banner's) working.
- */
-export function ProjectUsagePage({ project }: { project: string }) {
-  const hash = typeof window !== "undefined" ? window.location.hash.replace(/^#/, "") : "";
-  return <Navigate to="/projects/$project/observability" params={{ project }} search={{ tab: "resources" } as never} hash={hash || undefined} replace />;
-}
 
 /**
  * Resources: how much of the box this project takes (memory, CPU, disk; its

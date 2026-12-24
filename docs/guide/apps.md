@@ -1149,7 +1149,7 @@ repository finds them by `fastapi` (or Flask, Django...) in `pyproject.toml`,
 - **Traces.** FastAPI (0.142 and later) exports OpenTelemetry traces, metrics and logs by
   itself when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and the box sets it. With
   `fastapi[opentelemetry]` (or `fastapi[standard]`) installed, each request is a trace in
-  Observability, under the edge's request ID. Without it, FastAPI prints one line at start
+  Monitoring, under the edge's request ID. Without it, FastAPI prints one line at start
   saying so and carries on; `FastAPI(telemetry={"auto_configure": False})` turns it off.
 - **Services** are env vars, so Python libraries take them as they are:
   - `DATABASE_URL` is a `postgresql://` URL through the pooler (PgBouncer in transaction

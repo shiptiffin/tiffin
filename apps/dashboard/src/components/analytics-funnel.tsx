@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowUp, ChevronRight, Plus, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState } from "react";
 import { mod2, type AnalyticsCount, type AnalyticsFunnel, type AnalyticsQuery } from "@/api/modules";
 import { CodeBox, Panel } from "@/components/analytics-kit";
 import { Skeleton } from "@/components/page";
@@ -37,7 +37,7 @@ export function PrimaryFunnel({ project, search, report }: { project: string; se
         <p className="text-[0.75rem]">Primary funnel</p>
         <h2 id="primary-funnel" className="truncate text-[0.9375rem] font-[550] text-ink">{report.name || "Visit completion"}</h2>
       </div>
-      <Link to="/projects/$project/analytics" params={{ project }} search={{ ...search, funnel }} hash="events"
+      <Link to="/projects/$project/analytics/funnels" params={{ project }} search={{ ...search, after: undefined, events: undefined }}
         className="inline-flex min-h-8 items-center gap-1 font-[550] text-ink-2 hover:text-ink lg:order-last">
         View steps <ChevronRight aria-hidden className="size-3.5" />
       </Link>
@@ -63,30 +63,26 @@ function Config({ name, steps }: { name?: string; steps: string[] }) {
   const snippet = `funnel: {\n  name: ${JSON.stringify(name || "Primary funnel")},\n  steps: [\n${steps.map((s) => "    " + JSON.stringify(s) + ",").join("\n")}\n  ],\n},`;
   return (
     <details className="mt-4 border-t border-rule pt-3 text-[0.8125rem]">
-      <summary className="cursor-pointer font-[550] text-ink-2 hover:text-ink">Use this funnel on Overview</summary>
-      <p className="mt-2 text-ink-3">In <code>tiffin.config.ts</code>, add or replace only the <code>funnel</code> key under <code>services.analytics</code>. Keep attribution and other settings in place. Apply the project to display it here.</p>
+      <summary className="cursor-pointer font-[550] text-ink-2 hover:text-ink">Make this the primary funnel</summary>
+      <p className="mt-2 text-ink-3">In <code>tiffin.config.ts</code>, add or replace only the <code>funnel</code> key under <code>services.analytics</code>. Keep attribution and other settings in place. Apply the project, and it opens here first and shows on Traffic.</p>
       <CodeBox className="mt-3" name="funnel" code={snippet} />
     </details>
   );
 }
 
-export function EventsPanel({ children, ...props }: Props & { children: ReactNode }) {
-  const { funnel, onFunnel } = props;
-  const [last, setLast] = useState<string>();
-  useEffect(() => {
-    // A cold Overview load can finish after the router has tried the anchor.
-    if (window.location.hash !== "#events") return;
-    const panel = document.getElementById("events")?.closest("section");
-    panel?.scrollIntoView({ block: "center" });
-    panel?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
-  }, [funnel]);
+/** The funnel in view: the one in the address, else the project's primary funnel, else an empty editor. */
+export function FunnelPanel(props: Props) {
+  const primary = stepsOf(props.primary);
+  const steps = props.funnel === "build" ? "" : (props.funnel ?? primary ?? "");
+  const own = !!props.funnel && props.funnel !== primary;
   return (
-    <Panel id="events" title="Events" tabs={["Events", "Funnel"]} tab={funnel ? 1 : 0}
-      onTab={(tab) => {
-        if (funnel) setLast(funnel);
-        onFunnel(tab ? last || stepsOf(props.primary) || "build" : undefined);
-      }}>
-      {funnel ? <Funnel key={funnel} {...props} steps={funnel === "build" ? "" : funnel} /> : children}
+    <Panel id="funnel" title={!steps ? "New funnel" : own ? "Funnel" : props.primary?.name || "Primary funnel"}
+      right={primary && own ? (
+        <button type="button" className="text-ink-2 underline-offset-4 hover:text-ink hover:underline" onClick={() => props.onFunnel(undefined)}>
+          Back to {props.primary?.name || "the primary funnel"}
+        </button>
+      ) : undefined}>
+      <Funnel key={steps || "build"} {...props} steps={steps} />
     </Panel>
   );
 }

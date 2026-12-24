@@ -545,7 +545,7 @@ func (m *Module) matchAgain(ctx context.Context, project string) (MatchResult, e
 func (m *Module) attributionOn(ctx context.Context, project string) error {
 	if !m.Settings(ctx, project).Attribution {
 		p := api.NewProblem(409, "precondition", "revenue needs marketing attribution, which is off for project "+project)
-		p.Hint = "a person turns it on in the dashboard (the project's Analytics page, Attribution); then connect Stripe or call revenue()"
+		p.Hint = "a person turns it on in the dashboard (the project's Settings, Tracking & privacy); then connect Stripe or call revenue()"
 		return p
 	}
 	return nil

@@ -13,7 +13,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/tokens"
 )
 
-// The report behind Analytics › Search: for any days, how the project's
+// The report behind the Search pages: for any days, how the project's
 // findable addresses stand (IndexNow, Google), what people searched to find
 // them (Google's numbers, from the history store) and which search engines
 // and AI companies read their pages (the crawler log).

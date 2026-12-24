@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { isProblem } from "@/api/client";
@@ -23,7 +24,8 @@ import { relative } from "@/lib/time";
 import type { AnalyticsSearch } from "@/routes/analytics-search";
 
 /**
- * Revenue: which sources bring paying customers (Analytics › Revenue).
+ * Revenue: what the project sells (Sales) and which sources bring paying
+ * customers (Where they came from).
  *
  * Needs marketing attribution on. Not connected: three steps, a Stripe hook
  * (the hooks module brings the project's Stripe events), its source's
@@ -45,18 +47,20 @@ const dayFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short"
 const dateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" });
 const link = "font-[550] text-ink underline decoration-rule-3 underline-offset-4 hover:decoration-ink";
 
+export type RevenuePart = "sales" | "sources";
+
 export function RevenueView({
   project,
   attribution,
   search,
   go,
-  onAttribution,
+  part,
 }: {
   project: string;
   attribution: Attribution | undefined;
   search: AnalyticsSearch;
   go: (patch: Partial<AnalyticsSearch>, replace?: boolean) => void;
-  onAttribution: () => void;
+  part: RevenuePart;
 }) {
   const on = !!attribution?.on;
   const st = useQuery({
@@ -89,8 +93,10 @@ export function RevenueView({
       <div className="mt-8 max-w-[44rem]">
         <p className="state-sentence text-ink">Revenue needs marketing attribution.</p>
         <p className="mt-2 text-[0.9375rem] text-ink-2">It links each payment to the account that paid and to the source that brought it, so it has to be on first.</p>
-        <Button variant="primary" size="lg" className="mt-5" onClick={onAttribution}>
-          Go to Attribution
+        <Button asChild variant="primary" size="lg" className="mt-5">
+          <Link to="/projects/$project/settings" params={{ project }} hash="tracking">
+            Turn it on in Settings
+          </Link>
         </Button>
       </div>
     );
@@ -113,17 +119,19 @@ export function RevenueView({
               compare={compare}
               onPeriod={(v) => go({ period: v, from: undefined, to: undefined })}
               onDays={(from, to) => go({ from, to, period: undefined })}
-              onCompare={(c) => go({ compare: c ? undefined : "off" }, true)}
+              onCompare={part === "sales" ? (c) => go({ compare: c ? undefined : "off" }, true) : undefined}
             />
-            <Segmented
-              label="Credit revenue to"
-              value={touch}
-              onChange={(t) => go({ touch: t === "first" ? "first" : undefined }, true)}
-              options={[
-                { value: "last", label: "Last touch", name: "Last touch: the visit the payment was made in" },
-                { value: "first", label: "First touch", name: "First touch: where the customer first came from" },
-              ]}
-            />
+            {part === "sources" && (
+              <Segmented
+                label="Credit revenue to"
+                value={touch}
+                onChange={(t) => go({ touch: t === "first" ? "first" : undefined }, true)}
+                options={[
+                  { value: "last", label: "Last touch", name: "Last touch: the visit the payment was made in" },
+                  { value: "first", label: "First touch", name: "First touch: where the customer first came from" },
+                ]}
+              />
+            )}
             <span className="ml-auto flex items-center gap-2 text-[0.8125rem] text-ink-3">
               {s.connected ? (
                 <>
@@ -136,17 +144,17 @@ export function RevenueView({
             </span>
           </div>
           {s.connected && <Health project={project} s={s} />}
-          {s.connected && <Counts project={project} />}
+          {s.connected && part === "sales" && <Counts project={project} />}
           {r.isError ? (
             <ProblemNote className="mt-5 max-w-[46rem]" error={r.error} title="Couldn’t load revenue" />
           ) : !r.data ? (
             <Loading />
           ) : (
             <div className={cn("transition-opacity duration-200", r.isPlaceholderData && "opacity-60")} aria-busy={r.isFetching}>
-              <Report project={project} d={r.data} per={per} compare={compare} />
+              {part === "sales" ? <Sales d={r.data} per={per} compare={compare} /> : <Sources project={project} d={r.data} />}
             </div>
           )}
-          {s.connected && <Connection project={project} s={s} />}
+          {s.connected && part === "sales" && <Connection project={project} s={s} />}
         </>
       )}
     </div>
@@ -536,7 +544,8 @@ function summary(d: StripeProducts) {
 
 type Metric = "revenue" | "payments" | "newCustomers";
 
-function Report({ project, d, per, compare }: { project: string; d: RevenueReport; per: Per; compare: boolean }) {
+/** Six numbers against the days before, and revenue over time. */
+function Sales({ d, per, compare }: { d: RevenueReport; per: Per; compare: boolean }) {
   const cur = d.currency;
   const t = d.totals;
   const p = d.previous;
@@ -581,8 +590,30 @@ function Report({ project, d, per, compare }: { project: string; d: RevenueRepor
         </dl>
         <RevenueChart d={d} />
       </section>
+      <OtherMoney d={d} />
+    </>
+  );
+}
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+/** Money in other currencies, which the sums leave out. */
+function OtherMoney({ d }: { d: RevenueReport }) {
+  if (!d.otherCurrencies?.length && !d.mrrOtherCurrencies?.length) return null;
+  return (
+    <p className="mt-4 text-[0.8125rem] text-ink-3">
+      Left out of these sums:{" "}
+      {[...(d.otherCurrencies ?? []).map((o) => `${money(o.amount, o.currency)} in ${o.currency.toUpperCase()}`), ...(d.mrrOtherCurrencies ?? []).map((o) => `${money(o.amount, o.currency)} a month of subscriptions in ${o.currency.toUpperCase()}`)].join(", ")}
+      .
+    </p>
+  );
+}
+
+/** Revenue by source, campaign, landing page and country, and the payments not credited yet. */
+function Sources({ project, d }: { project: string; d: RevenueReport }) {
+  const cur = d.currency;
+  const t = d.totals;
+  return (
+    <>
+      <div className="mt-4 grid items-start gap-6 lg:grid-cols-2">
         <Breakdown
           id="revenue-sources"
           title="Sources"
@@ -597,7 +628,7 @@ function Report({ project, d, per, compare }: { project: string; d: RevenueRepor
           foot={
             d.unattributed.revenue > 0 ? (
               <>
-                {m(d.unattributed.revenue)} from {int(d.unattributed.payments)} {d.unattributed.payments === 1 ? "payment" : "payments"} isn’t credited to a visit.
+                {money(d.unattributed.revenue, cur, "auto")} from {int(d.unattributed.payments)} {d.unattributed.payments === 1 ? "payment" : "payments"} isn’t credited to a visit.
               </>
             ) : undefined
           }
@@ -614,13 +645,7 @@ function Report({ project, d, per, compare }: { project: string; d: RevenueRepor
         />
       </div>
 
-      {(d.otherCurrencies?.length || d.mrrOtherCurrencies?.length) && (
-        <p className="mt-4 text-[0.8125rem] text-ink-3">
-          Left out of these sums:{" "}
-          {[...(d.otherCurrencies ?? []).map((o) => `${money(o.amount, o.currency)} in ${o.currency.toUpperCase()}`), ...(d.mrrOtherCurrencies ?? []).map((o) => `${money(o.amount, o.currency)} a month of subscriptions in ${o.currency.toUpperCase()}`)].join(", ")}
-          .
-        </p>
-      )}
+      <OtherMoney d={d} />
 
       <Matching project={project} d={d} />
     </>
@@ -793,10 +818,10 @@ function Matching({ project, d }: { project: string; d: RevenueReport }) {
   );
 }
 
-// ------------------------------------------------------------------ the Attribution tab's card
+// ------------------------------------------------------------------ the card in Settings
 
-/** On Analytics › Attribution: whether Stripe is connected, and the way to Revenue. */
-export function StripeCard({ project, onRevenue }: { project: string; onRevenue: () => void }) {
+/** In Settings › Tracking & privacy: whether Stripe is connected, and the way to Revenue. */
+export function StripeCard({ project }: { project: string }) {
   const st = useQuery(stripeQuery(project));
   const s = st.data;
   return (
@@ -811,8 +836,10 @@ export function StripeCard({ project, onRevenue }: { project: string; onRevenue:
         <p className="min-w-0 flex-[1_1_16rem] text-[0.875rem] text-ink-2">
           {s?.connected ? "Payments are linked to the source that brought each customer." : "Connect Stripe to see which sources bring paying customers."}
         </p>
-        <Button size="md" onClick={onRevenue}>
-          {s?.connected ? "See revenue" : "Connect Stripe"}
+        <Button asChild size="md">
+          <Link to="/projects/$project/revenue" params={{ project }}>
+            {s?.connected ? "See revenue" : "Connect Stripe"}
+          </Link>
         </Button>
       </div>
     </section>

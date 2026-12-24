@@ -1,5 +1,4 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { api, ApiError, isProblem, type ApplyResult } from "@/api/client";
 import { mod2 } from "@/api/modules";
@@ -37,7 +36,7 @@ import { useMe } from "@/lib/me";
 import { change, doneWords, intentFor, pendingFor, planEdits, undoChange, usePending, type StagedEdit } from "@/lib/staged";
 
 /**
- * Analytics › Attribution: marketing attribution for one project
+ * Settings › Tracking & privacy: marketing attribution for one project
  * (services.analytics.attribution; docs/guide/analytics.md).
  *
  * Off, it says what it does and offers Turn on. Turning it on, and setting
@@ -51,7 +50,7 @@ import { change, doneWords, intentFor, pendingFor, planEdits, undoChange, usePen
 const path = (f?: string) => (f ? [...ATTR, f] : ATTR);
 const key = (f?: string) => `set:${path(f).join("/")}`;
 
-export function AttributionView({ project, onRevenue }: { project: string; onRevenue: () => void }) {
+export function AttributionView({ project }: { project: string }) {
   const m = useQuery({ ...q.manifest(project), staleTime: 5_000 });
   const pending = usePending(project);
   const { can } = useMe();
@@ -112,13 +111,11 @@ export function AttributionView({ project, onRevenue }: { project: string; onRev
     );
 
   return (
-    <div className="mt-8">
+    <div>
       <p className="state-sentence max-w-[40rem] text-ink">Marketing attribution is on.</p>
       <p className="mt-1.5 max-w-[40rem] text-[0.875rem] text-ink-3">Sources and campaigns are kept with each sign-up. Visitors whose browser sends Global Privacy Control are left out.</p>
 
-      <FunnelLink project={project} campaigns={live.campaigns} />
-
-      <div className="mt-8 grid items-start gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="mt-8 grid gap-y-8">
         <div className="flex min-w-0 flex-col gap-8">
           <section aria-labelledby="attr-settings">
             <h2 id="attr-settings" className="label">
@@ -166,7 +163,7 @@ export function AttributionView({ project, onRevenue }: { project: string; onRev
             </div>
           </section>
 
-          <StripeCard project={project} onRevenue={onRevenue} />
+          <StripeCard project={project} />
 
           <section aria-labelledby="attr-off" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-[12px] border border-danger-rule px-4 py-4 sm:px-5">
             <div className="min-w-0 flex-[1_1_18rem]">
@@ -206,18 +203,6 @@ function Setting({ id, title, line, children }: { id: string; title: string; lin
   );
 }
 
-function FunnelLink({ project, campaigns }: { project: string; campaigns?: boolean }) {
-  return (
-    <p className="mt-3 max-w-[44rem] text-[0.84375rem] text-ink-2">
-      <Link to="/projects/$project/analytics" params={{ project }} search={{ funnel: "build" }} hash="events"
-        className="font-[550] text-brass-ink underline decoration-brass/40 underline-offset-[3px] hover:decoration-brass">
-        Build a funnel
-      </Link>{" "}
-      to see where visits drop off using existing page views and events.{campaigns && " Filter by campaign to compare traffic sources."}
-    </p>
-  );
-}
-
 /** Attribution off: what it does, in a sentence and three facts, and Turn on. */
 function Off({ project, writer, onTurnOn, children }: { project: string; writer: boolean; onTurnOn: () => void; children: ReactNode }) {
   const facts = [
@@ -226,7 +211,7 @@ function Off({ project, writer, onTurnOn, children }: { project: string; writer:
     { t: "Paying customers", d: "With Stripe connected, each payment is linked to the source that brought it." },
   ];
   return (
-    <div className="mt-8 max-w-[52rem]">
+    <div>
       <p className="state-sentence max-w-[34rem] text-ink">See which sources and campaigns bring sign-ups and paying customers.</p>
       <dl className="mt-7 grid border-y border-rule sm:grid-cols-3">
         {facts.map((f, i) => (
@@ -246,7 +231,6 @@ function Off({ project, writer, onTurnOn, children }: { project: string; writer:
         )}
         <p className="text-[0.8125rem] text-ink-3">Off for {project}. Basic analytics needs no cookies and keeps nothing about people.</p>
       </div>
-      <FunnelLink project={project} />
       {children}
     </div>
   );
@@ -259,7 +243,7 @@ function PrivacyPanel({ project, version }: { project: string; version: number }
   const d = p.data;
   const changed = d && copied !== null && copied !== d.hash;
   return (
-    <section aria-labelledby="attr-privacy" className="min-w-0 lg:sticky lg:top-6">
+    <section aria-labelledby="attr-privacy" className="min-w-0">
       <div className="flex items-baseline justify-between gap-4">
         <h2 id="attr-privacy" className="label">
           Privacy text
@@ -333,7 +317,7 @@ function Point({ lead, children }: { lead: string; children: ReactNode }) {
   );
 }
 
-const back = (project: string) => `/projects/${encodeURIComponent(project)}/analytics?tab=attribution`;
+const back = (project: string) => `/projects/${encodeURIComponent(project)}/settings#tracking`;
 
 function TurnOnDialog({ project, open, onClose }: { project: string; open: boolean; onClose: () => void }) {
   return (

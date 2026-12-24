@@ -47,8 +47,8 @@ test("search: the tab, the numbers, the period in the URL", async ({ page, baseU
   const asked = await stub(page);
   await signIn(page, baseURL!);
   await page.goto("/projects/hello/analytics");
-  await page.getByRole("navigation", { name: "Analytics" }).getByRole("button", { name: "Search" }).click();
-  await expect(page).toHaveURL(/tab=search/);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(/\/projects\/hello\/search$/);
   // 28 days by default, ending on Google's last complete day.
   await expect(page.getByRole("button", { name: "Days: Last 28 days, compared with the 28 days before. Change" })).toBeVisible();
   await expect(page.getByText(/^Google is still counting the days after/)).toBeVisible();
@@ -65,13 +65,18 @@ test("search: the tab, the numbers, the period in the URL", async ({ page, baseU
   await moved.getByRole("radio", { name: "Pages" }).click();
   await expect(moved).toContainText("/blog/launch");
   await expect(moved).toContainText("No longer shows");
-  // Found: Google's reasons in plain words; crawlers; AI apart.
+  // Indexing: Google's reasons in plain words, and crawlers; AI apart.
+  const tabs = page.getByRole("navigation", { name: "Search" });
+  await tabs.getByRole("link", { name: "Indexing" }).click();
   const found = page.getByRole("region", { name: "Found" });
   await expect(found).toContainText("12 of 36 pages checked");
   await expect(found).toContainText("Google knows it but hasn’t read it yet");
   await expect(page.getByRole("region", { name: "Search engine crawlers" })).toContainText("Googlebot");
   await expect(page.getByRole("region", { name: "Search engine crawlers" })).not.toContainText("ClaudeBot");
+  await tabs.getByRole("link", { name: "AI" }).click();
   await expect(page.getByRole("region", { name: "AI bots" })).toContainText("ClaudeBot");
+  await tabs.getByRole("link", { name: "Google" }).click();
+  await moved.getByRole("radio", { name: "Pages" }).click();
   // The period lands in the URL; 28 days, the default, stays out of it.
   await page.getByRole("button", { name: /^Days:/ }).click();
   await page.getByRole("menuitemradio", { name: "Last 3 months" }).click();
@@ -92,7 +97,7 @@ test("search: the tab, the numbers, the period in the URL", async ({ page, baseU
 test("search: without Google, and with nothing findable", async ({ page, baseURL }) => {
   await stub(page, "not_connected");
   await signIn(page, baseURL!);
-  await page.goto("/projects/hello/analytics?tab=search");
+  await page.goto("/projects/hello/search");
   await expect(page.getByText("See what people search on Google to find hello")).toBeVisible();
   await expect(page.getByRole("link", { name: "Connect Google" })).toHaveAttribute("href", "/settings/search");
   await page.unrouteAll();
@@ -111,10 +116,16 @@ test("search: no serious accessibility problems, screenshots", async ({ page, ba
     await page.emulateMedia({ colorScheme: scheme });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width > 400 ? 900 : 844 });
-      await page.goto("/projects/hello/analytics?tab=search");
+      await page.goto("/projects/hello/search");
       await expect(page.getByRole("radio", { name: /^Clicks/ })).toBeVisible();
       await noSeriousA11y(page, `search ${width} ${scheme}`);
       if (process.env.SHOTS) await page.screenshot({ path: `${out}/search-${width}-${scheme}.png`, fullPage: true });
+      for (const part of ["ai", "indexing"]) {
+        await page.goto(`/projects/hello/search/${part}`);
+        await expect(page.getByRole("region", { name: part === "ai" ? "AI bots" : "Found" })).toBeVisible();
+        await noSeriousA11y(page, `${part} ${width} ${scheme}`);
+        if (process.env.SHOTS) await page.screenshot({ path: `${out}/${part}-${width}-${scheme}.png`, fullPage: true });
+      }
       await page.goto("/settings/search");
       await expect(page.getByRole("region", { name: "IndexNow" })).toContainText("shiptiffin.com");
       await noSeriousA11y(page, `settings ${width} ${scheme}`);

@@ -68,10 +68,9 @@ const box: Array<[string, string, string[]]> = [
 ];
 
 /** A project's pages: label, path, the part it needs (none: every project has it), words it answers to, its shortcut. */
-const pages: Array<{ label: string; to: string; search?: Record<string, string>; part?: Part; kw: string[]; keys?: string }> = [
+const pages: Array<{ label: string; to: string; part?: Part; kw: string[]; keys?: string }> = [
   { label: "Overview", to: "/projects/$project", kw: ["resources", "home"], keys: "g o" },
   { label: "Deployments", to: "/projects/$project/deployments", part: "apps", kw: ["app", "deploy", "build", "build log", "rollback", "preview", "restart"] },
-  { label: "Logs", to: "/projects/$project/logs", kw: ["logs", "tail", "errors", "output", "stdout"], keys: "g l" },
   { label: "Environment Variables", to: "/projects/$project/env", kw: ["env", "secrets", "api key", ".env", "config"] },
   { label: "Database", to: "/projects/$project/data", part: "postgres", kw: ["tables", "postgres", "db", "rows"], keys: "g d" },
   { label: "Database: SQL", to: "/projects/$project/data/sql", part: "postgres", kw: ["query", "postgres", "db"] },
@@ -84,8 +83,14 @@ const pages: Array<{ label: string; to: string; search?: Record<string, string>;
   { label: "Email", to: "/projects/$project/email", part: "email", kw: ["mail", "inbox", "relay"] },
   { label: "Auth: users", to: "/projects/$project/users", part: "auth", kw: ["users", "sign in", "passkeys", "ban"] },
   { label: "Auth: organizations", to: "/projects/$project/orgs", part: "auth", kw: ["teams", "members", "orgs"] },
-  { label: "Analytics", to: "/projects/$project/analytics", part: "analytics", kw: ["visitors", "pageviews", "traffic"] },
-  { label: "Analytics: journeys", to: "/projects/$project/analytics/journeys", part: "analytics", kw: ["clicks", "bounce", "visits", "paths", "forms", "funnel"] },
+  { label: "Analytics", to: "/projects/$project/analytics", part: "analytics", kw: ["visitors", "pageviews", "traffic", "events"], keys: "g a" },
+  { label: "Analytics: journeys", to: "/projects/$project/analytics/journeys", part: "analytics", kw: ["clicks", "bounce", "visits", "paths", "forms"] },
+  { label: "Analytics: funnels", to: "/projects/$project/analytics/funnels", part: "analytics", kw: ["steps", "drop off", "conversion"] },
+  { label: "Search: Google", to: "/projects/$project/search", part: "analytics", kw: ["seo", "clicks", "impressions", "queries", "search console"] },
+  { label: "Search: AI", to: "/projects/$project/search/ai", part: "analytics", kw: ["chatgpt", "claude", "perplexity", "gemini", "bots"] },
+  { label: "Search: indexing", to: "/projects/$project/search/indexing", part: "analytics", kw: ["sitemap", "crawlers", "indexnow", "bing"] },
+  { label: "Revenue", to: "/projects/$project/revenue", part: "analytics", kw: ["sales", "payments", "stripe", "mrr", "customers"] },
+  { label: "Revenue: where they came from", to: "/projects/$project/revenue/sources", part: "analytics", kw: ["attribution", "sources", "campaigns", "utm"] },
   { label: "Front Desk", to: "/projects/$project/front-desk", kw: ["support", "chat", "assistant", "questions", "help", "conversations"] },
   { label: "Jobs", to: "/projects/$project/jobs", part: "jobs", kw: ["runs", "workflows", "progress", "live"], keys: "g j" },
   { label: "Jobs: schedules", to: "/projects/$project/jobs/schedules", part: "jobs", kw: ["cron", "schedule", "timer", "pause"] },
@@ -93,8 +98,12 @@ const pages: Array<{ label: string; to: string; search?: Record<string, string>;
   { label: "Jobs: failed", to: "/projects/$project/jobs/failed", part: "jobs", kw: ["dead letter", "dlq", "retry", "failed"] },
   { label: "Jobs: workers", to: "/projects/$project/jobs/workers", part: "jobs", kw: ["workers", "apps", "alive", "instances"] },
   { label: "Webhooks", to: "/projects/$project/webhooks", kw: ["hooks", "inbox", "stripe", "github", "signing secret", "events", "replay", "address"], keys: "g w" },
-  { label: "Observability", to: "/projects/$project/observability", kw: ["metrics", "charts", "requests", "latency", "errors", "traces", "usage"], keys: "g u" },
-  { label: "Observability: resources", to: "/projects/$project/observability", search: { tab: "resources" }, kw: ["memory", "cpu", "limit", "resources", "usage", "disk"] },
+  { label: "Monitoring", to: "/projects/$project/monitoring", kw: ["observability", "health", "metrics", "charts", "requests", "latency"], keys: "g m" },
+  { label: "Monitoring: errors", to: "/projects/$project/monitoring/errors", kw: ["issues", "exceptions", "sentry"] },
+  { label: "Monitoring: logs", to: "/projects/$project/monitoring/logs", kw: ["logs", "tail", "output", "stdout"], keys: "g l" },
+  { label: "Monitoring: requests", to: "/projects/$project/monitoring/requests", kw: ["traces", "slow", "spans"] },
+  { label: "Monitoring: page speed", to: "/projects/$project/monitoring/speed", part: "analytics", kw: ["web vitals", "lcp", "inp", "cls", "slow"] },
+  { label: "Monitoring: resources", to: "/projects/$project/monitoring/resources", kw: ["memory", "cpu", "limit", "usage", "disk"] },
   { label: "Activity", to: "/projects/$project/history", kw: ["history", "changes", "undo", "ledger"], keys: "g h" },
   { label: "Settings", to: "/projects/$project/settings", kw: ["colour", "addresses", "delete", "rename", "copy", "move"], keys: "g s" },
   { label: "Domains", to: "/projects/$project/domains", kw: ["domain", "dns", "https", "certificate", "www", "custom domain"] },
@@ -191,7 +200,7 @@ export function CommandPalette({ open, onOpenChange, initialSearch = "", onShort
     if (!e.stay) close();
     e.run();
   };
-  const go = (to: string, params?: Record<string, string>, search?: Record<string, string>) => () => void navigate({ to: to as "/", params: params as never, search: search as never });
+  const go = (to: string, params?: Record<string, string>) => () => void navigate({ to: to as "/", params: params as never });
 
   /** Everything one project offers: its pages and its parts' actions. */
   const projectEntries = (p: string, here: boolean): Entry[] => {
@@ -200,13 +209,13 @@ export function CommandPalette({ open, onOpenChange, initialSearch = "", onShort
     const out: Entry[] = pages
       .filter((x) => !x.part || parts.has(x.part))
       .map((x) => ({
-        id: `page:${p}:${x.to}${x.search ? `?${new URLSearchParams(x.search)}` : ""}`,
+        id: `page:${p}:${x.to}`,
         label: here ? x.label : <>{x.label}<span className="ml-2 text-xs text-ink-3">{p}</span></>,
         text: `${p} ${x.label}`,
         icon: here ? <FolderClosed /> : <ProjectGlyph project={p} />,
         kw: x.kw,
         keys: here ? x.keys : undefined,
-        run: go(x.to, { project: p }, x.search),
+        run: go(x.to, { project: p }),
       }));
     // Each bucket is a page of its own.
     for (const r of st?.resources ?? []) {

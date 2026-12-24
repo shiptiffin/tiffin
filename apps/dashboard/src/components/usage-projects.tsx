@@ -233,7 +233,7 @@ function Detail({ r }: { r: Row }) {
         </p>
       )}
       <Link
-        to="/projects/$project/usage"
+        to="/projects/$project/monitoring/resources"
         params={{ project: r.name }}
         className="mt-3 inline-flex items-center gap-1 text-[0.8125rem] text-ink-2 underline decoration-rule-3 underline-offset-4 hover:text-ink hover:decoration-ink-3"
       >

@@ -130,7 +130,7 @@ export function ProjectHistoryPage({ project }: { project: string }) {
                       <p className="text-[0.9375rem] leading-[1.375rem] text-ink">{e.message}</p>
                       <p className="mt-0.5 text-[0.8125rem] text-ink-3">
                         Limit reached · {relative(e.at)} ·{" "}
-                        <Link to="/projects/$project/usage" params={{ project }} className="underline decoration-rule-3 underline-offset-4 hover:text-ink">
+                        <Link to="/projects/$project/monitoring/resources" params={{ project }} className="underline decoration-rule-3 underline-offset-4 hover:text-ink">
                           Usage
                         </Link>
                       </p>

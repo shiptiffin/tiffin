@@ -77,7 +77,7 @@ export function RangePicker({
   per,
   from,
   to,
-  compare,
+  compare: comparing = false,
   onPeriod,
   onDays,
   onCompare,
@@ -86,14 +86,16 @@ export function RangePicker({
   per: Per;
   from?: string;
   to?: string;
-  compare: boolean;
+  compare?: boolean;
   onPeriod: (v: string) => void;
   onDays: (from: string, to?: string) => void;
-  onCompare: (on: boolean) => void;
+  /** Left out where the page has nothing to compare. */
+  onCompare?: (on: boolean) => void;
   /** The periods offered (all of them by default). */
   presets?: Per[];
 }) {
   const [days, setDays] = useState(false);
+  const compare = comparing && !!onCompare;
   return (
     <Popover.Root open={days} onOpenChange={setDays}>
       <Menu>
@@ -121,17 +123,21 @@ export function RangePicker({
             <CalendarDays aria-hidden />
             {from ? "Change days…" : "Choose days…"}
           </MenuItem>
-          <MenuSeparator />
-          <M.CheckboxItem
-            checked={compare}
-            onCheckedChange={(c) => onCompare(c === true)}
-            className="relative flex h-8 cursor-default items-center gap-2 rounded-md pr-2 pl-8 text-base text-ink-2 outline-hidden select-none data-[highlighted]:bg-paper-hover data-[highlighted]:text-ink"
-          >
-            <M.ItemIndicator className="absolute left-2 grid size-4 place-items-center">
-              <Check aria-hidden className="size-4 text-ink" />
-            </M.ItemIndicator>
-            Compare with the days before
-          </M.CheckboxItem>
+          {onCompare && (
+            <>
+              <MenuSeparator />
+              <M.CheckboxItem
+                checked={compare}
+                onCheckedChange={(c) => onCompare(c === true)}
+                className="relative flex h-8 cursor-default items-center gap-2 rounded-md pr-2 pl-8 text-base text-ink-2 outline-hidden select-none data-[highlighted]:bg-paper-hover data-[highlighted]:text-ink"
+              >
+                <M.ItemIndicator className="absolute left-2 grid size-4 place-items-center">
+                  <Check aria-hidden className="size-4 text-ink" />
+                </M.ItemIndicator>
+                Compare with the days before
+              </M.CheckboxItem>
+            </>
+          )}
         </MenuContent>
       </Menu>
       <Popover.Portal>

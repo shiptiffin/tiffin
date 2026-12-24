@@ -26,11 +26,11 @@ export const PART_PAGE: Record<Part, { to: ProjectPage; label: string }> = {
   jobs: { to: "/projects/$project/jobs", label: PARTS.jobs.name },
 };
 
-/** The part a page under /projects/<p>/ belongs to, by its first path segments (none: Overview, Usage, History, Settings). */
+/** The part a page under /projects/<p>/ belongs to, by its first path segments (none: Overview, Monitoring, History, Settings). */
 export function partOfPath(tail: string): Part | undefined {
   const [a, b] = tail.split("/");
   if ((a === "data" && b === "kv") || a === "kv") return "valkey";
-  return ({ data: "postgres", storage: "storage", email: "email", users: "auth", orgs: "auth", analytics: "analytics", queues: "jobs", workflows: "jobs", jobs: "jobs", schedules: "jobs", apps: "apps" } as Record<string, Part>)[a];
+  return ({ data: "postgres", storage: "storage", email: "email", users: "auth", orgs: "auth", analytics: "analytics", search: "analytics", revenue: "analytics", queues: "jobs", workflows: "jobs", jobs: "jobs", schedules: "jobs", apps: "apps" } as Record<string, Part>)[a];
 }
 
 /**

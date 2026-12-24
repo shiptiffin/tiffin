@@ -7,7 +7,7 @@ import { merge, toLine, type Line, type Row } from "@/components/logs-query";
 import { deploysQuery } from "@/lib/pulse";
 
 /**
- * What one project's Observability page reads, beyond the box's ready-made
+ * What one project's Monitoring pages read, beyond the box's ready-made
  * summaries: requests by status code, the window's totals and response
  * times, the busiest paths (from the edge's access log), each app's memory
  * and CPU over time, and its deploys as markers. Every query is restricted

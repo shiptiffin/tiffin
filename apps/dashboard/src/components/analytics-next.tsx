@@ -240,8 +240,8 @@ function Results({ data, search }: { data: AnalyticsNext; search: AnalyticsSearc
                 <li key={kind + ":" + name}>
                   <div className="flex items-baseline gap-2">
                     {observed && validNextStep(name) ? (
-                      <Link to="/projects/$project/analytics" params={{ project: data.project }}
-                        search={{ ...search, page: undefined, funnel: data.after + "," + name }} hash="events"
+                      <Link to="/projects/$project/analytics/funnels" params={{ project: data.project }}
+                        search={{ ...search, page: undefined, funnel: data.after + "," + name, after: undefined, events: undefined }}
                         aria-label={`Check later reach of ${label(name)} in a funnel`}
                         className="min-w-0 wrap-anywhere text-ink hover:underline hover:decoration-rule-3 hover:underline-offset-4">
                         <span className="mr-1.5 text-xs text-ink-3">{kind === "page" ? "Page" : "Event"}</span>

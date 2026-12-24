@@ -29,7 +29,7 @@ export function seedAgents(): Record<string, string> {
 /** Waits until e2e/serve.sh has finished the live seeding. */
 async function ready() {
   if (process.env.E2E_BASE_URL) return;
-  for (let i = 0; i < 100 && !existsSync(join(boxDir, "ready")); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 300 && !existsSync(join(boxDir, "ready")); i++) await new Promise((r) => setTimeout(r, 100));
 }
 
 /** Signs the page in through the real /login#code flow. */

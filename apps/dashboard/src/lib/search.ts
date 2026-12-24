@@ -82,7 +82,7 @@ export const indexNowQuery = queryOptions({
 export type SearchReport = S["SearchReport"];
 export type ReportQuery = { period?: string; from?: string; to?: string; host?: string };
 
-/** Analytics › Search: Google's numbers for some days, the engines' state and the crawlers. */
+/** Search: Google's numbers for some days, the engines' state and the crawlers. */
 export const reportQuery = (project: string, q: ReportQuery) =>
   queryOptions({
     queryKey: ["search", project, "report", q],

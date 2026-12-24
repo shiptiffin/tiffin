@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -402,6 +403,10 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 		m.db.Root = "/var/lib/tiffin"
 	}
 	go m.db.run(ctx, func() (string, error) {
+		// A dev box without its own Postgres (the dashboard's browser tests) points it at one.
+		if v := os.Getenv("TIFFIN_PLATFORM_DATABASE_URL"); v != "" {
+			return v, nil
+		}
 		for _, x := range platform.Modules() {
 			if s, ok := x.(systemDatabases); ok {
 				return s.SystemDatabase(ctx, p, Name)

@@ -10,8 +10,8 @@ import type { ActivitySearch } from "@/routes/activity";
 import type { GitSearch } from "@/routes/git-settings";
 import type { NewSearch } from "@/routes/new";
 import { jobsSearch, type JobsSearch } from "@/lib/jobs-search";
-import { observeTab, type ObserveSearch } from "@/components/observe-search";
-import { analyticsSearch, type AnalyticsSearch } from "@/routes/analytics-search";
+import { observeSearch, type ObserveSearch } from "@/components/observe-search";
+import { analyticsSearch, searchPageSearch, type AnalyticsSearch } from "@/routes/analytics-search";
 import { boxAnalyticsSearch, type BoxPeriod } from "@/routes/box-analytics-search";
 import { deskSearch, type DeskSearch } from "@/routes/front-desk-search";
 import { journeySearch, type JourneyPeriod, type JourneySearch } from "@/routes/journeys-search";
@@ -52,7 +52,6 @@ const GatePage = lz<{ host?: string; next?: string }>(() => import("@/routes/gat
 const BoxPage = lz(() => import("@/routes/box"), "BoxPage");
 const BoxUsagePage = lz(() => import("@/routes/box-usage"), "BoxUsagePage");
 const BoxAnalyticsPage = lz<{ period?: BoxPeriod }>(() => import("@/routes/box-analytics"), "BoxAnalyticsPage");
-const ProjectUsagePage = lz<{ project: string }>(() => import("@/routes/project-usage"), "ProjectUsagePage");
 const ProjectHistoryPage = lz<{ project: string }>(() => import("@/routes/project-history"), "ProjectHistoryPage");
 const ProjectSettingsPage = lz<{ project: string }>(() => import("@/routes/project-settings"), "ProjectSettingsPage");
 const ActivityPage = lz<{ search: ActivitySearch }>(() => import("@/routes/activity"), "ActivityPage");
@@ -67,7 +66,11 @@ const KeysPage = lz<{ create?: boolean }>(() => import("@/routes/keys"), "KeysPa
 const ProjectPage = lz<{ project: string }>(() => import("@/routes/project"), "ProjectPage");
 const DeploymentsPage = lz<{ project: string }>(() => import("@/routes/deployments"), "DeploymentsPage");
 const EnvVarsPage = lz<{ project: string }>(() => import("@/routes/env-vars"), "EnvVarsPage");
-const ObservabilityPage = lz<{ project: string; search: ObserveSearch }>(() => import("@/routes/project-observe"), "ObservabilityPage");
+const MonitoringPage = lz<{ project: string; view: "health" | "errors" | "requests" | "resources"; search: ObserveSearch }>(() => import("@/routes/project-observe"), "MonitoringPage");
+const PageSpeedPage = lz<{ project: string; search: AnalyticsSearch }>(() => import("@/routes/page-speed"), "PageSpeedPage");
+const FunnelsPage = lz<{ project: string; search: AnalyticsSearch }>(() => import("@/routes/analytics-funnels"), "FunnelsPage");
+const SearchPage = lz<{ project: string; search: AnalyticsSearch; part: "google" | "ai" | "indexing" }>(() => import("@/routes/search"), "SearchPage");
+const RevenuePage = lz<{ project: string; search: AnalyticsSearch; part: "sales" | "sources" }>(() => import("@/routes/revenue"), "RevenuePage");
 const SecretsPage = lz<{ project: string }>(() => import("@/routes/project-settings"), "SecretsPage");
 const DomainsPage = lz<{ project: string }>(() => import("@/routes/domains"), "DomainsPage");
 const DnsSettingsPage = lz(() => import("@/routes/dns-settings"), "DnsSettingsPage");
@@ -124,6 +127,9 @@ const OrgPage = lz<{ project: string; id: string }>(() => import("@/routes/users
 
 export type LogsSearch = { q?: string; project?: string; since?: string; live?: boolean };
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+function projectLogsSearch(s: Record<string, unknown>): Omit<LogsSearch, "project"> {
+  return { q: str(s.q), since: str(s.since), live: s.live === true || s.live === "true" ? true : undefined };
+}
 
 const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Outlet,
@@ -323,15 +329,6 @@ const project = createRoute({
     return <ProjectPage key={p} project={p} />;
   },
 });
-const projectUsage = createRoute({
-  getParentRoute: () => app,
-  path: "/projects/$project/usage",
-  loader: warm(ProjectUsagePage),
-  component: function Usage() {
-    const { project: p } = projectUsage.useParams();
-    return <ProjectUsagePage key={p} project={p} />;
-  },
-});
 const deploymentsRoute = createRoute({
   getParentRoute: () => app,
   path: "/projects/$project/deployments",
@@ -356,20 +353,78 @@ const envRoute = createRoute({
     return <EnvVarsPage key={p} project={p} />;
   },
 });
-const observabilityRoute = createRoute({
+const monitoringHealth = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/monitoring",
+  validateSearch: observeSearch,
+  loader: warm(MonitoringPage),
+  component: function MonitoringHealth() {
+    const { project: p } = monitoringHealth.useParams();
+    return <MonitoringPage key={p} project={p} view="health" search={monitoringHealth.useSearch()} />;
+  },
+});
+const monitoringErrors = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/monitoring/errors",
+  loader: warm(MonitoringPage),
+  component: function MonitoringErrors() {
+    const { project: p } = monitoringErrors.useParams();
+    return <MonitoringPage key={p} project={p} view="errors" search={{}} />;
+  },
+});
+const monitoringRequests = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/monitoring/requests",
+  loader: warm(MonitoringPage),
+  component: function MonitoringRequests() {
+    const { project: p } = monitoringRequests.useParams();
+    return <MonitoringPage key={p} project={p} view="requests" search={{}} />;
+  },
+});
+const monitoringResources = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/monitoring/resources",
+  validateSearch: observeSearch,
+  loader: warm(MonitoringPage),
+  component: function MonitoringResources() {
+    const { project: p } = monitoringResources.useParams();
+    return <MonitoringPage key={p} project={p} view="resources" search={monitoringResources.useSearch()} />;
+  },
+});
+const monitoringSpeed = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/monitoring/speed",
+  validateSearch: analyticsSearch,
+  loader: warm(PageSpeedPage),
+  component: function MonitoringSpeed() {
+    const { project: p } = monitoringSpeed.useParams();
+    return <PageSpeedPage key={p} project={p} search={monitoringSpeed.useSearch()} />;
+  },
+});
+
+// Where these pages used to be: old links and bookmarks land on the new address with their filters.
+const oldObservability = createRoute({
   getParentRoute: () => app,
   path: "/projects/$project/observability",
-  validateSearch: (s: Record<string, unknown>): ObserveSearch => {
-    const tab = observeTab(s.tab);
-    const range = typeof s.range === "string" && ["1h", "7d", "30d"].includes(s.range) ? (s.range as ObserveSearch["range"]) : undefined;
-    const app = typeof s.app === "string" && s.app ? s.app : undefined;
-    return { ...(tab && { tab }), ...(range && { range }), ...(app && { app }) };
+  beforeLoad: ({ params, location }) => {
+    const s = location.search as Record<string, unknown>;
+    const tab = s.tab === "resources" || s.tab === "errors" || s.tab === "requests" ? s.tab : undefined;
+    if (tab === "errors" || tab === "requests") throw redirect({ to: `/projects/$project/monitoring/${tab}`, params, replace: true });
+    throw redirect({ to: tab ? "/projects/$project/monitoring/resources" : "/projects/$project/monitoring", params, search: observeSearch(s), hash: location.hash || undefined, replace: true });
   },
-  loader: warm(ObservabilityPage),
-  component: function Observability() {
-    const { project: p } = observabilityRoute.useParams();
-    const search = observabilityRoute.useSearch();
-    return <ObservabilityPage key={p} project={p} search={search} />;
+});
+const oldUsage = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/usage",
+  beforeLoad: ({ params, location }) => {
+    throw redirect({ to: "/projects/$project/monitoring/resources", params, search: {}, hash: location.hash || undefined, replace: true });
+  },
+});
+const oldLogs = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/logs",
+  beforeLoad: ({ params, location }) => {
+    throw redirect({ to: "/projects/$project/monitoring/logs", params, search: projectLogsSearch(location.search as Record<string, unknown>), replace: true });
   },
 });
 const projectHistory = createRoute({
@@ -581,12 +636,8 @@ const logs = createRoute({
 /** A project's own logs, inside its sidebar: the box's Logs page with the project fixed. */
 const projectLogs = createRoute({
   getParentRoute: () => app,
-  path: "/projects/$project/logs",
-  validateSearch: (s: Record<string, unknown>): Omit<LogsSearch, "project"> => ({
-    q: str(s.q),
-    since: str(s.since),
-    live: s.live === true || s.live === "true" ? true : undefined,
-  }),
+  path: "/projects/$project/monitoring/logs",
+  validateSearch: projectLogsSearch,
   loader: () => void LogsPage.preload(),
   component: function ProjectLogs() {
     const { project: p } = projectLogs.useParams();
@@ -763,12 +814,78 @@ const analytics = createRoute({
   getParentRoute: () => app,
   path: "/projects/$project/analytics",
   validateSearch: analyticsSearch,
+  // Search, Revenue, Attribution and funnels were tabs of this page: their old links go to the pages they are now.
+  beforeLoad: ({ params, location }) => {
+    const s = location.search as Record<string, unknown>;
+    if (s.tab === "search") throw redirect({ to: "/projects/$project/search", params, search: searchPageSearch(s), replace: true });
+    if (s.tab === "revenue") throw redirect({ to: "/projects/$project/revenue", params, search: analyticsSearch(s), replace: true });
+    if (s.tab === "attribution") throw redirect({ to: "/projects/$project/settings", params, hash: "tracking", replace: true });
+    if (s.funnel) throw redirect({ to: "/projects/$project/analytics/funnels", params, search: analyticsSearch(s), replace: true });
+  },
   loader: () => void AnalyticsPage.preload(),
   component: function Analytics() {
     const { project: p } = analytics.useParams();
-    return (
-      <AnalyticsPage key={p} project={p} search={analytics.useSearch()} />
-    );
+    return <AnalyticsPage key={p} project={p} search={analytics.useSearch()} />;
+  },
+});
+const funnels = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/analytics/funnels",
+  validateSearch: analyticsSearch,
+  loader: () => void FunnelsPage.preload(),
+  component: function Funnels() {
+    const { project: p } = funnels.useParams();
+    return <FunnelsPage key={p} project={p} search={funnels.useSearch()} />;
+  },
+});
+const searchGoogle = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/search",
+  validateSearch: searchPageSearch,
+  loader: () => void SearchPage.preload(),
+  component: function SearchGoogle() {
+    const { project: p } = searchGoogle.useParams();
+    return <SearchPage key={p} project={p} search={searchGoogle.useSearch()} part="google" />;
+  },
+});
+const searchAI = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/search/ai",
+  validateSearch: searchPageSearch,
+  loader: () => void SearchPage.preload(),
+  component: function SearchAI() {
+    const { project: p } = searchAI.useParams();
+    return <SearchPage key={p} project={p} search={searchAI.useSearch()} part="ai" />;
+  },
+});
+const searchIndexing = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/search/indexing",
+  validateSearch: searchPageSearch,
+  loader: () => void SearchPage.preload(),
+  component: function SearchIndexing() {
+    const { project: p } = searchIndexing.useParams();
+    return <SearchPage key={p} project={p} search={searchIndexing.useSearch()} part="indexing" />;
+  },
+});
+const revenue = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/revenue",
+  validateSearch: analyticsSearch,
+  loader: warm(RevenuePage),
+  component: function Revenue() {
+    const { project: p } = revenue.useParams();
+    return <RevenuePage key={p} project={p} search={revenue.useSearch()} part="sales" />;
+  },
+});
+const revenueSources = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/revenue/sources",
+  validateSearch: analyticsSearch,
+  loader: warm(RevenuePage),
+  component: function RevenueSources() {
+    const { project: p } = revenueSources.useParams();
+    return <RevenuePage key={p} project={p} search={revenueSources.useSearch()} part="sources" />;
   },
 });
 const appsRoute = createRoute({
@@ -947,10 +1064,16 @@ const tree = root.addChildren([
     keys,
     approvals,
     project,
-    projectUsage,
     deploymentsRoute,
     envRoute,
-    observabilityRoute,
+    monitoringHealth,
+    monitoringErrors,
+    monitoringRequests,
+    monitoringResources,
+    monitoringSpeed,
+    oldObservability,
+    oldUsage,
+    oldLogs,
     projectHistory,
     projectSettings,
     secrets,
@@ -988,6 +1111,12 @@ const tree = root.addChildren([
     oldWorkflows,
     oldRun,
     analytics,
+    funnels,
+    searchGoogle,
+    searchAI,
+    searchIndexing,
+    revenue,
+    revenueSources,
     projectWebhooks,
     boxFrontDesk,
     frontDesk,

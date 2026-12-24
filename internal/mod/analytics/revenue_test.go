@@ -427,7 +427,7 @@ func TestStripeRevenue(t *testing.T) {
 	// Attribution off: refused. No key on the Stripe source, or one Stripe
 	// refuses: refused with what to do.
 	var prob api.Problem
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "plain"}, &prob); c != 409 || !strings.Contains(prob.Hint, "Attribution") {
+	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "plain"}, &prob); c != 409 || !strings.Contains(prob.Hint, "Tracking & privacy") {
 		t.Fatalf("connect without attribution: %d %+v", c, prob)
 	}
 	useStripeKey(t, "")

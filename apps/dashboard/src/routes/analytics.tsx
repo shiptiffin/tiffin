@@ -1,27 +1,24 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { Accordion } from "radix-ui";
-import { ChevronRight, Monitor, Smartphone, Tablet } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { notOnBox } from "@/api/client";
-import { mod2, type AnalyticsCount, type AnalyticsEvent, type AnalyticsOverview, type AnalyticsQuery } from "@/api/modules";
-import { q as api } from "@/api/queries";
-import { EventsPanel, PrimaryFunnel } from "@/components/analytics-funnel";
+import { mod2, type AnalyticsEvent, type AnalyticsOverview } from "@/api/modules";
+import { PrimaryFunnel } from "@/components/analytics-funnel";
 import { focusJourney, Journey, NextAction } from "@/components/analytics-next";
-import { AttributionView } from "@/components/analytics-attribution";
-import { RevenueView } from "@/components/analytics-revenue";
-import { SearchView } from "@/components/analytics-search-view";
-import { AllRows, change, countryName, DeltaBadge, isPath, Panel, Rows, RowsHead, shown, useDeployMarkers, visitLength, type Delta, type Row } from "@/components/analytics-kit";
+import { change, countryName, DeltaBadge, Panel, Rows, RowsHead, useDeployMarkers, visitLength, type Delta, type Row } from "@/components/analytics-kit";
 import { SetupDialog, SetupGuide } from "@/components/analytics-setup";
-import { AppPicker, customPer, DAY, FilterChips, FilterMenu, HOUR, isoDay, LiveNow, periods, RangePicker, type Per } from "@/components/analytics-toolbar";
-import { WebVitals } from "@/components/analytics-vitals";
+import { AppPicker, DAY, FilterChips, FilterMenu, HOUR, isoDay, LiveNow, RangePicker, type Per } from "@/components/analytics-toolbar";
+import { countsOf, FilterDialog, filterRow, useAnalyticsView } from "@/components/analytics-view";
 import { Legend } from "@/components/charts/bars";
 import { SeriesTable, TimeSeries, type Series } from "@/components/charts/time-series";
 import { WorldMap } from "@/components/charts/world-map";
 import { useTitle } from "@/components/favicon";
 import { InfoTip } from "@/components/info-tip";
-import { Crumbs, NotOnBox, Page, PageHeader, Skeleton } from "@/components/page";
+import { NotOnBox, Page, Skeleton } from "@/components/page";
 import { ProblemNote } from "@/components/problem";
+import { SectionHeader } from "@/components/section-header";
 import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioItem } from "@/components/ui/choice";
@@ -29,29 +26,15 @@ import { ViewToggle } from "@/components/usage-charts";
 import { fromSpec, specOf } from "@/lib/attribution";
 import { cn } from "@/lib/cn";
 import { dec, int, num, pct } from "@/lib/format";
-import { analyticsSearch, FILTERS, validNextStep, type AnalyticsSearch, type FilterKey, type Metric, type Vital } from "@/routes/analytics-search";
+import { validNextStep, type AnalyticsSearch, type FilterKey, type Metric } from "@/routes/analytics-search";
 
 /**
- * Analytics: one page, read top to bottom. The toolbar picks the app, the
- * days and filters; four numbers (each with its change against the days
- * before) choose what the big chart draws; then the breakdowns, where any
- * row filters the whole page; then Web Vitals. Everything lives in the URL,
- * so a filtered view can be shared or bookmarked.
+ * Analytics › Traffic: one page, read top to bottom. The toolbar picks the
+ * app, the days and filters; four numbers (each with its change against the
+ * days before) choose what the big chart draws; then the breakdowns, where
+ * any row filters the whole page. Everything lives in the URL, so a filtered
+ * view can be shared or bookmarked.
  */
-
-const titles: Record<FilterKey, string> = {
-  page: "Pages",
-  entry: "Entry pages",
-  exit: "Exit pages",
-  source: "Referrers",
-  utmSource: "UTM sources",
-  utmMedium: "UTM mediums",
-  utmCampaign: "UTM campaigns",
-  country: "Countries",
-  device: "Devices",
-  browser: "Browsers",
-  os: "Systems",
-};
 
 const dayFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
 
@@ -71,154 +54,22 @@ const metrics: Record<Metric, { label: string; format: (v: number) => string; ax
 };
 
 export function AnalyticsPage({ project, search }: { project: string; search: AnalyticsSearch }) {
-  if (search.tab === "search") return <SearchPage project={project} search={search} />;
-  if (search.tab === "attribution") return <AttributionPage project={project} />;
-  if (search.tab === "revenue") return <RevenuePage project={project} search={search} />;
-  return <OverviewPage project={project} search={search} />;
-}
-
-type PageTab = "overview" | "search" | "revenue" | "attribution";
-const tabSearch = (t: PageTab) => (t === "overview" ? {} : { tab: t });
-
-/** Overview, Search, Revenue and Attribution, the tab in the address (?tab=search). */
-function AnalyticsTabs({ project, tab }: { project: string; tab: PageTab }) {
-  const navigate = useNavigate();
-  const tabs = [
-    { v: "overview", label: "Overview" },
-    { v: "search", label: "Search" },
-    { v: "revenue", label: "Revenue" },
-    { v: "attribution", label: "Attribution" },
-  ] as const;
-  return (
-    <nav className="mt-6 -mb-px flex gap-1 overflow-x-auto border-b border-rule [scrollbar-width:none]" aria-label="Analytics">
-      {tabs.map((t) => (
-        <button
-          key={t.v}
-          type="button"
-          onClick={() => void navigate({ to: "/projects/$project/analytics", params: { project }, search: tabSearch(t.v) } as never)}
-          aria-current={tab === t.v ? "page" : undefined}
-          className={cn(
-            "relative flex h-10 shrink-0 items-center gap-2 px-3 text-[0.875rem] transition-colors first:pl-0 first:after:left-0 hover:text-ink after:absolute after:inset-x-2 after:-bottom-px after:h-[2px] after:rounded-full",
-            tab === t.v ? "font-[550] text-ink after:bg-ink" : "text-ink-3 after:bg-transparent",
-          )}
-        >
-          {t.label}
-        </button>
-      ))}
-      <Link to="/projects/$project/analytics/journeys" params={{ project }} className="flex h-10 shrink-0 items-center px-3 text-[0.875rem] text-ink-3 transition-colors hover:text-ink">
-        Journeys
-      </Link>
-    </nav>
-  );
-}
-
-function useTabNav(project: string) {
-  const navigate = useNavigate();
-  return (t: PageTab) => void navigate({ to: "/projects/$project/analytics", params: { project }, search: tabSearch(t) } as never);
-}
-
-function AttributionPage({ project }: { project: string }) {
-  useTitle(`${project} · Attribution`);
-  const to = useTabNav(project);
-  return (
-    <Page wide>
-      <PageHeader eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params: { project } }]} />} title="Analytics" />
-      <AnalyticsTabs project={project} tab="attribution" />
-      <AttributionView project={project} onRevenue={() => to("revenue")} />
-    </Page>
-  );
-}
-
-function SearchPage({ project, search }: { project: string; search: AnalyticsSearch }) {
-  useTitle(`${project} · Search`);
-  const navigate = useNavigate();
-  const go = (patch: Partial<AnalyticsSearch>, replace = false) =>
-    void navigate({
-      to: "/projects/$project/analytics",
-      params: { project },
-      search: (prev: AnalyticsSearch) => analyticsSearch({ ...prev, ...patch }),
-      replace,
-      resetScroll: false,
-    } as never);
-  return (
-    <Page wide>
-      <PageHeader eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params: { project } }]} />} title="Analytics" />
-      <AnalyticsTabs project={project} tab="search" />
-      <SearchView project={project} search={search} go={go} />
-    </Page>
-  );
-}
-
-function RevenuePage({ project, search }: { project: string; search: AnalyticsSearch }) {
-  useTitle(`${project} · Revenue`);
-  const navigate = useNavigate();
-  const to = useTabNav(project);
-  const m = useQuery({ ...api.manifest(project), retry: false, staleTime: 5_000 });
-  const go = (patch: Partial<AnalyticsSearch>, replace = false) =>
-    void navigate({
-      to: "/projects/$project/analytics",
-      params: { project },
-      search: (prev: AnalyticsSearch) => analyticsSearch({ ...prev, ...patch }),
-      replace,
-      resetScroll: false,
-    } as never);
-  return (
-    <Page wide>
-      <PageHeader eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params: { project } }]} />} title="Analytics" />
-      <AnalyticsTabs project={project} tab="revenue" />
-      <RevenueView project={project} attribution={m.data ? fromSpec(specOf(m.data.manifest)) : undefined} search={search} go={go} onAttribution={() => to("attribution")} />
-    </Page>
-  );
-}
-
-function OverviewPage({ project, search }: { project: string; search: AnalyticsSearch }) {
   useTitle(`${project} · Analytics`);
-  const navigate = useNavigate();
-  const custom = !!search.from;
-  const preset = periods.find((x) => x.v === (search.period ?? "7d")) ?? periods[3];
-  const per: Per = custom ? customPer(search.from!, search.to) : preset;
-  const filters = Object.fromEntries(FILTERS.map((f) => [f.key, search[f.key]]).filter(([, v]) => v)) as Partial<Record<FilterKey, string>>;
-  const anyFilter = Object.keys(filters).length > 0;
-  // Hours up to 92 days (the API's limit); days from two days up.
-  const canChoose = per.ms > 2 * DAY && per.ms <= 92 * DAY;
-  const interval: "hour" | "day" = per.ms <= 2 * DAY ? "hour" : !canChoose ? "day" : (search.interval ?? "day");
-  const query: AnalyticsQuery = { ...(custom ? { from: search.from, to: search.to } : { period: preset.v as AnalyticsQuery["period"] }), app: search.app, interval, ...(filters as Partial<AnalyticsQuery>) };
+  const view = useAnalyticsView(project, search, "/projects/$project/analytics");
+  const { custom, per, canChoose, interval, query, compare, filters, anyFilter, apps, go, setFilter, toggle, clearFilters } = view;
   const metric: Metric = search.metric ?? "visitors";
-  const compare = search.compare !== "off";
-
-  const go = (patch: Partial<AnalyticsSearch>, replace = false) =>
-    void navigate({
-      to: "/projects/$project/analytics",
-      params: { project },
-      search: (prev: AnalyticsSearch) => analyticsSearch({ ...prev, ...patch }),
-      replace,
-      resetScroll: false,
-    } as never);
-  const setFilter = (key: FilterKey, v: string | undefined) => go({ [key]: v } as Partial<AnalyticsSearch>);
-  const toggle = (key: FilterKey) => (v: string) => setFilter(key, filters[key] === v ? undefined : v);
-  const clearFilters = () => go(Object.fromEntries(FILTERS.map((f) => [f.key, undefined])));
 
   const o = useQuery({ queryKey: ["analytics", project, query], queryFn: () => mod2.analyticsView(project, query, 50), refetchInterval: 60_000, placeholderData: keepPreviousData, retry: 1 });
   const rt = useQuery({ queryKey: ["analytics-rt", project, search.app], queryFn: () => mod2.realtime(project, search.app), refetchInterval: 15_000, retry: false });
   const ev = useQuery({ queryKey: ["analytics-ev", project, query], queryFn: () => mod2.events(project, query), placeholderData: keepPreviousData, retry: false });
   const setup = useQuery({ queryKey: ["analytics-setup", project], queryFn: () => mod2.analyticsSetup(project), staleTime: Infinity, retry: false });
-  const vitals = useQuery({
-    queryKey: ["analytics-vitals", project, query.period, query.from, query.to, query.app, query.page],
-    queryFn: () => mod2.vitals(project, query),
-    refetchInterval: 60_000,
-    placeholderData: keepPreviousData,
-    retry: false,
-  });
-  const m = useQuery({ ...api.manifest(project), retry: false, staleTime: 60_000 });
-  const apps = Object.keys(m.data?.manifest.apps ?? {}).sort();
-  const campaigns = fromSpec(specOf(m.data?.manifest)).campaigns;
-  const toAttribution = () => void navigate({ to: "/projects/$project/analytics", params: { project }, search: { tab: "attribution" } } as never);
+  const campaigns = fromSpec(specOf(view.manifest)).campaigns;
   // Basic analytics drops campaign tags: say so where they would show, with the way to keep them.
-  const tagsOff = !!m.data && !campaigns;
+  const tagsOff = !!view.manifest && !campaigns;
   const turnItOn = (
-    <button type="button" onClick={toAttribution} className="font-[550] text-ink underline decoration-rule-3 underline-offset-4 hover:decoration-ink">
+    <Link to="/projects/$project/settings" params={{ project }} hash="tracking" className="font-[550] text-ink underline decoration-rule-3 underline-offset-4 hover:decoration-ink">
       Turn on attribution
-    </button>
+    </Link>
   );
   const noTags = (tag: string, example: string): ReactNode =>
     tagsOff ? <>Campaign tags are kept only with marketing attribution. {turnItOn}</> : `No ${tag} tags. Add ?${tag}=${example} to links you share.`;
@@ -235,24 +86,11 @@ function OverviewPage({ project, search }: { project: string; search: AnalyticsS
 
   if (o.isError && notOnBox(o.error)) return <NotOnBox what="Analytics" />;
   const d = o.data;
-  const neverVisited = d && first.data === null && d.totals.pageviews === 0 && d.previous.pageviews === 0 && !d.totals.events && !d.funnel && !search.funnel && !search.after && !anyFilter;
+  const neverVisited = d && first.data === null && d.totals.pageviews === 0 && d.previous.pageviews === 0 && !d.totals.events && !d.funnel && !search.after && !anyFilter;
 
-  const lists: Record<FilterKey, AnalyticsCount[]> = {
-    page: d?.pages ?? [],
-    entry: d?.entryPages ?? [],
-    exit: d?.exitPages ?? [],
-    source: d?.sources ?? [],
-    utmSource: d?.utmSources ?? [],
-    utmMedium: d?.utmMediums ?? [],
-    utmCampaign: d?.utmCampaigns ?? [],
-    country: d?.countries ?? [],
-    device: d?.devices ?? [],
-    browser: d?.browsers ?? [],
-    os: d?.os ?? [],
-  };
   const excluded = d?.excludedEvents ?? [];
   const eventNames = (ev.data?.events ?? []).map((e) => e.name).filter((v) => !v.startsWith("page:"));
-  const journeySteps = [...eventNames, ...lists.page.map((p) => "page:" + p.value), ...(d?.funnel?.steps ?? []).map((s) => s.name)];
+  const journeySteps = [...eventNames, ...countsOf(d, "page").map((p) => "page:" + p.value), ...(d?.funnel?.steps ?? []).map((s) => s.name)];
   const jumpTo = (step: string, entry?: string) => {
     if (!validNextStep(step) || excluded.includes(step)) return;
     return <NextAction step={step} onPick={(after) => {
@@ -261,39 +99,20 @@ function OverviewPage({ project, search }: { project: string; search: AnalyticsS
       requestAnimationFrame(focusJourney);
     }} />;
   };
-  const rowsOf = (key: FilterKey): Row[] => lists[key].map((c) => ({
-    key: c.value,
-    label: shown(key, c.value),
-    title: shown(key, c.value),
-    value: c.visitors,
-    extra: c.pageviews,
-    icon: iconFor(key, c.value),
-    action: key === "page" || key === "entry" ? jumpTo("page:" + c.value, key === "entry" ? c.value : undefined) : undefined,
-  }));
-  const allName = all ? FILTERS.find((f) => f.key === all)!.name : "";
+  const rowsOf = (key: FilterKey): Row[] =>
+    countsOf(d, key).map((c) => ({
+      ...filterRow(key, c),
+      action: key === "page" || key === "entry" ? jumpTo("page:" + c.value, key === "entry" ? c.value : undefined) : undefined,
+    }));
   const events = (
-    <EventsPanel key={project} project={project} query={query} pages={lists.page} primary={d?.funnel} funnel={search.funnel} onFunnel={(funnel) => go({ funnel })}>
+    <Panel id="events" title="Events">
       <Events next={jumpTo} data={ev.data?.events ?? []} pending={ev.isPending} visitors={d?.totals.visitors ?? 0} onSetup={setup.data ? () => setGuide(true) : undefined} />
-    </EventsPanel>
+    </Panel>
   );
 
   return (
     <Page wide>
-      <PageHeader
-        eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params: { project } }]} />}
-        title="Analytics"
-        actions={
-          <>
-            {d && !d.funnel && (
-              <Button variant="ghost" asChild>
-                <Link to="/projects/$project/analytics" params={{ project }} search={{ ...search, funnel: "build" }} hash="events">Build funnel</Link>
-              </Button>
-            )}
-            {setup.data && <SetupDialog setup={setup.data} open={guide} onOpenChange={setGuide} />}
-          </>
-        }
-      />
-      <AnalyticsTabs project={project} tab="overview" />
+      <SectionHeader project={project} section="analytics" actions={setup.data && <SetupDialog setup={setup.data} open={guide} onOpenChange={setGuide} />} />
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         {apps.length > 1 && <AppPicker apps={apps} app={search.app} onChange={(a) => go({ app: a })} />}
@@ -302,9 +121,9 @@ function OverviewPage({ project, search }: { project: string; search: AnalyticsS
           from={search.from}
           to={search.to}
           compare={compare}
-          onPeriod={(v) => go({ period: v, from: undefined, to: undefined, interval: undefined })}
-          onDays={(from, to) => go({ from, to, period: undefined, interval: undefined })}
-          onCompare={(on) => go({ compare: on ? undefined : "off" }, true)}
+          onPeriod={view.onPeriod}
+          onDays={view.onDays}
+          onCompare={view.onCompare}
         />
         <FilterMenu filters={filters} onPick={setAll} />
         <span className="ml-auto flex items-center gap-1">
@@ -430,51 +249,14 @@ function OverviewPage({ project, search }: { project: string; search: AnalyticsS
             </div>
           )}
 
-          {!d.totals.visitors && (search.funnel || d.funnel || d.totals.events > 0) && <div className="mt-6">{events}</div>}
+          {!d.totals.visitors && d.totals.events > 0 && <div className="mt-6">{events}</div>}
 
-          {vitals.data && (
-            <div className="mt-6">
-              <WebVitals
-                v={vitals.data}
-                code={setup.data?.vitals}
-                onSetup={setup.data ? () => setGuide(true) : undefined}
-                vital={search.vital ?? "LCP"}
-                onVital={(x: Vital) => go({ vital: x }, true)}
-                selected={filters.page}
-                onPage={toggle("page")}
-                ignored={Object.keys(filters).some((k) => k !== "page")}
-              />
-            </div>
-          )}
         </div>
       )}
 
-      {all && (
-        <AllRows
-          open
-          onOpenChange={(x) => !x && setAll(null)}
-          title={titles[all]}
-          name={allName}
-          rows={rowsOf(all)}
-          total={d?.totals.visitors ?? 0}
-          selected={filters[all]}
-          onSelect={toggle(all)}
-          mono={isPath(all)}
-          what={allName.toLowerCase()}
-          extraName={isPath(all) ? (all === "page" ? "Views" : "Visits") : undefined}
-        />
-      )}
+      <FilterDialog filter={all} onClose={() => setAll(null)} view={view} d={d} rows={all ? rowsOf(all) : undefined} />
     </Page>
   );
-}
-
-function iconFor(key: FilterKey, v: string): ReactNode {
-  if (key === "country") return <span className="w-5 shrink-0 font-mono text-[0.6875rem] text-ink-2">{v}</span>;
-  if (key === "device") {
-    const I = v === "mobile" ? Smartphone : v === "tablet" ? Tablet : Monitor;
-    return <I aria-hidden className="size-3.5 shrink-0 text-ink-3" />;
-  }
-  return undefined;
 }
 
 function Loading() {

@@ -14,7 +14,7 @@ import { signIn } from "./helpers";
 // SHOTS=1 also saves screenshots (1440 and 390, light and dark) to SHOTS_DIR.
 
 const out = process.env.SHOTS_DIR ?? "screenshots/revenue";
-const url = "/projects/hello/analytics?tab=revenue&period=30d";
+const url = "/projects/hello/revenue?period=30d";
 
 /** The manifest answers as if attribution were on. */
 async function attributionOn(page: Page) {
@@ -174,7 +174,18 @@ test("revenue: the report, first and last touch, match again, import again, disc
   await expect(tiles.getByText(/^1\.17.%$/)).toBeVisible();
   await expect(page.getByRole("group", { name: /^Revenue per day/ })).toBeVisible();
 
-  // Sources: direct by name, under last touch; first touch asks again.
+  await expect(page.getByText(/€420\.00 in EUR/)).toBeVisible();
+
+  // The import failed: Import again connects again.
+  await expect(page.getByText(/Importing past payments failed/)).toBeVisible();
+  await page.getByRole("button", { name: "Import again" }).click();
+  await expect(page.getByText("Importing the last 12 months again.")).toBeVisible();
+  expect(calls).toContain("connect");
+
+  // Sources: direct by name, under last touch; first touch asks again. The days come along.
+  const tabs = page.getByRole("navigation", { name: "Revenue" });
+  await tabs.getByRole("link", { name: "Where they came from" }).click();
+  await expect(page).toHaveURL(/\/revenue\/sources\?period=30d$/);
   const sources = page.getByRole("region", { name: "Sources" });
   await expect(sources.getByText("Direct")).toBeVisible();
   await expect(sources.getByText("$4,120")).toBeVisible();
@@ -191,16 +202,11 @@ test("revenue: the report, first and last touch, match again, import again, disc
   await expect(page.getByText("Matched 1 of 3 payments.")).toBeVisible();
   await expect(page.getByText("metadata: { tiffin_user: user.id }")).toBeVisible();
 
-  // The import failed: Import again connects again.
-  await expect(page.getByText(/Importing past payments failed/)).toBeVisible();
-  await page.getByRole("button", { name: "Import again" }).click();
-  await expect(page.getByText("Importing the last 12 months again.")).toBeVisible();
-  expect(calls).toContain("connect");
-
   // Disconnect asks first.
+  await tabs.getByRole("link", { name: "Sales" }).click();
   await page.getByRole("button", { name: "Disconnect", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Disconnect Stripe from hello?" });
-  await expect(dialog.getByText(/2,304 imported payments will be gone for good/)).toBeVisible();
+  await expect(dialog.getByText(/The 2,304 imported so far stay, and nothing changes in Stripe\./)).toBeVisible();
   status = stripeStatus("hello", { connected: false });
   await dialog.getByRole("button", { name: "Disconnect" }).click();
   await expect(page.getByText("Disconnected Stripe from hello.")).toBeVisible();
@@ -232,6 +238,11 @@ test("revenue: no serious accessibility problems, screenshots", async ({ page, b
       await page.waitForTimeout(500);
       await noSeriousA11y(page, `report ${scheme} ${width}`);
       if (process.env.SHOTS) await page.screenshot({ path: `${out}/report-${width}-${scheme}.png`, fullPage: true });
+
+      await page.goto("/projects/hello/revenue/sources?period=30d");
+      await page.getByRole("region", { name: "Sources" }).getByText("Direct").waitFor();
+      await noSeriousA11y(page, `sources ${scheme} ${width}`);
+      if (process.env.SHOTS) await page.screenshot({ path: `${out}/sources-${width}-${scheme}.png`, fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     }
   }

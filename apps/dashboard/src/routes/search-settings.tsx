@@ -25,7 +25,7 @@ import { relative } from "@/lib/time";
  * box's own Google sign-in keys). Then the box verifies
  * every app on a domain of its own as that person, submits sitemaps and reads
  * searches and index status back. What it finds shows in each project's
- * Analytics › Search.
+ * Search.
  */
 export function SearchSettingsPage() {
   useTitle("Search engines");
@@ -37,7 +37,7 @@ export function SearchSettingsPage() {
       <PageHeader
         eyebrow={accessCrumbs}
         title="Search engines"
-        lede="Apps on a domain of their own are findable. What people search for and which bots read the pages shows in each project’s Analytics › Search."
+        lede="Apps on a domain of their own are findable. What people search for and which bots read the pages shows in each project’s Search."
       />
       {!forbidden && <IndexNowCard />}
       {forbidden ? (
@@ -160,7 +160,7 @@ function GoogleCard({ conn }: { conn: GoogleConnection }) {
         <ul className="mt-4 grid gap-2 px-5 text-[0.875rem] text-ink sm:grid-cols-3 sm:px-6">
           {[
             ["Verified for you", "Every app on a domain of its own, in your own Search Console. No TXT records to copy."],
-            ["Searches beside analytics", "Clicks, impressions and searches for each domain, 16 months of them, in Analytics › Search."],
+            ["Searches beside analytics", "Clicks, impressions and searches for each domain, 16 months of them, in Search."],
             ["Which pages are indexed", "Google’s answer for each page, and why one isn’t."],
           ].map(([t, d]) => (
             <li key={t} className="rounded-[10px] bg-paper-sunk px-3.5 py-3">

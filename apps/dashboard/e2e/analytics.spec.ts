@@ -85,8 +85,9 @@ test("analytics: period, comparison, filters in the URL, readout by keyboard", a
   await expect(page).toHaveURL(new RegExp(`from=${weekAgo}`));
   await expect(page.getByRole("button", { name: /^Days: .+, compared with the 7 days before\. Change$/ })).toBeVisible();
 
-  // Custom events and page speed, coloured by rating.
+  // Custom events, then page speed on its own page, coloured by rating.
   await expect(page.getByText("Signup", { exact: true }).first()).toBeVisible();
+  await page.goto("/projects/hello/monitoring/speed");
   const vitals = page.getByRole("region", { name: "Web Vitals" });
   await expect(vitals.getByRole("radio", { name: /^LCP (Good|Needs work|Poor) / })).toBeVisible();
   await expect(vitals.getByRole("img", { name: "Needs work" }).first()).toBeVisible();
@@ -126,7 +127,7 @@ test("analytics: 90 days by the hour stays smooth", async ({ page, baseURL }) =>
 test("usage: charts over time against limits, ranges, tables", async ({ page, baseURL }) => {
   await stubHistory(page);
   await signIn(page, baseURL!);
-  await page.goto("/projects/hello/observability?tab=resources");
+  await page.goto("/projects/hello/monitoring/resources");
   await expect(page.getByRole("heading", { name: "Over time" })).toBeVisible();
   for (const name of ["Memory", "CPU"]) await expect(page.getByRole("figure", { name: new RegExp(`^${name}`) })).toBeVisible();
   const asked = page.waitForRequest((r) => r.url().includes("/usage/history") && r.url().includes("range=7d"));
@@ -162,7 +163,7 @@ test("analytics and usage: no serious accessibility problems, screenshots", asyn
       await noSeriousA11y(page, `analytics filtered ${scheme} ${width}`);
       if (width === 1440) await page.screenshot({ path: `${out}/analytics-filtered-${width}-${scheme}.png`, fullPage: false });
 
-      await page.goto("/projects/hello/observability?tab=resources");
+      await page.goto("/projects/hello/monitoring/resources");
       await page.getByRole("heading", { name: "Over time" }).scrollIntoViewIfNeeded();
       await page.getByRole("figure", { name: /^Memory/ }).locator("svg").waitFor();
       await page.waitForTimeout(500);
