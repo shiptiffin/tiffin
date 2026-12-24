@@ -165,7 +165,7 @@ func toProblem(err error) error {
 		out.Hint = keyHint
 		return out
 	case errors.Is(err, platform.ErrDatabaseStarting):
-		out := problem(503, "precondition", err.Error())
+		out := problem(503, "precondition", platform.ErrDatabaseStarting.Error())
 		out.Hint = "try again in a moment; tiffin doctor says whether Postgres is up"
 		return out
 	case errors.Is(err, change.ErrConflict):

@@ -60,6 +60,7 @@ func moveIn(ctx context.Context, m *platdb.Mover) error {
 			err := scan(&host, &day, &clicks, &impressions, &pos, &key)
 			s, ok := sites[host]
 			if err != nil || !ok {
+				m.Rows["no project: "+host]++
 				return nil, err
 			}
 			d, err := time.Parse(time.DateOnly, day)
@@ -79,6 +80,7 @@ func moveIn(ctx context.Context, m *platdb.Mover) error {
 			err := scan(&host, &day, &bot, &hits, &errs)
 			s, ok := sites[host]
 			if err != nil || !ok {
+				m.Rows["no project: "+host]++
 				return nil, err
 			}
 			d, err := time.Parse(time.DateOnly, day)

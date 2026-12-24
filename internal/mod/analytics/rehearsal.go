@@ -453,6 +453,9 @@ func (c *comparison) kept(ctx context.Context, project string) {
 		for v, into := range map[any]*any{0: &x, 1: &y} {
 			j, _ := json.Marshal([]any{a, b}[v.(int)])
 			_ = json.Unmarshal(j, into)
+			if *into == nil { // none, not an empty list: no report shows this as it is
+				*into = []any{}
+			}
 		}
 		if d := difference(p.name, x, y); d != "" {
 			c.differ(project + ": " + d)

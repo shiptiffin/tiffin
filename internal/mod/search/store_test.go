@@ -125,7 +125,7 @@ func TestMoveIn(t *testing.T) {
 		t.Fatalf("crawls %v %d %v", bots, fakes, err)
 	}
 	b, _, _ := st.KVGet(ctx, "platdb", "moved/search")
-	if want := `{"search.crawls":2,"search.days":1,"search.days, left behind":1,"search.pages":1,"search.queries":1,"search.sites":1}`; string(b) != want {
+	if want := `{"no project: gone.com":1,"search.crawls":2,"search.days":1,"search.days, left behind":1,"search.pages":1,"search.queries":1,"search.sites":1}`; string(b) != want {
 		t.Fatalf("moved %s, want %s", b, want)
 	}
 }

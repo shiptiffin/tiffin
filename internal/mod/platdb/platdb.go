@@ -18,8 +18,10 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -257,9 +259,27 @@ func (d *DB) each(ctx context.Context, projects [][2]string, fn func(Tx, string)
 		}
 		d.mu.Unlock()
 		if !again {
-			return err
+			return away(err)
 		}
 	}
+}
+
+// away marks an error that only says Postgres can't be reached: callers and
+// the API then ask to try again instead of reporting a fault.
+func away(err error) error {
+	var ce *pgconn.ConnectError
+	var pe *pgconn.PgError
+	var ne *net.OpError
+	switch {
+	case errors.As(err, &pe):
+		if !strings.HasPrefix(pe.Code, "08") && !strings.HasPrefix(pe.Code, "57P") { // connection lost, shutting down, starting up
+			return err
+		}
+	case errors.As(err, &ce), errors.As(err, &ne), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+	default:
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrNotReady, err)
 }
 
 // Every runs fn in a transaction that sees every project's rows. Join
@@ -271,7 +291,7 @@ func (d *DB) Every(ctx context.Context, fn func(Tx) error) error {
 	if pool == nil {
 		return ErrNotReady
 	}
-	return every(ctx, pool, fn)
+	return away(every(ctx, pool, fn))
 }
 
 func every(ctx context.Context, pool *pgxpool.Pool, fn func(Tx) error) error {
@@ -449,11 +469,19 @@ func Of() *DB {
 }
 
 // Checks reports whether the database is up.
-func (m *Module) Checks(context.Context, *platform.Platform) []platform.Check {
+func (m *Module) Checks(ctx context.Context, _ *platform.Platform) []platform.Check {
 	if m.db == nil {
 		return nil
 	}
 	m.db.mu.RLock()
-	defer m.db.mu.RUnlock()
-	return []platform.Check{{Name: "platform database", OK: !m.db.broken, Detail: m.db.status}}
+	c, pool := platform.Check{Name: "platform database", OK: !m.db.broken, Detail: m.db.status}, m.db.pool
+	m.db.mu.RUnlock()
+	if pool != nil {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			c.OK, c.Detail = false, "not answering: "+err.Error()
+		}
+	}
+	return []platform.Check{c}
 }
