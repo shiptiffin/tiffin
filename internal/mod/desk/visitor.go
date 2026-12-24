@@ -86,7 +86,6 @@ func reply(w http.ResponseWriter, status int, v any) {
 
 type widgetConfig struct {
 	Name        string   `json:"name"`
-	By          string   `json:"by"` // whose model answers
 	Greeting    string   `json:"greeting"`
 	Suggestions []string `json:"suggestions,omitempty"`
 	Color       string   `json:"color,omitempty"`
@@ -108,8 +107,7 @@ func (m *Module) script(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s = m.filled(r.Context(), site.Project, s)
-	pv, _ := llm.ProviderOf(s.model().Provider)
-	cfg, _ := json.Marshal(widgetConfig{s.Name, pv.Name + ", from " + pv.Company, s.Greeting, s.Suggestions, s.Color, s.Side, s.Hide, s.Only})
+	cfg, _ := json.Marshal(widgetConfig{s.Name, s.Greeting, s.Suggestions, s.Color, s.Side, s.Hide, s.Only})
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	_, _ = io.WriteString(w, "window.__tiffinDesk="+string(cfg)+";\n")
 	_, _ = w.Write(widgetJS)

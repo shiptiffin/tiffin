@@ -39,9 +39,10 @@ tiffin desk set shop --set-model claude-sonnet-5-6
 | `claude-opus-5-6`, `gpt-6.3-astra` | The hardest questions, 40 to 80 times the price |
 
 The OpenAI models need an [OpenAI API key](https://platform.openai.com/api-keys), once for the
-box: `tiffin desk key --key "$OPENAI_API_KEY"`. The box tells whose key it is. The chat names
-the maker of the model that answers. New models come with Tiffin updates; when a model is
-withdrawn, its front desks go back to the default.
+box: `tiffin desk key --key "$OPENAI_API_KEY"`. The box tells whose key it is. The chat
+calls itself an AI assistant and doesn't name the model or its maker; say who that is in your
+privacy policy. New models come with Tiffin updates; when a model is withdrawn, its front
+desks go back to the default.
 
 ## Making it yours
 

@@ -418,6 +418,12 @@ func TestLimitsAndFailures(t *testing.T) {
 	}
 }
 
+// Visitors are told that an AI assistant answers, not whose model it is.
+func namesModel(js string) bool {
+	js = strings.ToLower(js)
+	return !strings.Contains(js, "ai assistant") || slices.ContainsFunc([]string{"claude", "anthropic", "haiku", "openai", "gpt"}, func(s string) bool { return strings.Contains(js, s) })
+}
+
 func TestChoosingAModel(t *testing.T) {
 	f := setup(t)
 	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"})
@@ -433,7 +439,7 @@ func TestChoosingAModel(t *testing.T) {
 		}
 		return f.asked[len(f.asked)-1].model.ID
 	}
-	if got := ask(); got != "claude-haiku-5-5" || !strings.Contains(script(), `"by":"Claude, from Anthropic"`) {
+	if got := ask(); got != "claude-haiku-5-5" || namesModel(script()) {
 		t.Fatalf("by default %s answers", got)
 	}
 	if c, _ := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"model": "claude-opus-5-6"}); c != 200 || ask() != "claude-opus-5-6" {
@@ -455,7 +461,7 @@ func TestChoosingAModel(t *testing.T) {
 	if c, b := f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-proj-test"}); c >= 300 {
 		t.Fatalf("OpenAI key: %d %v", c, b)
 	}
-	if c, _ := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"model": "gpt-6-luna"}); c != 200 || ask() != "gpt-6-luna" || !strings.Contains(script(), `"by":"GPT, from OpenAI"`) {
+	if c, _ := f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"model": "gpt-6-luna"}); c != 200 || ask() != "gpt-6-luna" || namesModel(script()) {
 		t.Fatalf("Luna: %d", c)
 	}
 	_, out := f.call("GET", "/v1/desk/models?project=crisp", nil)

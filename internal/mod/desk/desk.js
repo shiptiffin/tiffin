@@ -17,6 +17,9 @@
   if (!hex(c.color) && lum(color) > .75) color = '#1f2937'
   const ink = lum(color) > .32 ? '#111' : '#fff'
   const side = c.side === 'left' ? 'left' : 'right'
+  // On a phone the chat fills the screen. The same words are in the CSS below.
+  const phone = '(max-width:480px),(max-height:480px) and (pointer:coarse)'
+  const small = matchMedia(phone), touch = matchMedia('(pointer:coarse)')
 
   const css = `
 :host{all:initial;position:fixed;z-index:2147483000;bottom:max(18px,env(safe-area-inset-bottom));${side}:18px;font:15px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#1a1a1a}
@@ -29,10 +32,10 @@ button{cursor:pointer;border:0;background:none;color:inherit}
 .open svg{width:24px;height:24px}
 .panel{display:none;flex-direction:column;width:min(370px,calc(100vw - 36px));height:min(560px,calc(100vh - 36px));height:min(560px,calc(100dvh - 36px));background:#fff;border-radius:14px;box-shadow:0 12px 44px rgb(0 0 0/.26);overflow:hidden}
 .on .panel{display:flex}.on .open{display:none}
-header{display:flex;align-items:center;gap:8px;padding:12px 8px 12px 16px;background:${color};color:${ink}}
+header{flex:none;display:flex;align-items:center;gap:8px;padding:10px 8px 10px 16px;background:${color};color:${ink}}
 header b{flex:1;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 header small{display:block;font-size:12px;font-weight:400;opacity:.82}
-.x{width:40px;height:40px;display:grid;place-items:center;border-radius:8px}.x svg{width:18px;height:18px}
+.x{width:44px;height:44px;flex:none;display:grid;place-items:center;border-radius:8px}.x svg{width:18px;height:18px}
 .x:focus-visible{outline-color:${ink}}
 .log{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:16px;display:flex;flex-direction:column;gap:10px}
 .m{max-width:86%;padding:9px 12px;border-radius:12px;background:#f1f2f4;white-space:pre-wrap;overflow-wrap:anywhere;align-self:flex-start}
@@ -43,16 +46,22 @@ header small{display:block;font-size:12px;font-weight:400;opacity:.82}
 @keyframes b{to{opacity:.25}}
 @media(prefers-reduced-motion:reduce){.wait i{animation:none}}
 .sug{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
-.sug button{border:1px solid #cfd3d8;border-radius:10px;padding:8px 12px;text-align:left}.sug button:hover{background:#f6f7f8}
-form{display:flex;gap:8px;padding:10px 12px;border-top:1px solid #e4e6e9}
+.sug button{border:1px solid #cfd3d8;border-radius:10px;padding:10px 12px;min-height:44px;text-align:left}.sug button:hover{background:#f6f7f8}
+form{flex:none;display:flex;align-items:flex-end;gap:8px;padding:10px 12px;border-top:1px solid #e4e6e9}
 .mail{border:1px solid #dfe2e6;border-radius:12px;padding:10px;flex-wrap:wrap}
 .mail label{width:100%;font-size:13.5px;color:#444}
-textarea,input{flex:1;min-width:0;min-height:42px;border:1px solid #b9bec5;border-radius:10px;padding:9px 11px;background:#fff;color:#1a1a1a;font-size:16px;resize:none}
+textarea,input{flex:1;min-width:0;min-height:44px;max-height:120px;border:1px solid #b9bec5;border-radius:10px;padding:9px 11px;background:#fff;color:#1a1a1a;font-size:16px;resize:none}
 textarea::placeholder,input::placeholder{color:#6a7079}
-.go{min-height:42px;padding:0 14px;border-radius:10px;background:${color};color:${ink};font-weight:600}
+.go{min-height:44px;padding:0 14px;border-radius:10px;background:${color};color:${ink};font-weight:600}
 .go:disabled{opacity:.55;cursor:default}
-.note{margin:0;padding:0 14px 10px;font-size:11.5px;color:#666c75}
-@media(max-width:480px){.on{position:fixed;inset:0}.on .panel{width:100vw;height:100vh;height:100dvh;border-radius:0}}
+.note{flex:none;margin:0;padding:0 14px 10px;font-size:11.5px;color:#666c75}
+button,a,textarea,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+@media ${phone}{.on{position:fixed;inset:0;background:#fff}.on .panel{width:100%;height:100%;border-radius:0;box-shadow:none}
+.m{font-size:16px}
+header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right))}
+.panel>form{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
+.note{padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.typing .note{display:none}}
 @media print{:host{display:none}}`
 
   const host = d.createElement('div')
@@ -78,14 +87,49 @@ textarea::placeholder,input::placeholder{color:#6a7079}
   const open = el('button', { className: 'open', type: 'button', ariaLabel: 'Ask a question' }, icon('M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z'))
   const close = el('button', { className: 'x', type: 'button', ariaLabel: 'Close' }, icon('M6 6l12 12M18 6L6 18'))
   const log = el('div', { className: 'log', role: 'log', tabIndex: 0, ariaLabel: 'Conversation' })
-  const text = el('textarea', { rows: 1, maxLength: 1000, placeholder: 'Your question', ariaLabel: 'Your question' })
+  const text = el('textarea', { rows: 1, maxLength: 1000, placeholder: 'Your question', ariaLabel: 'Your question', enterKeyHint: 'send' })
   const go = el('button', { className: 'go', type: 'submit', textContent: 'Send' })
   const form = el('form', {}, text, go)
   const panel = el('div', { className: 'panel', role: 'dialog', ariaLabel: c.name },
     el('header', {}, el('b', {}, c.name, el('small', { textContent: 'AI assistant' })), close), log, form,
-    el('p', { className: 'note', textContent: 'Answered by AI (' + c.by + '). Conversations are saved so we can help and improve.' }))
+    el('p', { className: 'note', textContent: 'Conversations are saved so we can help and improve.' }))
   const box = el('div', {}, panel, open)
+  let offered // the form that asks for an email address
   root.append(box)
+
+  // A phone's keyboard covers the page without resizing it, and iOS scrolls
+  // the page to the field: while someone types, the chat is exactly the part
+  // of the screen that is left. Zoomed in, it stays as it is.
+  const view = window.visualViewport
+  const typing = () => /^(TEXTAREA|INPUT)$/.test(root.activeElement?.tagName)
+  const fit = () => {
+    const on = box.classList.contains('on') && small.matches && touch.matches && typing() && view && view.scale < 1.05
+    const end = log.scrollHeight - log.scrollTop - log.clientHeight < 40
+    box.classList.toggle('typing', !!on)
+    for (const [k, v] of [['margin-top', 'offsetTop'], ['height', 'height']]) on ? panel.style.setProperty(k, view[v] + 'px') : panel.style.removeProperty(k)
+    if (root.activeElement?.type === 'email') offered.scrollIntoView({ block: 'nearest' })
+    else if (end) log.scrollTop = log.scrollHeight
+  }
+  view?.addEventListener('resize', fit)
+  view?.addEventListener('scroll', fit)
+  root.addEventListener('focusin', fit)
+  root.addEventListener('focusout', () => setTimeout(fit))
+  // The page behind a chat that fills the screen doesn't scroll with it.
+  const page = d.documentElement
+  let was
+  const hold = () => {
+    const on = box.classList.contains('on') && small.matches
+    if (on === (was !== undefined)) return
+    if (on) { was = page.style.overflow; page.style.setProperty('overflow', 'hidden') }
+    else { page.style.setProperty('overflow', was); was = undefined }
+    panel.ariaModal = on ? 'true' : null
+  }
+  small.addEventListener('change', () => { hold(); fit() })
+  const grow = () => {
+    text.style.removeProperty('height')
+    if (text.value) text.style.setProperty('height', Math.min(text.scrollHeight + 2, 120) + 'px')
+  }
+  text.addEventListener('input', grow)
 
   // The conversation stays with the tab while the visitor moves between pages.
   const key = 'tiffin-desk'
@@ -121,7 +165,6 @@ textarea::placeholder,input::placeholder{color:#6a7079}
   }
   const problem = e => e instanceof TypeError ? 'No connection. Please try again.' : e.message
 
-  let offered
   const offer = pending => {
     if (state.email || offered?.isConnected) return
     const mail = el('input', { type: 'email', required: true, autocomplete: 'email', placeholder: 'you@example.com', id: 'mail' })
@@ -133,6 +176,7 @@ textarea::placeholder,input::placeholder{color:#6a7079}
       send.disabled = true
       try {
         const j = await post('contact', { email: mail.value, text: pending })
+        mail.blur()
         offered.remove()
         say('desk', j.reply)
         state.email = 1
@@ -156,8 +200,11 @@ textarea::placeholder,input::placeholder{color:#6a7079}
     busy = go.disabled = true
     sug?.remove()
     text.value = ''
+    grow()
+    // The keyboard makes room for the answer.
+    if (touch.matches) text.blur()
     if (!state.log.length) track('Asked the front desk')
-    say('me', q)
+    const mine = say('me', q)
     const wait = el('div', { className: 'm wait', ariaLabel: 'Writing' }, el('i'), el('i'), el('i'))
     log.append(wait)
     log.scrollTop = log.scrollHeight
@@ -168,11 +215,14 @@ textarea::placeholder,input::placeholder{color:#6a7079}
       state.log.push(['me', q], ['desk', j.reply])
       state.log = state.log.slice(-60)
       if (j.offer) offer()
+      // An answer longer than the screen is read from its start.
+      log.scrollTop = Math.min(log.scrollHeight, mine.offsetTop - log.offsetTop - 12)
       save()
     } catch (e) {
       wait.remove()
       say('desk', problem(e), 'err')
       text.value = q
+      grow()
     }
     busy = go.disabled = false
   }
@@ -187,6 +237,8 @@ textarea::placeholder,input::placeholder{color:#6a7079}
   let begun
   const show = on => {
     box.className = on ? 'on' : ''
+    hold()
+    fit()
     host.style.removeProperty('bottom')
     state.open = on
     save()
@@ -204,7 +256,8 @@ textarea::placeholder,input::placeholder{color:#6a7079}
         log.append(sug)
       }
     }
-    text.focus()
+    // On a touch screen the keyboard waits until someone wants to type.
+    touch.matches ? close.focus({ preventScroll: true }) : text.focus()
   }
   open.addEventListener('click', () => { show(true); track('Opened the front desk') })
   close.addEventListener('click', () => show(false))
@@ -244,5 +297,5 @@ textarea::placeholder,input::placeholder{color:#6a7079}
   }
   addEventListener('popstate', place)
   d.body.append(host)
-  if (state.open && innerWidth > 480) show(true)
+  if (state.open && !small.matches) show(true)
 })()
