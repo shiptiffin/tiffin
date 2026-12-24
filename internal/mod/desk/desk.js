@@ -93,9 +93,11 @@ textarea::placeholder,input::placeholder{color:#6a7079}
   try { state = JSON.parse(sessionStorage.getItem(key)) || state } catch {}
   const save = () => { try { sessionStorage.setItem(key, JSON.stringify(state)) } catch {} }
 
-  // Paths and addresses of this site in an answer become links.
-  const linked = s => s.split(/((?:https?:\/\/[^\s)]+|(?<![\w/.])\/[a-z0-9][\w/-]*))/i).map((p, i) => {
-    if (i % 2 === 0) return p
+  // Paths and addresses of this site in an answer become links. The last part
+  // takes whole words, so "and/or" is not a path (a lookbehind would stop the
+  // whole script in Safari before 16.4).
+  const linked = s => s.split(/(https?:\/\/[^\s)]+|\/[a-z0-9][\w/-]*|[\w/.]+)/i).map((p, i) => {
+    if (i % 2 === 0 || !/^(?:https?:\/\/|\/[a-z0-9])/i.test(p)) return p
     let u
     try { u = new URL(p.replace(/[.,;:!?]+$/, ''), location.origin) } catch { return p }
     if (u.origin !== location.origin) return p

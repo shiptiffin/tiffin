@@ -165,6 +165,15 @@ func TestReadsTheSite(t *testing.T) {
 	}
 }
 
+// Safari before 16.4 can't read a lookbehind: one stops the whole script.
+func TestScriptRunsInOlderSafari(t *testing.T) {
+	for _, no := range []string{"(?<=", "(?<!"} {
+		if strings.Contains(string(widgetJS), no) {
+			t.Errorf("desk.js has a lookbehind, %s", no)
+		}
+	}
+}
+
 func TestVisitorConversation(t *testing.T) {
 	f := setup(t)
 	if hosts := f.m.scriptHosts(); hosts != nil {
