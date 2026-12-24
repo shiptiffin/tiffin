@@ -325,14 +325,17 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   const aside = () => {
     if (box.classList.contains('on')) return
     const field = /^(INPUT|TEXTAREA|SELECT)$/.test(d.activeElement?.tagName)
-    box.classList.toggle('away', small.matches && touch.matches && (down || field || covers()))
-    if (bubble.classList.contains('up') && over()) drop()
+    const phone = small.matches && touch.matches
+    if (bubble.classList.contains('up') && (phone && (field || covers()) || over())) drop()
+    // With its bubble up the button stays while they read on.
+    box.classList.toggle('away', phone && (down && !bubble.classList.contains('up') || field || covers()))
   }
 
   // Once per visitor, after a while on a page, a bubble by the button asks a
   // question people have, so they learn that the chat is there. It waits
-  // while someone types, for a dialog, and for room that covers no button or
-  // field; it stays away from checkouts. In a test half the visitors don't
+  // while someone types or scrolls, for a dialog, and for room that covers no
+  // button or field; it stays away from checkouts. On a phone it brings the
+  // button back if that stepped aside for reading. In a test half the visitors don't
   // get it, and are noted at the same moment as those who do.
   const bubble = el('div', { className: 'bubble', role: 'group', ariaLabel: 'A question you can ask' })
   const seen = 'tiffin-desk-bubble'
@@ -347,30 +350,34 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     }
     return false
   }
-  let gone, tries = 0
+  let gone, tries = 0, moved = 0
   const offerBubble = () => {
     try { if (localStorage.getItem(seen)) return } catch { return }
     if (begun || state.log.length || tries++ > 90) return
     const wait = () => setTimeout(offerBubble, 2000)
     if (d.hidden || host.hidden || /(^|\/)(checkout|cart|pay|payment|buy|order|thanks?|thank-you|success|login|sign-?in|sign-?up|account)(\/|$)/i.test(location.pathname)
       || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(d.activeElement?.tagName) || d.activeElement?.isContentEditable
-      || box.classList.contains('away') || d.querySelector('dialog[open],[aria-modal=true]')) return wait()
+      || Date.now() - moved < 1500 || d.querySelector('dialog[open],[aria-modal=true]')) return wait()
+    const was = down
+    const back = () => { down = was; aside() }
+    down = false
+    aside()
     bubble.classList.add('try')
-    const no = over()
+    const no = box.classList.contains('away') || over()
     bubble.classList.remove('try')
-    if (no) return wait()
-    try { localStorage.setItem(seen, '1') } catch { return }
-    if (c.bubbleTest && Math.random() < .5) return track('Chat bubble held back')
+    if (no) { back(); return wait() }
+    try { localStorage.setItem(seen, '1') } catch { return back() }
+    if (c.bubbleTest && Math.random() < .5) { back(); return track('Chat bubble held back') }
     bubble.classList.add('up')
     track('Chat bubble shown')
-    gone = setTimeout(drop, 15000)
+    gone = setTimeout(() => { drop(); aside() }, 15000)
   }
   if (c.bubble) {
     const q = el('button', { type: 'button', textContent: c.bubble })
     const no = el('button', { className: 'x', type: 'button', ariaLabel: 'Dismiss' }, icon('M6 6l12 12M18 6L6 18'))
     // The question is ready to send, or to change.
     q.addEventListener('click', () => { enter('bubble'); text.textContent = c.bubble; if (!touch.matches) toEnd() })
-    no.addEventListener('click', () => { drop(); track('Chat bubble dismissed') })
+    no.addEventListener('click', () => { drop(); aside(); track('Chat bubble dismissed') })
     // Someone reading it, or on it with the keyboard, keeps it.
     bubble.addEventListener('pointerenter', () => clearTimeout(gone))
     bubble.addEventListener('focusin', () => clearTimeout(gone))
@@ -389,7 +396,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   const later = () => { clearTimeout(soon); soon = setTimeout(() => { clear(); aside() }, 150) }
   const place = () => { host.hidden = hidden(); later() }
   place()
-  addEventListener('scroll', () => { scrolled(); later() }, { passive: true })
+  addEventListener('scroll', () => { moved = Date.now(); scrolled(); later() }, { passive: true })
   d.addEventListener('focusin', later)
   d.addEventListener('focusout', later)
   addEventListener('resize', later)

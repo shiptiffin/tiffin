@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/shiptiffin/tiffin/internal/mod/platdb"
 	"github.com/shiptiffin/tiffin/internal/mod/platdb/pgtest"
@@ -226,5 +227,29 @@ func TestOpen(t *testing.T) {
 	defer d.Close()
 	if err := d.In(ctx, "nobody", func(platdb.Tx) error { return nil }); !errors.Is(err, state.ErrNoProject) {
 		t.Fatalf("an unknown project: %v", err)
+	}
+}
+
+// Work that is under way when the database closes ends first.
+func TestCloseWaitsForWork(t *testing.T) {
+	d := pgtest.Open(t, projects(t, "a", "b"))
+	closed := make(chan struct{})
+	worked := make(chan error, 1)
+	go func() {
+		worked <- d.Each(context.Background(), []string{"a", "b"}, func(_ platdb.Tx, p string) error {
+			if p == "a" {
+				go func() { d.Close(); close(closed) }()
+				time.Sleep(100 * time.Millisecond)
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("closing the database hangs while it is in use")
+	}
+	if err := <-worked; err != nil {
+		t.Fatal(err)
 	}
 }

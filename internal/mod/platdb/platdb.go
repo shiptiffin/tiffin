@@ -113,13 +113,15 @@ func (d *DB) Open(ctx context.Context, dsn string) error {
 	return nil
 }
 
-// Close drops the connections.
+// Close drops the connections, once the work that is under way has ended. It
+// waits without the lock, which that work needs too.
 func (d *DB) Close() {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.pool != nil {
-		d.pool.Close()
-		d.pool = nil
+	pool := d.pool
+	d.pool = nil
+	d.mu.Unlock()
+	if pool != nil {
+		pool.Close()
 	}
 }
 
