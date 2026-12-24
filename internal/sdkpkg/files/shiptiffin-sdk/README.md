@@ -94,6 +94,7 @@ needs is already in the environment.
 | [`/email`](#email) | Sends mail, React Email components included |
 | [`/analytics`](#analytics) | Server-side events for the box's cookieless analytics |
 | [`/vitals`, `/next/vitals`](#web-vitals) | Web Vitals from real visitors |
+| [`/experiments`](#experiments) | Which version of an experiment to show a visitor |
 | [`/client`](#in-the-browser) | Browser helpers: `uploadFile`, `subscribeRun`, the bot check |
 | [`/client/auth`](#sign-in) | Better Auth's browser client set up for the box (needs `better-auth`) |
 | [`/next/*`](#nextjs-cache-and-images) | Next.js cache handlers backed by Valkey, and an image loader |
@@ -446,6 +447,21 @@ await revenue({ id: refund.id, amount: 4900, currency: "usd", refund: order.id }
 
 `amount` is in the currency's smallest unit (cents). It never throws; while Stripe is connected
 the calls are ignored (`{ ok: false, ignored: "stripe connected" }`) so nothing counts twice.
+
+## Experiments
+
+```ts
+import { version } from "@shiptiffin/sdk/experiments";
+
+const showPrice = version(request, "price-on-home") === "b"; // "a" is the site as it is today
+```
+
+The box shares visitors out and gives each the same version every time. Pass a `Request` or its
+headers (`await headers()` in Next.js, `Astro.request` in Astro). Without a box, before the
+experiment starts and after it is finished everyone gets `"a"`; `?tiffin-version=price-on-home:b`
+shows the other one. A finished (static) page needs no code: the box puts
+`data-experiment-price-on-home="b"` on its `<html>` tag for your CSS. Plan and start one with
+`tiffin experiments`.
 
 ## Web Vitals
 
