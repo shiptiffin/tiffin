@@ -299,7 +299,7 @@ export interface paths {
         put?: never;
         /**
          * Connect Stripe for revenue attribution
-         * @description Connects revenue to the project's Stripe hook: its events (routed to the project by the hooks module, charge.succeeded, charge.captured, charge.refunded, checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid, customer.subscription.created, customer.subscription.updated, customer.subscription.deleted) become payments, refunds and subscriptions, and the source's API key imports the last 12 months in the background (stripe status shows progress). On a shared Stripe source only what is routed to the project is imported. Needs marketing attribution on and a Stripe hook whose source has a key (tiffin hooks sources set-key). Payments are then matched to accounts and to where they came from: pass metadata.tiffin_user (the user id) on the Checkout Session and subscription for exact matches; client_reference_id counts too when it is a user id. Connecting again runs a failed import again, or brings subscriptions up to date. A connection from before hooks loses its own webhook endpoint in Stripe; what it imported stays. The Stripe source's key: a restricted key with Events: Read; PaymentIntents: Read; Charges and Refunds: Read; Invoices: Read; Subscriptions: Read; Checkout Sessions: Read; Products: Read; Balance: Read; Customers: Read (None for everything else).
+         * @description Connects revenue to the project's Stripe hook: its events (routed to the project by the hooks module, charge.succeeded, charge.captured, charge.refunded, checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid, customer.subscription.created, customer.subscription.updated, customer.subscription.deleted, charge.dispute.created, charge.dispute.updated, charge.dispute.closed) become payments, refunds and subscriptions, and the source's API key imports the last 12 months in the background (stripe status shows progress). On a shared Stripe source only what is routed to the project is imported. Needs marketing attribution on and a Stripe hook whose source has a key (tiffin hooks sources set-key). Payments are then matched to accounts and to where they came from: pass metadata.tiffin_user (the user id) on the Checkout Session and subscription for exact matches; client_reference_id counts too when it is a user id. Connecting again runs a failed import again, or brings subscriptions up to date. A connection from before hooks loses its own webhook endpoint in Stripe; what it imported stays. The Stripe source's key: a restricted key with Events: Read; PaymentIntents: Read; Charges and Refunds: Read; Invoices: Read; Subscriptions: Read; Checkout Sessions: Read; Products: Read; Balance: Read; Customers: Read (None for everything else).
          */
         post: operations["analytics-stripe-connect"];
         /**
@@ -7596,7 +7596,7 @@ export interface components {
             refunds: number;
             /**
              * Format: int64
-             * @description Payments by customers who had paid before (subscription renewals, repeat purchases)
+             * @description Of those, payments that continue a subscription. Buying again is a new payment.
              */
             renewals: number;
             /**

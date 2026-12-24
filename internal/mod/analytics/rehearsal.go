@@ -163,7 +163,8 @@ func (m *Module) rehearsal(ctx context.Context, root, dsn string) (r Rehearsal) 
 	if err := os.MkdirAll(filepath.Join(dir, "analytics"), 0o700); err != nil {
 		return fail(err)
 	}
-	for _, f := range []string{"analytics.db", "attribution.db"} {
+	for _, f := range []string{"analytics", "attribution"} {
+		f += ".db"
 		if err := datakit.SQLiteSnapshot(ctx, filepath.Join(root, "analytics", f), filepath.Join(dir, "analytics", f)); err != nil {
 			return fail(fmt.Errorf("copying %s: %w", f, err))
 		}
@@ -181,12 +182,12 @@ func (m *Module) rehearsal(ctx context.Context, root, dsn string) (r Rehearsal) 
 		_ = json.Unmarshal(b, &r.Rows)
 	}
 
-	lite, err := OpenSQLite(filepath.Join(dir, "analytics", "analytics.db"))
+	lite, err := OpenSQLite(filepath.Join(dir, mv.Attach["stats"]))
 	if err != nil {
 		return fail(err)
 	}
 	defer lite.Close()
-	attr, err := openAttrStore(filepath.Join(dir, "analytics", "attribution.db"))
+	attr, err := openAttrStore(filepath.Join(dir, mv.File))
 	if err != nil {
 		return fail(err)
 	}

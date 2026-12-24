@@ -7060,9 +7060,11 @@ Attribution answers "which sources and campaigns bring us customers". With it on
 change but not apply it (`403`, "an API key can't turn on marketing attribution"); people
 in the dashboard and the owner token can. The plan step says it is turning
 attribution on and names the privacy text's version, so History records what the person
-was shown. Turning it off stops it and disconnects Stripe; what it saved stays, and
-`tiffin analytics delete shop --what people` (or `sales`) removes it. Anyone whose browser
-sends Global Privacy Control is left out of all of it.
+was shown. Turning it off stops it and disconnects Stripe. The payments stay; what links
+visits, sign-ups and payments to people is deleted 30 days later, as the privacy text
+says, unless you turn it on again. `tiffin analytics delete shop --what people` (or
+`sales`) removes it at once. Anyone whose browser sends Global Privacy Control is left
+out of all of it.
 
 **Your privacy policy has to say so.** Attribution is marketing measurement, which the
 cookie-free exemption for audience measurement doesn't cover (CNIL, 2025). The box writes
@@ -7149,7 +7151,9 @@ name.
 2. The Stripe customer's email, matched to an account of the project's sign-in.
 3. The visit the buyer came back to from Checkout (a page with `?session_id=cs_...`, as
    Stripe's success URL sends): credited to that visit, with no account.
-4. An earlier payment by the same Stripe customer: a renewal, credited like the first.
+4. An earlier payment by the same Stripe customer: credited like the first.
+
+A payment is a **renewal** when it continues a subscription. Buying again is a new payment.
 
 The rest show as unmatched, with the reason; `tiffin analytics revenue match` tries again
 (after you add `metadata.tiffin_user`, say).
@@ -7175,7 +7179,7 @@ await revenue({ id: order.id, amount: 1999, currency: "eur", user: user.id }, { 
 ```
 
 `amount` is in the currency's smallest unit; `refund: "<id of the payment>"` records a
-refund, `renewal: true` a renewal. Without `user`, the request's visit gets the credit.
+refund, `renewal: true` a subscription going on. Without `user`, the request's visit gets the credit.
 
 ### The first-visit cookie
 
