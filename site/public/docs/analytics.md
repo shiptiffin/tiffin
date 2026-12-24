@@ -91,7 +91,8 @@ far down they were seen and where people went next; the pages visits end on; the
 and links clicked, with those clicked again and again because nothing happened; and forms
 begun against forms sent. `journeys` follows single visits from page to page, with the
 details of custom events (which plan, which exam) and questions to the
-[front desk](https://shiptiffin.com/docs/front-desk.md). Both take the same filters as the overview. In the dashboard
+[front desk](https://shiptiffin.com/docs/front-desk.md). Both take the same filters as the overview, and `--version KEY:b`
+keeps the visits that were given one version of an [experiment](https://shiptiffin.com/docs/experiments.md). In the dashboard
 they are under **Analytics › Journeys**, and every project's together under **Journeys**.
 
 Each visit counts once, at the furthest it got:
@@ -613,7 +614,8 @@ No location finer than the country. No names, email addresses or account IDs
 (in page addresses, email addresses become `[email]`, IDs `[id]` and codes in private
 links `[private]`; links followed out of the site are kept without their query string or fragment). No tracking
 across sites: the same person on two sites is two unrelated visitors. Bots are
-not counted, and neither is anyone whose browser sends Global Privacy Control.
+not counted, and neither is anyone whose browser sends Global Privacy Control. While the site
+tries versions of a page ([experiments](https://shiptiffin.com/docs/experiments.md)), a visit also notes which it was shown.
 
 **Where it is kept, and for how long.** On the server that runs the site, and
 nowhere else: nothing is sent to Tiffin or to any other company. Visits are kept

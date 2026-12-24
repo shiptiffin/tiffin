@@ -747,7 +747,7 @@ automatic events from deploys.
 
 Not yet: Bing Webmaster Tools data (IndexNow covers Bing's indexing), Google's AI
 Overviews and AI Mode report and Bing's AI Performance report (no API, and no CSV import
-yet), and Analytics › Search filtered by country, device or search type.
+yet), and Search filtered by country, device or search type.
 
 - Google Search Console (Settings › Search engines › Connect with Google) goes through
   ShipTiffin's Google app on a managed box, which then needs shiptiffin.com to renew its
