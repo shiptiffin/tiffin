@@ -72,6 +72,9 @@ func sets() []fileSet {
 			// The country database is downloaded by provisioning on every box.
 			Skip: func(rel string, _ fs.DirEntry, _ bool) bool { return strings.HasSuffix(rel, ".mmdb") },
 			Keep: func(bool) []string { return []string{"*.mmdb"} }},
+		{Name: "desk", Path: under("desk"), Detail: "front desk conversations", SQLite: true},
+		{Name: "search", Path: under("search"), Detail: "search history", SQLite: true},
+		{Name: "hooks", Path: under("hooks"), Detail: "webhook inbox", SQLite: true},
 		{Name: "observe", Path: under("observe"), Detail: "error issues, alert rules, retention settings", SQLite: true,
 			Skip: func(rel string, d fs.DirEntry, history bool) bool {
 				top := strings.SplitN(rel, "/", 2)[0]
@@ -110,6 +113,18 @@ func sets() []fileSet {
 		{Name: "runtime-deploys", Path: under("runtime/deploys"), Detail: "build logs", History: true, Live: true},
 		{Name: "postgres-snapshots", Path: under("backups/snapshots"), Detail: "database snapshots taken before destructive changes", History: true, Live: true},
 	}
+}
+
+// Covers says whether a box export has the SQLite database at path (as a
+// consistent snapshot, not a file copy).
+func Covers(p *platform.Platform, path string) bool {
+	for _, s := range sets() {
+		rel, ok := strings.CutPrefix(path, s.Path(p)+"/")
+		if ok && s.SQLite && (s.Skip == nil || !s.Skip(rel, nil, false)) {
+			return true
+		}
+	}
+	return false
 }
 
 func setByName(name string) (fileSet, bool) {

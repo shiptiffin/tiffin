@@ -25,11 +25,15 @@ import (
 
 	"github.com/shiptiffin/tiffin/internal/edge"
 	"github.com/shiptiffin/tiffin/internal/llm"
+	"github.com/shiptiffin/tiffin/internal/mod/backup"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
-func init() { platform.Register(&Module{}) }
+func init() {
+	platform.Register(&Module{})
+	backup.Include("desk", "/var/lib/tiffin/desk")
+}
 
 const (
 	port = "7093"

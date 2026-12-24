@@ -27,12 +27,16 @@ import (
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/edge"
+	"github.com/shiptiffin/tiffin/internal/mod/backup"
 	"github.com/shiptiffin/tiffin/internal/mod/domains"
 	"github.com/shiptiffin/tiffin/internal/mod/runtime"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
-func init() { platform.Register(New()) }
+func init() {
+	platform.Register(New())
+	backup.Include("search", "/var/lib/tiffin/search")
+}
 
 const (
 	kvNS = "search"

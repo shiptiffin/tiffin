@@ -299,8 +299,8 @@ replaces the earlier delete's saved data. Deleting the project removes everythin
 ## Backups
 
 A daily full backup and an incremental one every 6 hours of Postgres (pgBackRest),
-Valkey, files, email, analytics and the box's own state; the last 7 fulls are kept, with
-their incrementals. They stay on the box, and are copied off it when you set a destination
+Valkey, files, email, analytics, search history, front desk conversations and the box's own
+state; the last 7 fulls are kept, with their incrementals. They stay on the box, and are copied off it when you set a destination
 (below). Postgres also archives its log of changes (WAL) continuously, so between backups
 it can go back to any moment, not just to a backup.
 
@@ -399,7 +399,7 @@ What is copied, and how:
   than the rest of its set (it is taken when the copy runs), so only sets from the last 6
   hours are copied, and never the safety backup of a restore.
 - **Everything else** in the set (the Valkey snapshot, the platform state and box key, and
-  registered files: buckets, mail, analytics, issues, apps' disk folders) goes to
+  registered files: buckets, mail, analytics, conversations, issues, apps' disk folders) goes to
   `<prefix>/tiffin/` as compressed, encrypted chunks of up to 4 MiB, named by a keyed
   hash of their content. A chunk the bucket already has is not sent again, so a copy
   sends only what changed since the last one. Every file is read each time (a file's

@@ -83,6 +83,16 @@ func Include(name, path string, units ...string) {
 	includes[name] = include{path, units}
 }
 
+// Covers says whether every backup set has the file or directory at path.
+func Covers(path string) bool {
+	for _, inc := range included() {
+		if path == inc.path || strings.HasPrefix(path, inc.path+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func included() map[string]include {
 	incMu.Lock()
 	defer incMu.Unlock()
