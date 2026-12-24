@@ -451,7 +451,10 @@ func (m *Module) stripeProducts(ctx context.Context, project string, c *stripeCo
 		if a.Payments != b.Payments {
 			return a.Payments > b.Payments
 		}
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		if x, y := strings.ToLower(a.Name), strings.ToLower(b.Name); x != y {
+			return x < y
+		}
+		return a.ID < b.ID // two products can share a name
 	})
 	return out, nil
 }
