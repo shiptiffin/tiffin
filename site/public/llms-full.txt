@@ -1893,7 +1893,7 @@ the box unless you [copy them off it](https://shiptiffin.com/docs/data.md#copies
 ## Backups
 
 - **Point-in-time restore is for Postgres only.** Valkey (KV), files (buckets, mail,
-  analytics, app disk folders) and the platform state keep no log between backups, so a
+  app disk folders) and the platform state keep no log between backups, so a
   restore to a moment puts them back to the newest backup set at or before it: up to 6
   hours earlier with the default schedule (more often: `tiffin backups schedule
   --incremental-every-hours 1`).
@@ -4102,8 +4102,8 @@ replaces the earlier delete's saved data. Deleting the project removes everythin
 ## Backups
 
 A daily full backup and an incremental one every 6 hours of Postgres (pgBackRest),
-Valkey, files, email, analytics and the box's own state; front desk conversations and
-search history are in Postgres and so in its backups. The last 7 fulls are kept, with their incrementals. They stay on the box, and are copied off it when you set a destination
+Valkey, files, email and the box's own state; analytics, sales, front desk conversations
+and search history are in Postgres and so in its backups. The last 7 fulls are kept, with their incrementals. They stay on the box, and are copied off it when you set a destination
 (below). Postgres also archives its log of changes (WAL) continuously, so between backups
 it can go back to any moment, not just to a backup.
 
@@ -4204,7 +4204,7 @@ What is copied, and how:
   than the rest of its set (it is taken when the copy runs), so only sets from the last 6
   hours are copied, and never the safety backup of a restore.
 - **Everything else** in the set (the Valkey snapshot, the platform state and box key, and
-  registered files: buckets, mail, analytics, issues, apps' disk folders) goes to
+  registered files: buckets, mail, issues, apps' disk folders) goes to
   `<prefix>/tiffin/` as compressed, encrypted chunks of up to 4 MiB, named by a keyed
   hash of their content. A chunk the bucket already has is not sent again, so a copy
   sends only what changed since the last one. Every file is read each time (a file's
@@ -7494,13 +7494,20 @@ visit statistics and the request logs.
 
 ## Storage and limits
 
-Events and daily rollups live in one SQLite file on the data disk
-(`/var/lib/tiffin/analytics/analytics.db`), written in batches every second; the
-realtime view is kept in memory and rebuilt from the file when the box restarts.
-This comfortably handles side-project traffic (hundreds of thousands of events a
-day). The store sits behind a small interface so a Postgres store (partitioned
-events) can replace it for busier boxes. Deleting the project deletes its analytics
-data; shortening `retentionDays` deletes older events.
+Events, visits, people and sales live in the box's Postgres, in the platform's own
+database (`tiffin_platform`), written in batches every second and backed up with the
+rest of it. No app can read that database. The realtime view is kept in memory and
+rebuilt when the box restarts. This comfortably handles side-project traffic (hundreds
+of thousands of events a day). Deleting the project deletes its analytics data;
+shortening `retentionDays` deletes older events.
+
+While Postgres is down your sites keep being counted: page views wait in the access
+log, Stripe events in the webhook inbox, clicks, sign-ups and Web Vitals in memory. Only
+those in memory are lost if the box also restarts before Postgres is back.
+
+A box from before v0.44 moves its analytics over from the SQLite files it used, in the
+first start after the update. It asks both sides every question the dashboard asks, and
+stays on the files if one answer differs. `tiffin doctor` says which it is on.
 
 What analytics doesn't do yet: see [What works and what doesn't](https://shiptiffin.com/docs/limits.md#analytics).
 
@@ -7737,10 +7744,10 @@ What goes in:
 |---|---|
 | Platform state: projects, change history, settings, deploy records, API keys, people, passkeys | a consistent SQLite copy |
 | Secrets | inside the state, **still encrypted** to the box key |
-| Every Postgres database (auth users, queue jobs, front desk conversations and search history live there too) | `pg_dump`, plain SQL, plus roles and pg_cron jobs |
+| Every Postgres database (auth users, queue jobs, analytics, sales, front desk conversations and search history live there too) | `pg_dump`, plain SQL, plus roles and pg_cron jobs |
 | Valkey | an RDB snapshot |
 | Buckets and objects, S3 accounts | the storage tree, metadata included |
-| Email inbox and outbox, analytics, the webhook inbox, error issues and alert rules | file copies (SQLite stores snapshotted) |
+| Email inbox and outbox, the webhook inbox, error issues and alert rules | file copies (SQLite stores snapshotted) |
 | Apps | the live deploys' container images and static sites, and the git repositories |
 | HTTPS | the box's certificate authority and certificates |
 

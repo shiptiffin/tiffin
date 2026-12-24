@@ -24,8 +24,8 @@
     "updated": "2026-12-12"
   },
   "limits": {
-    "sha": "40f426970f18d4eb",
-    "updated": "2026-12-23"
+    "sha": "6b741edfa7945884",
+    "updated": "2026-12-24"
   },
   "security": {
     "sha": "1d7dabe3ea26eb3c",
@@ -36,7 +36,7 @@
     "updated": "2026-12-23"
   },
   "data": {
-    "sha": "9d1cd526ae878bfb",
+    "sha": "422c553929da7c38",
     "updated": "2026-12-24"
   },
   "storage": {
@@ -76,7 +76,7 @@
     "updated": "2026-12-23"
   },
   "analytics": {
-    "sha": "69b686889cbfa2c9",
+    "sha": "925a5e46588e6a16",
     "updated": "2026-12-24"
   },
   "protection": {
@@ -84,7 +84,7 @@
     "updated": "2026-12-12"
   },
   "moving": {
-    "sha": "526d3a0d8b17eece",
+    "sha": "0ff52d0026ca60cb",
     "updated": "2026-12-24"
   },
   "always-on-agents": {

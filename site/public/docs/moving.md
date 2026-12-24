@@ -144,10 +144,10 @@ What goes in:
 |---|---|
 | Platform state: projects, change history, settings, deploy records, API keys, people, passkeys | a consistent SQLite copy |
 | Secrets | inside the state, **still encrypted** to the box key |
-| Every Postgres database (auth users, queue jobs, front desk conversations and search history live there too) | `pg_dump`, plain SQL, plus roles and pg_cron jobs |
+| Every Postgres database (auth users, queue jobs, analytics, sales, front desk conversations and search history live there too) | `pg_dump`, plain SQL, plus roles and pg_cron jobs |
 | Valkey | an RDB snapshot |
 | Buckets and objects, S3 accounts | the storage tree, metadata included |
-| Email inbox and outbox, analytics, the webhook inbox, error issues and alert rules | file copies (SQLite stores snapshotted) |
+| Email inbox and outbox, the webhook inbox, error issues and alert rules | file copies (SQLite stores snapshotted) |
 | Apps | the live deploys' container images and static sites, and the git repositories |
 | HTTPS | the box's certificate authority and certificates |
 
