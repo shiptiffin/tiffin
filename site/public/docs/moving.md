@@ -147,7 +147,7 @@ What goes in:
 | Every Postgres database (with auth users and queue jobs, which live there) | `pg_dump`, plain SQL, plus roles and pg_cron jobs |
 | Valkey | an RDB snapshot |
 | Buckets and objects, S3 accounts | the storage tree, metadata included |
-| Email inbox and outbox, analytics, error issues and alert rules | file copies (SQLite stores snapshotted) |
+| Email inbox and outbox, analytics, search history, front desk conversations, the webhook inbox, error issues and alert rules | file copies (SQLite stores snapshotted) |
 | Apps | the live deploys' container images and static sites, and the git repositories |
 | HTTPS | the box's certificate authority and certificates |
 
