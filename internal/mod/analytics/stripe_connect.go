@@ -213,8 +213,8 @@ func (m *Module) deleteLegacyEndpoint(ctx context.Context, c *stripeConn) string
 	return ""
 }
 
-// disconnectStripe forgets the connection and deletes the project's
-// Stripe revenue. warn says what could not be done.
+// disconnectStripe forgets the connection; the payments it brought stay.
+// warn says what could not be done.
 func (m *Module) disconnectStripe(ctx context.Context, project string) (warn string, err error) {
 	c, ok := m.stripeConn(ctx, project)
 	if !ok {
@@ -361,25 +361,26 @@ func (m *Module) backfill(ctx context.Context, project, source string, sa *strip
 		f()
 		st.mu.Unlock()
 	}
-	for _, status := range []string{"active", "past_due"} {
-		err := sa.list(ctx, "/v1/subscriptions", url.Values{"status": {status}, "expand[]": {"data.discounts", "data.latest_invoice"}}, func(raw json.RawMessage) error {
-			if mine, err := m.owns(ctx, project, source, "customer.subscription.updated", raw); err != nil || !mine {
-				return err
-			}
-			var s stSubscription
-			if err := json.Unmarshal(raw, &s); err != nil {
-				return err
-			}
-			count(func() { prog.Subscriptions++ })
-			return m.recordSubscription(ctx, project, sa, &s, time.Now(), false)
-		})
-		if err != nil {
-			return fmt.Errorf("subscriptions: %w", err)
+	// Every subscription, ended ones too: how long people stay is history.
+	err := sa.list(ctx, "/v1/subscriptions", url.Values{"status": {"all"}, "expand[]": {"data.discounts", "data.latest_invoice"}}, func(raw json.RawMessage) error {
+		if mine, err := m.owns(ctx, project, source, "customer.subscription.updated", raw); err != nil || !mine {
+			return err
 		}
+		var s stSubscription
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return err
+		}
+		if s.Status == "active" || s.Status == "past_due" {
+			count(func() { prog.Subscriptions++ })
+		}
+		return m.recordSubscription(ctx, project, sa, &s, time.Now(), false)
+	})
+	if err != nil {
+		return fmt.Errorf("subscriptions: %w", err)
 	}
 	byPI := map[string]hints{}      // payment intent → checkout and invoice links
 	byInvoice := map[string]hints{} // invoice → its subscription, reason, checkout
-	err := sa.list(ctx, "/v1/checkout/sessions", mergeQ(since(from), url.Values{"status": {"complete"}, "expand[]": {"data.line_items"}}), func(raw json.RawMessage) error {
+	err = sa.list(ctx, "/v1/checkout/sessions", mergeQ(since(from), url.Values{"status": {"complete"}, "expand[]": {"data.line_items"}}), func(raw json.RawMessage) error {
 		if mine, err := m.owns(ctx, project, source, "checkout.session.completed", raw); err != nil || !mine {
 			return err
 		}
@@ -387,14 +388,17 @@ func (m *Module) backfill(ctx context.Context, project, source string, sa *strip
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return err
 		}
+		h := sessionHints(&s)
 		if s.LineItems != nil && !s.LineItems.HasMore {
+			h.Lines = payLines(s.LineItems.Data)
 			if err := m.recordLineItems(ctx, project, itemCheckout, s.ID, s.LineItems.Data); err != nil {
 				return err
 			}
-		} else if err := m.sessionItems(ctx, project, sa, s.ID); err != nil && m.p.Log != nil {
+		} else if lines, err := m.sessionItems(ctx, project, sa, s.ID); err == nil {
+			h.Lines = lines
+		} else if m.p.Log != nil {
 			m.p.Log.Warn("analytics: a Checkout Session's products", "project", project, "session", s.ID, "err", err)
 		}
-		h := sessionHints(&s)
 		if s.PaymentIntent.ID != "" {
 			byPI[s.PaymentIntent.ID] = h
 		}
@@ -446,6 +450,10 @@ func (m *Module) backfill(ctx context.Context, project, source string, sa *strip
 		}
 		if ch := ip.Payment.Charge.ID; ch != "" {
 			byCharge[ch] = h
+		}
+		if ok { // paid in parts: the first carries what it was for
+			h.Lines = nil
+			byInvoice[ip.Invoice.ID] = h
 		}
 		return nil
 	})
@@ -527,5 +535,8 @@ func mergeHints(a, b hints) hints {
 	fill(&a.RefUser, b.RefUser)
 	fill(&a.Email, b.Email)
 	fill(&a.BillingReason, b.BillingReason)
+	if len(a.Lines) == 0 {
+		a.Lines = b.Lines
+	}
 	return a
 }

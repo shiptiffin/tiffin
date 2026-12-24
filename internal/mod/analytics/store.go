@@ -18,9 +18,9 @@ import (
 	_ "github.com/ncruces/go-sqlite3/driver"
 )
 
-// Store is where events and rollups live. The SQLite implementation below
-// is what boxes use today; the interface is small so a Postgres
-// implementation (partitioned events, COPY ingest) can replace it.
+// Store is where events and rollups live. The SQLite implementation below is
+// what boxes use today; pgStore is its successor in the platform database,
+// checked against it (rehearsal.go) before it takes over.
 type Store interface {
 	Insert(ctx context.Context, evs []Event) error
 	Rollup(ctx context.Context, project, app, day string) error
@@ -87,6 +87,7 @@ type Event struct {
 	// Person is the first-visit cookie's id, on page views of visitors who
 	// have one: what makes a later visit the same person's.
 	Person string
+	id     int64 // pgStore's
 }
 
 // Query selects events: one project, optionally one app, a time range and
@@ -607,8 +608,8 @@ func (s *sqliteStore) CustomEvents(ctx context.Context, q Query, limit int) ([]E
 }
 
 func (s *sqliteStore) Recent(ctx context.Context, since time.Time) ([]Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT ts, project, app, kind, name, path, ref_source, country, visitor, session
-		FROM events WHERE ts >= ? AND kind != 'auto' ORDER BY ts`, since.UnixMilli())
+	rows, err := s.db.QueryContext(ctx, `SELECT ts, project, app, kind, name, path, ref_source, ref_host, utm_source, utm_medium, utm_campaign, country, visitor, session
+		FROM events WHERE ts >= ? AND kind != 'auto' ORDER BY ts, id`, since.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -617,7 +618,7 @@ func (s *sqliteStore) Recent(ctx context.Context, since time.Time) ([]Event, err
 	for rows.Next() {
 		var e Event
 		var ts int64
-		if err := rows.Scan(&ts, &e.Project, &e.App, &e.Kind, &e.Name, &e.Path, &e.RefSource, &e.Country, &e.Visitor, &e.Session); err != nil {
+		if err := rows.Scan(&ts, &e.Project, &e.App, &e.Kind, &e.Name, &e.Path, &e.RefSource, &e.RefHost, &e.UTMSource, &e.UTMMedium, &e.UTMCamp, &e.Country, &e.Visitor, &e.Session); err != nil {
 			return nil, err
 		}
 		e.TS = time.UnixMilli(ts).UTC()

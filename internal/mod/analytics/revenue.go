@@ -13,8 +13,9 @@ package analytics
 //     Session to a visit (its touch is the credit);
 //   - visit: no account, but revenue() was called in a visit going on;
 //   - customer: an earlier payment by the same customer, whose match it
-//     takes (it is a renewal).
-// A payment that is not the customer's first is a renewal. Credit: first
+//     takes.
+// A payment is a renewal when it continues a subscription; buying again is a
+// new payment. Credit: first
 // touch = the account's first visit (cookie) or sign-up visit; last touch =
 // the visit the payment was made in (checkout return, revenue() request),
 // else the sign-up visit.
@@ -81,6 +82,7 @@ func (m *Module) rev() *revenueState {
 // hints are what other Stripe objects say about a charge.
 type hints struct {
 	Invoice, Subscription, Checkout, RefUser, Email, BillingReason string
+	Lines                                                          []payLine
 }
 
 // renewalReasons are invoice billing reasons of an existing subscription.
@@ -190,7 +192,7 @@ func (m *Module) match(ctx context.Context, project string, p *payment, emailOf 
 			return err
 		}
 		np.Kind = kindPayment
-		if prior != nil || p.Renewal || renewalReasons[p.BillingReason] {
+		if p.Renewal || renewalReasons[p.BillingReason] {
 			np.Kind = kindRenewal
 		}
 		if np.MatchedBy == "" {
@@ -201,7 +203,7 @@ func (m *Module) match(ctx context.Context, project string, p *payment, emailOf 
 				why = append(why, "no earlier payment by this customer is matched")
 			}
 		} else if prior != nil && np.FirstFrom == "" && np.LastFrom == "" {
-			// A renewal with nothing of its own to credit (no sign-up source,
+			// A later payment with nothing of its own to credit (no sign-up source,
 			// no checkout) carries the first payment's credit.
 			np.First, np.FirstFrom, np.Last, np.LastFrom = prior.First, prior.FirstFrom, prior.Last, prior.LastFrom
 		}
@@ -329,9 +331,15 @@ func (m *Module) serverRevenue(w http.ResponseWriter, r *http.Request) {
 		p.Kind, p.Amount, p.AccountAmount = kindRefund, -amount, -amount
 		if refundOf != "" {
 			p.Parent = "app:" + refundOf
+		} else if p.RefUser != "" {
+			// It says who, not which: their latest payment.
+			last, err := m.attr.payments(ctx, project, payQuery{Provider: providerApp, User: p.RefUser, Newest: 1})
+			if err == nil && len(last) == 1 {
+				p.Parent = last[0].ID
+			}
 		}
 	}
-	if !b.GPC && b.IP != "" && b.UA != "" { // the visitor did not object
+	if !isRefund && !b.GPC && b.IP != "" && b.UA != "" { // the visitor did not object
 		if t, ok := m.pipe.Visit(ctx, project, b.IP, b.UA, at); ok {
 			p.Last, p.LastFrom = t, "visit"
 		}

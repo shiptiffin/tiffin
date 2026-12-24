@@ -44,6 +44,7 @@ const (
 	itemSub      = "sub"
 	itemInvoice  = "invoice"
 	itemCheckout = "checkout"
+	itemPayment  = "payment" // the payment's own lines (pgRecords); then nothing else is asked
 )
 
 // putItems records the products ref was for.
@@ -81,6 +82,24 @@ func (s *attrStore) putProductName(ctx context.Context, project, id, name string
 	return err
 }
 
+// products are the products whose name is known.
+func (s *attrStore) products(ctx context.Context, project string) ([]StripeProduct, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, active FROM stripe_products WHERE project = ? ORDER BY id`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StripeProduct
+	for rows.Next() {
+		var p StripeProduct
+		if err := rows.Scan(&p.ID, &p.Name, &p.Active); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // itemIndex is a project's products by kind and ref.
 type itemIndex map[[2]string][]string
 
@@ -105,6 +124,9 @@ func (s *attrStore) items(ctx context.Context, project string) (itemIndex, error
 // productsOf are the products a payment was for, through its subscription,
 // invoice or Checkout Session.
 func (ix itemIndex) productsOf(p *payment) []string {
+	if own := ix[[2]string{itemPayment, p.ID}]; own != nil {
+		return own
+	}
 	var out []string
 	for _, k := range [][2]string{{itemSub, p.Subscription}, {itemInvoice, p.Invoice}, {itemCheckout, p.Checkout}} {
 		if k[1] == "" {
@@ -127,7 +149,7 @@ type productFilter struct {
 	noProduct bool
 	ix        itemIndex
 	parents   map[string]*payment // refunds' payments, looked up once
-	store     *attrStore
+	store     records
 	project   string
 }
 
@@ -207,18 +229,76 @@ func (f *productFilter) filter(ctx context.Context, rows []*payment) []*payment 
 // ---- products from Stripe objects ----
 
 type stLineItem struct {
-	Description string `json:"description"`
-	Price       *struct {
-		Product ref[struct {
-			Name string `json:"name"`
-		}] `json:"product"`
-	} `json:"price"`
+	Description string   `json:"description"`
+	Quantity    *int64   `json:"quantity"`
+	Price       *stPrice `json:"price"`
 	// Invoice lines (API 2025-03-31.basil and later) name it under pricing.
 	Pricing *struct {
 		PriceDetails *struct {
+			Price   string `json:"price"`
 			Product string `json:"product"`
 		} `json:"price_details"`
 	} `json:"pricing"`
+	// What it came to: AmountTotal on a Checkout line (after discounts);
+	// Amount less DiscountAmounts on an invoice's.
+	AmountTotal     *int64 `json:"amount_total"`
+	Amount          int64  `json:"amount"`
+	DiscountAmounts []struct {
+		Amount int64 `json:"amount"`
+	} `json:"discount_amounts"`
+}
+
+type stPrice struct {
+	ID      string `json:"id"`
+	Product ref[struct {
+		Name string `json:"name"`
+	}] `json:"product"`
+	UnitAmount *int64 `json:"unit_amount"`
+	Currency   string `json:"currency"`
+	Recurring  *struct {
+		Interval      string `json:"interval"`
+		IntervalCount int64  `json:"interval_count"`
+	} `json:"recurring"`
+}
+
+func (p *stPrice) price() payPrice {
+	out := payPrice{ID: p.ID, UnitAmount: p.UnitAmount, Currency: p.Currency, Every: "once", Count: 1}
+	if p.Recurring != nil {
+		out.Every, out.Count = p.Recurring.Interval, max(p.Recurring.IntervalCount, 1)
+	}
+	return out
+}
+
+// payLines are what an invoice's or a Checkout Session's lines say was
+// bought; lines without a product (an amount typed into an invoice) are left out.
+func payLines(items []stLineItem) []payLine {
+	var out []payLine
+	for i := range items {
+		li := &items[i]
+		l := payLine{Product: li.product(), Description: li.Description, Quantity: 1, Amount: li.Amount}
+		if l.Product == "" {
+			continue
+		}
+		if li.Quantity != nil {
+			l.Quantity = *li.Quantity
+		}
+		if li.AmountTotal != nil {
+			l.Amount = *li.AmountTotal
+		}
+		for _, d := range li.DiscountAmounts {
+			l.Amount -= d.Amount
+		}
+		if li.Price != nil {
+			l.Price = li.Price.price()
+			if li.Price.Product.Obj != nil {
+				l.ProductName = li.Price.Product.Obj.Name
+			}
+		} else if li.Pricing != nil && li.Pricing.PriceDetails != nil {
+			l.Price.ID = li.Pricing.PriceDetails.Price
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 func (li *stLineItem) product() string {
@@ -257,7 +337,7 @@ func (m *Module) recordLineItems(ctx context.Context, project, kind, ref string,
 
 // sessionItems fetches and records a Checkout Session's products (its event
 // carries no line items).
-func (m *Module) sessionItems(ctx context.Context, project string, sa *stripeAPI, id string) error {
+func (m *Module) sessionItems(ctx context.Context, project string, sa *stripeAPI, id string) ([]payLine, error) {
 	var items []stLineItem
 	err := sa.list(ctx, "/v1/checkout/sessions/"+url.PathEscape(id)+"/line_items", nil, func(raw json.RawMessage) error {
 		var li stLineItem
@@ -268,9 +348,9 @@ func (m *Module) sessionItems(ctx context.Context, project string, sa *stripeAPI
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return m.recordLineItems(ctx, project, itemCheckout, id, items)
+	return payLines(items), m.recordLineItems(ctx, project, itemCheckout, id, items)
 }
 
 // catalog reads the account's products into stripe_products. It needs
@@ -332,22 +412,15 @@ func (m *Module) stripeProducts(ctx context.Context, project string, c *stripeCo
 		}
 		return p
 	}
-	rows, err := m.attr.db.QueryContext(ctx, `SELECT id, name, active FROM stripe_products WHERE project = ?`, project)
+	named, err := m.attr.products(ctx, project)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var id, name string
-		var active bool
-		if err := rows.Scan(&id, &name, &active); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		p := get(id)
-		p.Name, p.Active = name, active
+	for _, n := range named {
+		p := get(n.ID)
+		p.Name, p.Active = n.Name, n.Active
 	}
-	rows.Close()
-	pays, err := m.attr.paymentsWhere(ctx, `project = ? AND provider = ? AND kind != 'refund' AND status NOT IN ('failed', 'canceled')`, project, providerStripe)
+	pays, err := m.attr.payments(ctx, project, payQuery{Provider: providerStripe})
 	if err != nil {
 		return nil, err
 	}
@@ -498,7 +571,7 @@ func (m *Module) firstPaymentsFiltered(ctx context.Context, project, provider, c
 	if pf == nil || !pf.on {
 		return m.attr.firstPayments(ctx, project, provider, currency)
 	}
-	rows, err := m.attr.paymentsWhere(ctx, `project = ? AND provider = ? AND account_currency = ? AND kind != 'refund'`, project, provider, currency)
+	rows, err := m.attr.payments(ctx, project, payQuery{Provider: provider, Currency: currency})
 	if err != nil {
 		return nil, err
 	}

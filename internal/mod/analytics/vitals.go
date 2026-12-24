@@ -31,6 +31,8 @@ const (
 	vitalsPerMinute = 6000 // beacons per minute for the whole box
 	maxVitalPaths   = 200  // distinct pages per app and day; the rest count as (other)
 	vitalGrowth     = 1.05 // bucket width
+	// Distinct counts kept in memory while the store can't take them.
+	maxVitalsWaiting = 100000
 )
 
 // vitalSpec is one metric: its unit scale, plausible maximum and Google's
@@ -161,7 +163,20 @@ func (v *Vitals) Flush(ctx context.Context) error {
 	for k, n := range counts {
 		rows = append(rows, VitalCount{k.project, k.app, k.day, k.path, k.metric, k.bucket, n})
 	}
-	return v.Store.AddVitals(ctx, rows)
+	err := v.Store.AddVitals(ctx, rows)
+	if err != nil { // tried again with the next flush, up to a bound
+		v.mu.Lock()
+		if v.counts == nil {
+			v.counts = map[vitalKey]int64{}
+		}
+		for k, n := range counts {
+			if _, has := v.counts[k]; !v.gone[k.project] && (has || len(v.counts) < maxVitalsWaiting) {
+				v.counts[k] += n
+			}
+		}
+		v.mu.Unlock()
+	}
+	return err
 }
 
 // Run flushes every five seconds until ctx ends.

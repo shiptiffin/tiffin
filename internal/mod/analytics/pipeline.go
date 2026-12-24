@@ -80,6 +80,7 @@ type visKey struct {
 // and page. Attribution saves it with an account that signs up during the
 // visit.
 type Touch struct {
+	ID          int64     `json:"-"` // its row in people.touches, once it has one
 	Session     int64     `json:"session,omitempty"`
 	At          time.Time `json:"at"`
 	Source      string    `json:"source"`

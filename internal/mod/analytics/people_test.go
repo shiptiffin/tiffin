@@ -141,7 +141,8 @@ func TestAPaidCheckoutIsASale(t *testing.T) {
 	if err := m.attr.putCheckout(ctx, "shop", "cs_live_1", Touch{Session: 77}, at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.attr.db.Exec(`INSERT INTO payments(project, id, provider, kind, at, amount, currency, account_amount, account_currency, checkout) VALUES ('shop', 'pi_1', 'stripe', 'payment', ?, 2900, 'usd', 2900, 'usd', 'cs_live_1')`, at.UnixMilli()); err != nil {
+	if _, err := m.attr.putPayment(ctx, "shop", payment{ID: "pi_1", Provider: providerStripe, Kind: kindPayment, At: at, Amount: 2900, Currency: "usd",
+		AccountAmount: 2900, AccountCurrency: "usd", Status: "succeeded", Checkout: "cs_live_1"}); err != nil {
 		t.Fatal(err)
 	}
 	var j Journeys

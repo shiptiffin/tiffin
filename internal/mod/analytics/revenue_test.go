@@ -176,7 +176,7 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		send(map[string]any{"object": "list", "data": items, "has_more": false})
 	case r.URL.Path == "/v1/subscriptions":
-		list("subscription", func(o map[string]any) bool { return o["status"] == q.Get("status") })
+		list("subscription", func(o map[string]any) bool { return q.Get("status") == "all" || o["status"] == q.Get("status") })
 	case len(parts) == 2:
 		o := f.objects[parts[1]]
 		if o == nil {
@@ -284,14 +284,13 @@ func newRevHarness(t *testing.T) *revHarness {
 			m = am
 		}
 	}
-	st, err := OpenSQLite(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if m.attr, err = openAttrStore(":memory:"); err != nil {
-		t.Fatal(err)
-	}
+	m.attr = openTestRecords(t, st)
+	m.queue, _ = m.attr.(*attrStore) // one file today; the queue alone once the rest is on Postgres
 	m.setup(p, st, nil)
 	revStates.Delete(m)
 	m.rev().lastSweep = time.Now().Add(time.Hour) // no background sweeps: tests sweep themselves
@@ -551,10 +550,10 @@ func TestStripeRevenue(t *testing.T) {
 	}
 	h.hook("shop", body)
 	h.hook("shop", body) // replayed: the same event id counts once
-	if p := pay("ch_7"); p.MatchedBy != "reference" || p.Kind != kindRenewal || p.Checkout != "cs_7" || p.AccountAmount != 3000 {
+	if p := pay("ch_7"); p.MatchedBy != "reference" || p.Kind != kindPayment || p.Checkout != "cs_7" || p.AccountAmount != 3000 {
 		t.Fatalf("ch_7 %+v", p)
 	}
-	if n, _, _, _ := h.m.attr.eventStats(ctx, "shop"); n != 1 {
+	if n, _, _, _ := h.m.queue.eventStats(ctx, "shop"); n != 1 {
 		t.Fatalf("%d events stored", n)
 	}
 	// charge.succeeded for the same charge later changes nothing.
@@ -603,7 +602,7 @@ func TestStripeRevenue(t *testing.T) {
 	if c := h.call("POST", "/v1/analytics/revenue/match", map[string]string{"project": "shop"}, &mr); c != 200 || mr.Checked != 2 || mr.Matched != 1 {
 		t.Fatalf("match again: %d %+v", c, mr)
 	}
-	if p := pay("ch_6"); p.MatchedBy != "email" || p.UserID != "u_alice" || p.Kind != kindRenewal {
+	if p := pay("ch_6"); p.MatchedBy != "email" || p.UserID != "u_alice" || p.Kind != kindPayment {
 		t.Fatalf("ch_6 after match again %+v", p)
 	}
 
@@ -914,7 +913,7 @@ func TestStripeProductChoice(t *testing.T) {
 	if c := h.call("DELETE", "/v1/analytics/stripe?project=shop", nil, nil); c != 200 && c != 204 {
 		t.Fatalf("disconnect %d", c)
 	}
-	if rows, _ := h.m.attr.projectRows(context.Background(), "shop"); rows["stripe_items"] == 0 || rows["stripe_products"] == 0 {
+	if rows, _ := h.m.attr.projectRows(context.Background(), "shop"); rows["products"]+rows["stripe_products"] == 0 {
 		t.Fatalf("after disconnect %v", rows)
 	}
 	if err := h.m.deleteData(context.Background(), "shop", deleteSales); err != nil {

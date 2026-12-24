@@ -74,7 +74,7 @@ func TestPrimaryFunnelOverCoreMCP(t *testing.T) {
 
 func TestFunnelOrder(t *testing.T) {
 	ctx := context.Background()
-	st, err := OpenSQLite(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestFunnelOrder(t *testing.T) {
 	add("shop", "web", 5, 1, "Offer")
 	add("shop", "web", 6, 8, "Offer", "Buy")
 	add("shop", "web", 6, 0, "Start")
-	add("shop", "mobile", 2, 2, "Offer", "Buy")
+	add("shop", "mobile", 12, 2, "Offer", "Buy")
 	add("shop", "mobile", 7, 2, "Start", "Offer", "Buy")
 	add("another", "web", 2, 2, "Offer", "Buy")
 	add("another", "web", 8, 2, "Start", "Offer", "Buy")

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/shiptiffin/tiffin/internal/mod/platdb"
+	"github.com/shiptiffin/tiffin/internal/state"
 )
 
 var (
@@ -81,13 +83,59 @@ func DSN(t testing.TB) string {
 	return fmt.Sprintf("postgres://%s:x@127.0.0.1:%d/%s", name, cfg.Port, name)
 }
 
+// template is a migrated database that Open copies: far quicker than running
+// every migration for every test.
+var template struct {
+	sync.Once
+	dsn string
+	err error
+}
+
 // Open is a connected platform database for st's projects.
 func Open(t testing.TB, st platdb.State) *platdb.DB {
 	t.Helper()
-	d := platdb.New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := d.Open(context.Background(), DSN(t)); err != nil {
+	ctx := context.Background()
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	template.Do(func() {
+		dsn := DSN(t)
+		d := platdb.New(nobody{}, quiet)
+		template.err = d.Open(ctx, dsn)
+		d.Close()
+		template.dsn = dsn
+	})
+	if template.err != nil {
+		t.Fatal(template.err)
+	}
+	from, err := pgx.ParseConfig(template.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := pgx.Connect(ctx, base+"postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	name := fmt.Sprintf("t%d_%d", os.Getpid(), seq.Add(1))
+	if _, err := c.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE "+from.Database+" OWNER "+from.User); err != nil {
+		t.Fatal(err)
+	}
+	d := platdb.New(st, quiet)
+	if err := d.Open(ctx, fmt.Sprintf("postgres://%s:x@127.0.0.1:%d/%s", from.User, c.Config().Port, name)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
 	return d
 }
+
+// nobody is a platform state without projects.
+type nobody struct{}
+
+func (nobody) ListProjects(context.Context) ([]string, error)              { return nil, nil }
+func (nobody) ProjectUID(context.Context, string) (string, error)          { return "", state.ErrNoProject }
+func (nobody) AdoptProjectUID(context.Context, string, string) error       { return nil }
+func (nobody) RetireProject(context.Context, string) error                 { return nil }
+func (nobody) GoneProjects(context.Context) ([]string, error)              { return nil, nil }
+func (nobody) ForgetGone(context.Context, string) error                    { return nil }
+func (nobody) KVGet(context.Context, string, string) ([]byte, bool, error) { return nil, false, nil }
+func (nobody) KVPut(context.Context, string, string, []byte) error         { return nil }
+func (nobody) KVList(context.Context, string) (map[string][]byte, error)   { return nil, nil }

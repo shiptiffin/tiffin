@@ -161,10 +161,23 @@ func (s *attrStore) signup(ctx context.Context, project, userID string) (*Signup
 	return &su, nil
 }
 
-func (s *attrStore) deleteSignup(ctx context.Context, project, userID string) error {
+func (s *attrStore) forgetUser(ctx context.Context, project, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, `DELETE FROM signups WHERE project = ? AND user_id = ?`, project, userID)
+	for _, q := range []string{`DELETE FROM signups WHERE project = ?1 AND ?2 IN ('', user_id)`,
+		`UPDATE payments SET user_id = '', ref_user = '' WHERE project = ?1 AND (?2 = '' OR user_id = ?2 OR ref_user = ?2)`,
+		`UPDATE subscriptions SET ref_user = '' WHERE project = ?1 AND ?2 IN ('', ref_user)`} {
+		if _, err := s.db.ExecContext(ctx, q, project, userID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *attrStore) forgetFirstVisit(ctx context.Context, project, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM first_visits WHERE project = ? AND id = ?`, project, id)
 	return err
 }
 

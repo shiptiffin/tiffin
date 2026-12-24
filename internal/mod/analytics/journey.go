@@ -184,6 +184,11 @@ func (s *sqliteStore) EachVisit(ctx context.Context, q Query, goal string, fn fu
 		return err
 	}
 	defer rows.Close()
+	return eachVisit(rows, goal, fn)
+}
+
+// eachVisit builds visits from their events, visit by visit and in order.
+func eachVisit(rows resultRows, goal string, fn func(*Visit)) error {
 	var cur []Event
 	flush := func() {
 		if v := buildVisit(cur, goal); v != nil {

@@ -173,7 +173,7 @@ export function AttributionView({ project, onRevenue }: { project: string; onRev
               <h2 id="attr-off" className="text-[0.875rem] font-[550] text-ink">
                 Turn off marketing attribution
               </h2>
-              <p className="mt-0.5 max-w-[34rem] text-[0.8125rem] text-ink-3">New sign-ups and payments are no longer linked to visits, and Stripe is disconnected. What it saved so far stays.</p>
+              <p className="mt-0.5 max-w-[34rem] text-[0.8125rem] text-ink-3">New sign-ups and payments are no longer linked to visits, and Stripe is disconnected. Payments stay. What links people to visits is deleted after 30 days.</p>
             </div>
             {writer ? (
               <Button variant="danger-outline" disabled={turningOff} onClick={turnOff}>
@@ -378,7 +378,7 @@ function TurnOnFlow({ project, onClose }: { project: string; onClose: () => void
         {failed && <ProblemNote className="mt-4" error={failed} title="Couldn’t turn it on" />}
       </DialogBody>
       <DialogFooter>
-        <span className="mr-auto text-[0.8125rem] leading-5 text-ink-3 max-sm:text-center">You can turn it off later; what it saved stays.</span>
+        <span className="mr-auto text-[0.8125rem] leading-5 text-ink-3 max-sm:text-center">You can turn it off later.</span>
         <Button type="button" variant="ghost" onClick={onClose}>
           Cancel
         </Button>

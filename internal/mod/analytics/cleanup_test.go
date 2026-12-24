@@ -10,7 +10,7 @@ import (
 // nothing of other projects.
 func TestProjectDeletedForgetsEverything(t *testing.T) {
 	ctx := t.Context()
-	st, err := OpenSQLite(filepath.Join(t.TempDir(), "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(t.TempDir(), "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

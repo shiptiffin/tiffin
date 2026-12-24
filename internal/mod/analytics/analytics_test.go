@@ -99,7 +99,7 @@ func TestFixtureTrafficExactCounts(t *testing.T) {
 			m = am
 		}
 	}
-	st, err := OpenSQLite(filepath.Join(root, "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(root, "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

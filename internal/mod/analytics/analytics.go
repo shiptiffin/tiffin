@@ -56,7 +56,8 @@ type Module struct {
 	sites    *edgelog.Sites
 	geo      *enrich.Geo
 	vit      *Vitals
-	attr     *attrStore
+	attr     records
+	queue    *attrStore // Stripe events waiting to be applied
 	settings settingsCache
 	recent   *recent // who requested what lately, for the edge's bot check
 	started  atomic.Bool
@@ -122,7 +123,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 	if err != nil {
 		return err
 	}
-	m.attr = attr
+	m.attr, m.queue = attr, attr
 	m.setup(p, st, geo)
 	if geo.Loaded() { // "New sign-in" emails name the country a sign-in came from
 		api.SetLocator(func(ip string) string { return enrich.CountryName(geo.Country(ip)) })
@@ -171,8 +172,13 @@ func (m *Module) setup(p *platform.Platform, st Store, geo *enrich.Geo) {
 	m.rt = &Realtime{}
 	m.recent = &recent{}
 	m.sites = &edgelog.Sites{DB: p.DB, Domain: p.AppsDomain()}
-	if m.attr == nil {
-		m.attr, _ = openAttrStore(":memory:")
+	if m.queue == nil {
+		m.queue, _ = openAttrStore(":memory:")
+	}
+	if pg, ok := st.(*pgStore); ok {
+		m.attr = newPGRecords(pg.db, m.stripeLive)
+	} else if m.attr == nil {
+		m.attr = m.queue
 	}
 	m.settings = settingsCache{load: m.loadSettings}
 	m.pipe = &Pipeline{Store: st, Bots: enrich.NewBots(), Agents: enrich.NewAgents(), Geo: geo, RT: m.rt, Own: m.ownPage,
@@ -193,10 +199,16 @@ func (m *Module) retentionLoop(ctx context.Context) {
 }
 
 func (m *Module) applyRetention(ctx context.Context) {
-	_ = m.store.ForgetSalts(ctx, time.Now().Add(-48*time.Hour))
-	_ = m.attr.purge(ctx, time.Now())
+	note := func(project, what string, err error) {
+		if err != nil && ctx.Err() == nil {
+			m.p.Log.Error("analytics: deleting what is past its time", "project", project, "what", what, "err", err)
+		}
+	}
+	note("", "visitor salts", m.store.ForgetSalts(ctx, time.Now().Add(-48*time.Hour)))
+	note("", "checkout returns and first visits", m.attr.purge(ctx, time.Now()))
 	projects, err := m.p.DB.ListProjects(ctx)
 	if err != nil {
+		note("", "projects", err)
 		return
 	}
 	for _, pr := range projects {
@@ -204,9 +216,44 @@ func (m *Module) applyRetention(ctx context.Context) {
 		if spec, ok := m.spec(ctx, pr); ok {
 			days = spec.RetentionDays
 		}
-		_, _ = m.store.Purge(ctx, pr, time.Now().AddDate(0, 0, -days))
-		_ = m.store.ForgetPeople(ctx, pr, "", time.Now().Add(-firstVisitKeep))
+		_, err := m.store.Purge(ctx, pr, time.Now().AddDate(0, 0, -days))
+		note(pr, "events", err)
+		note(pr, "links between visits", m.store.ForgetPeople(ctx, pr, "", time.Now().Add(-firstVisitKeep)))
+		note(pr, "people, attribution being off", m.forgetWhenOff(ctx, pr, time.Now()))
 	}
+}
+
+// peopleKeep is how long what links visits, sign-ups and payments to people
+// stays once attribution is off, in case that was a mistake. After it they go:
+// the privacy text says they are deleted when we stop collecting them. The
+// payments themselves stay.
+const peopleKeep = 30 * 24 * time.Hour
+
+// offNS is the KV namespace of when each project's attribution went off.
+const offNS = "analytics-off"
+
+func (m *Module) forgetWhenOff(ctx context.Context, project string, now time.Time) error {
+	if m.Settings(ctx, project).Attribution {
+		return m.p.DB.KVDelete(ctx, offNS, project)
+	}
+	b, ok, err := m.p.DB.KVGet(ctx, offNS, project)
+	if err != nil {
+		return err
+	}
+	since, err := time.Parse(time.RFC3339, string(b))
+	if !ok || err != nil {
+		return m.p.DB.KVPut(ctx, offNS, project, []byte(now.UTC().Format(time.RFC3339)))
+	}
+	if now.Sub(since) < peopleKeep {
+		return nil
+	}
+	if err := m.attr.deletePeople(ctx, project); err != nil {
+		return err
+	}
+	if err := m.attr.forgetUser(ctx, project, ""); err != nil {
+		return err
+	}
+	return m.store.ForgetPeople(ctx, project, "", time.Time{})
 }
 
 type serviceSpec struct {
@@ -249,12 +296,15 @@ func (m *Module) Reconcile(ctx context.Context, p *platform.Platform, project, a
 		m.pipe.Forget(project)
 		m.vit.Forget(project)
 		m.sweepSoon()
-		return nil
+		return m.forgetWhenOff(ctx, project, time.Now())
 	}
 	set := parseSettings(spec)
 	m.settings.set(project, set)
 	if !set.Attribution {
 		m.sweepSoon() // off, or turned off: Stripe is disconnected
+	}
+	if err := m.forgetWhenOff(ctx, project, time.Now()); err != nil {
+		return err
 	}
 	m.pipe.Revive(project)
 	m.vit.Revive(project)
@@ -290,7 +340,7 @@ func (m *Module) deleteData(ctx context.Context, project, what string) error {
 		return nil
 	}
 	if what == deleteSales {
-		return m.attr.deleteRevenue(ctx, project, "")
+		return m.attr.deleteSales(ctx, project)
 	}
 	if err := m.attr.deletePeople(ctx, project); err != nil {
 		return err
@@ -313,6 +363,11 @@ func (m *Module) deleteProject(ctx context.Context, project string) error {
 			return err
 		}
 		m.sweepSoon()
+	}
+	if m.p != nil {
+		if err := m.p.DB.KVDelete(ctx, offNS, project); err != nil {
+			return err
+		}
 	}
 	return m.store.DeleteProject(ctx, project)
 }

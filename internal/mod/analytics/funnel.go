@@ -84,20 +84,8 @@ func (s *sqliteStore) Funnel(ctx context.Context, q Query, names []string) ([]Fu
 	if err != nil {
 		return nil, err
 	}
-	// Separate the kinds before selecting hits. A custom event called
-	// "page:/pricing" must never count as a visit to the pricing page.
-	selected := struct {
-		Pages  []string
-		Events []string
-	}{}
-	for _, name := range names {
-		if path, ok := strings.CutPrefix(name, "page:"); ok {
-			selected.Pages = append(selected.Pages, path)
-		} else {
-			selected.Events = append(selected.Events, name)
-		}
-	}
-	steps, err := json.Marshal(selected)
+	pages, events := funnelHits(names)
+	steps, err := json.Marshal(map[string][]string{"Pages": pages, "Events": events})
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +99,32 @@ func (s *sqliteStore) Funnel(ctx context.Context, q Query, names []string) ([]Fu
 		return nil, err
 	}
 	defer rows.Close()
+	return funnelSteps(rows, names)
+}
+
+// funnelHits separates the steps' kinds before selecting hits: a custom event
+// called "page:/pricing" must never count as a visit to the pricing page.
+func funnelHits(names []string) (pages, events []string) {
+	pages, events = []string{}, []string{}
+	for _, name := range names {
+		if path, ok := strings.CutPrefix(name, "page:"); ok {
+			pages = append(pages, path)
+		} else {
+			events = append(events, name)
+		}
+	}
+	return pages, events
+}
+
+// resultRows is a query's answer, from either database.
+type resultRows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}
+
+// funnelSteps counts app, visit and step name rows, in visit order.
+func funnelSteps(rows resultRows, names []string) ([]FunnelStep, error) {
 	out := make([]FunnelStep, len(names))
 	for i, n := range names {
 		out[i].Name = n

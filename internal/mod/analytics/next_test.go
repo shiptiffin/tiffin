@@ -16,7 +16,7 @@ import (
 
 func TestNextPartition(t *testing.T) {
 	ctx := t.Context()
-	st, err := OpenSQLite(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestNextPartition(t *testing.T) {
 	add(10, 10, "Other", "Start") // tied before origin
 	add(11, 1, "Start", "Buy")    // no recorded page
 	add(0, 1, "/")
-	add(1, 1, "/app")
+	add(12, 1, "/app")
 	hits[len(hits)-1].App = "mobile"
 	add(1, 1, "/private")
 	hits[len(hits)-1].Project = "outside"
@@ -104,7 +104,7 @@ func TestNextPartition(t *testing.T) {
 
 func TestNextTail(t *testing.T) {
 	ctx := t.Context()
-	st, err := OpenSQLite(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

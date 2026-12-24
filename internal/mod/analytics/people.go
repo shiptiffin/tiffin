@@ -100,7 +100,7 @@ func upgradeAttribution(db *sql.DB) error {
 	}); err != nil {
 		return err
 	}
-	return once(db, 2, func(tx *sql.Tx) error {
+	if err := once(db, 2, func(tx *sql.Tx) error {
 		for _, c := range [][2]string{{"signups", "source"}, {"signups", "first_source"}, {"checkouts", "source"}, {"first_visits", "source"},
 			{"payments", "first_source"}, {"payments", "last_source"}} {
 			if err := rewriteColumn(tx, c[0], c[1], enrich.SourceName); err != nil {
@@ -108,6 +108,15 @@ func upgradeAttribution(db *sql.DB) error {
 			}
 		}
 		return nil
+	}); err != nil {
+		return err
+	}
+	// Until v0.43 everything after a customer's first payment was a renewal,
+	// buying again too.
+	return once(db, 3, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE payments SET kind = 'payment' WHERE kind = 'renewal' AND renewal = 0 AND subscription = ''
+			AND billing_reason NOT IN ('subscription_cycle', 'subscription_update', 'subscription_threshold')`)
+		return err
 	})
 }
 

@@ -101,12 +101,24 @@ func (v *nextVisit) finish(view *NextView, counts map[observation]int64, end, no
 	counts[out]++
 }
 
-func (s *sqliteStore) Next(ctx context.Context, q Query, view *NextView, now time.Time) error {
-	counts := map[observation]int64{}
-	excluded := map[string]bool{}
+// nextCounts adds up what visits did next, from their events in order.
+type nextCounts struct {
+	view     *NextView
+	end, now time.Time
+	counts   map[observation]int64
+	excluded map[string]bool
+}
+
+func newNextCounts(view *NextView, end, now time.Time) *nextCounts {
+	c := &nextCounts{view: view, end: end, now: now, counts: map[observation]int64{}, excluded: map[string]bool{}}
 	for _, name := range view.ExcludedEvents {
-		excluded[name] = true
+		c.excluded[name] = true
 	}
+	return c
+}
+
+func (s *sqliteStore) Next(ctx context.Context, q Query, view *NextView, now time.Time) error {
+	c := newNextCounts(view, q.To, now)
 	apps := []string{q.App}
 	// The existing filter selector works with session numbers. Scope each
 	// selection to its own app, even when two apps have the same number.
@@ -118,13 +130,20 @@ func (s *sqliteStore) Next(ctx context.Context, q Query, view *NextView, now tim
 		}
 	}
 	for _, q.App = range apps {
-		if err := s.scanNext(ctx, q, view, now, counts, excluded); err != nil {
+		if err := s.scanNext(ctx, q, c); err != nil {
 			return err
 		}
 	}
+	c.done()
+	return nil
+}
+
+// done writes the counts to the view: the 20 commonest by name, the rest as other.
+func (c *nextCounts) done() {
+	view := c.view
 	named := []NextOutcome{}
 	other := int64(0)
-	for k, n := range counts {
+	for k, n := range c.counts {
 		row := NextOutcome{Kind: k.kind, Name: k.name, Sessions: n}
 		switch {
 		case k.kind == "other":
@@ -152,10 +171,9 @@ func (s *sqliteStore) Next(ctx context.Context, q Query, view *NextView, now tim
 		named = append(named, NextOutcome{Kind: "other", Sessions: other})
 	}
 	view.Outcomes = append(named, view.Outcomes...)
-	return nil
 }
 
-func (s *sqliteStore) scanNext(ctx context.Context, q Query, view *NextView, now time.Time, counts map[observation]int64, excluded map[string]bool) error {
+func (s *sqliteStore) scanNext(ctx context.Context, q Query, c *nextCounts) error {
 	where, args, err := s.scope(ctx, q, true)
 	if err != nil {
 		return err
@@ -169,6 +187,12 @@ func (s *sqliteStore) scanNext(ctx context.Context, q Query, view *NextView, now
 		return err
 	}
 	defer rows.Close()
+	return c.scan(rows)
+}
+
+// scan reads app, visit, time, kind, name and source rows in visit order.
+func (c *nextCounts) scan(rows resultRows) error {
+	view := c.view
 	var v nextVisit
 	for rows.Next() {
 		var app, kind, name, source string
@@ -177,7 +201,7 @@ func (s *sqliteStore) scanNext(ctx context.Context, q Query, view *NextView, now
 			return err
 		}
 		if v.session != session || v.app != app {
-			v.finish(view, counts, q.To, now)
+			v.finish(view, c.counts, c.end, c.now)
 			v = nextVisit{session: session, app: app}
 		}
 		var hit observation
@@ -192,7 +216,7 @@ func (s *sqliteStore) scanNext(ctx context.Context, q Query, view *NextView, now
 				hit.kind = "unclassified"
 			}
 		case "event":
-			if !excluded[name] && (len(view.Events) == 0 || name == view.After || slices.Contains(view.Events, name)) {
+			if !c.excluded[name] && (len(view.Events) == 0 || name == view.After || slices.Contains(view.Events, name)) {
 				if safeEvent(name) {
 					hit = observation{"event", name}
 				} else {
@@ -205,6 +229,6 @@ func (s *sqliteStore) scanNext(ctx context.Context, q Query, view *NextView, now
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	v.finish(view, counts, q.To, now)
+	v.finish(view, c.counts, c.end, c.now)
 	return nil
 }

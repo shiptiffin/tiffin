@@ -16,7 +16,7 @@ import (
 
 func journeyStore(t *testing.T) (Store, time.Time) {
 	t.Helper()
-	st, err := OpenSQLite(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

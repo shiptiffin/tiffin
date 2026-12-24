@@ -11,7 +11,7 @@ import (
 
 func TestEstimateLoss(t *testing.T) {
 	ctx := context.Background()
-	st, err := OpenSQLite(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -130,7 +130,7 @@ func TestRollupDaysFollowStoredEvents(t *testing.T) {
 // next flush cannot write it back, and its hits until it is turned on again.
 func TestDeletionDropsPendingEvents(t *testing.T) {
 	ctx := t.Context()
-	st, err := OpenSQLite(filepath.Join(t.TempDir(), "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(t.TempDir(), "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

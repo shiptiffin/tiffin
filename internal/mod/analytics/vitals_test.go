@@ -41,7 +41,7 @@ func TestVitalsBeaconsToP75(t *testing.T) {
 			m = am
 		}
 	}
-	st, err := OpenSQLite(filepath.Join(root, "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(root, "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestVitalPathsAndPageCap(t *testing.T) {
 			t.Errorf("vitalPath(%q) = %q, want %q", in, got, want)
 		}
 	}
-	st, _ := OpenSQLite(":memory:")
+	st, _ := openTestStore(t, ":memory:")
 	ctx := context.Background()
 	var rows []VitalCount
 	for i := 0; i < maxVitalPaths+5; i++ {

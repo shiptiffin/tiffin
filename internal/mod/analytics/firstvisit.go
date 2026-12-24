@@ -94,11 +94,17 @@ func (m *Module) choose(w http.ResponseWriter, r *http.Request, choice string) {
 	}
 	if c, err := r.Cookie(edge.FirstVisitCookie); err == nil && edge.ValidFirstVisitID(c.Value) {
 		if site, ok := m.sites.Lookup(r.Context(), r.Host, "/"); ok {
-			m.attr.mu.Lock()
-			_, _ = m.attr.db.ExecContext(r.Context(), `DELETE FROM first_visits WHERE project = ? AND id = ?`, site.Project, c.Value)
-			m.attr.mu.Unlock()
-			_ = m.pipe.Flush(r.Context())
-			_ = m.store.ForgetPeople(r.Context(), site.Project, c.Value, time.Time{})
+			ctx := context.WithoutCancel(r.Context()) // they asked; closing the page doesn't undo it
+			err := m.attr.forgetFirstVisit(ctx, site.Project, c.Value)
+			if err == nil {
+				err = m.pipe.Flush(ctx)
+			}
+			if err == nil {
+				err = m.store.ForgetPeople(ctx, site.Project, c.Value, time.Time{})
+			}
+			if err != nil && m.p != nil {
+				m.p.Log.Error("analytics: forgetting a visitor", "project", site.Project, "err", err)
+			}
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: edge.FirstVisitCookie, Value: "", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})

@@ -106,7 +106,7 @@ export interface Revenue {
   user?: string;
   /** A refund (amount positive, it is subtracted). Give the refunded payment's id to credit it the same way. */
   refund?: boolean | string;
-  /** A repeat payment (a subscription renewal). Payments after a user's first count as renewals anyway. */
+  /** The payment continues a subscription. Buying again is a new payment, not a renewal. */
   renewal?: boolean;
   /** When it was paid (default now; up to a year ago). */
   at?: Date;

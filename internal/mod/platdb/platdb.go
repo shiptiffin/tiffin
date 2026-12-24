@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/shiptiffin/tiffin/internal/platform"
+	"github.com/shiptiffin/tiffin/internal/state"
 )
 
 // Name is the database's name.
@@ -189,38 +190,68 @@ func (d *DB) For(ctx context.Context, project string, fn func(Tx) error) error {
 
 // In runs fn in a transaction that sees and writes one project's rows only.
 func (d *DB) In(ctx context.Context, project string, fn func(Tx) error) error {
+	uid, err := d.state.ProjectUID(ctx, project)
+	if err != nil {
+		return err
+	}
+	return d.each(ctx, [][2]string{{uid, project}}, func(tx Tx, _ string) error { return fn(tx) })
+}
+
+// Each runs fn for one project after another in a single transaction, so a
+// batch about many projects is written whole or not at all. fn sees one
+// project's rows at a time. Projects that were deleted are passed over.
+func (d *DB) Each(ctx context.Context, projects []string, fn func(tx Tx, project string) error) error {
+	var in [][2]string
+	for _, p := range projects {
+		uid, err := d.state.ProjectUID(ctx, p)
+		if errors.Is(err, state.ErrNoProject) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		in = append(in, [2]string{uid, p})
+	}
+	return d.each(ctx, in, fn)
+}
+
+func (d *DB) each(ctx context.Context, projects [][2]string, fn func(Tx, string) error) error {
 	d.mu.RLock()
 	pool := d.pool
 	d.mu.RUnlock()
 	if pool == nil {
 		return ErrNotReady
 	}
-	uid, err := d.state.ProjectUID(ctx, project)
-	if err != nil {
-		return err
-	}
 	for try := 0; ; try++ {
-		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `SELECT set_config('tiffin.project', $1, true)`, uid); err != nil {
-				return err
-			}
-			d.mu.RLock()
-			known := d.known[uid]
-			d.mu.RUnlock()
-			if !known {
-				if _, err := tx.Exec(ctx, `INSERT INTO core.projects (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, uid, project); err != nil {
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			for _, p := range projects {
+				if _, err := tx.Exec(ctx, `SELECT set_config('tiffin.project', $1, true)`, p[0]); err != nil {
+					return err
+				}
+				d.mu.RLock()
+				known := d.known[p[0]]
+				d.mu.RUnlock()
+				if !known {
+					if _, err := tx.Exec(ctx, `INSERT INTO core.projects (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, p[0], p[1]); err != nil {
+						return err
+					}
+				}
+				if err := fn(Tx{tx, p[0]}, p[1]); err != nil {
 					return err
 				}
 			}
-			return fn(Tx{tx, uid})
+			return nil
 		})
 		d.mu.Lock()
 		var pe *pgconn.PgError
-		again := try == 0 && d.known[uid] && errors.As(err, &pe) && pe.Code == "23503"
-		if again {
-			delete(d.known, uid) // Postgres was restored to before the project had data here
-		} else if err == nil {
-			d.known[uid] = true
+		again := false
+		for _, p := range projects {
+			if try == 0 && d.known[p[0]] && errors.As(err, &pe) && pe.Code == "23503" {
+				delete(d.known, p[0]) // Postgres was restored to before the project had data here
+				again = true
+			} else if err == nil {
+				d.known[p[0]] = true
+			}
 		}
 		d.mu.Unlock()
 		if !again {

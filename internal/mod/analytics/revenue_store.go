@@ -86,6 +86,7 @@ type payment struct {
 	UserID, MatchedBy, Unmatched    string
 	FirstFrom, LastFrom             string
 	First, Last                     Touch
+	Lines                           []payLine // when saving: what it was for, if known (attribution.db keeps only the products)
 }
 
 const paymentCols = `id, provider, kind, at, amount, currency, account_amount, account_currency, status, parent, customer, payment_intent, invoice,
@@ -145,32 +146,37 @@ func (s *attrStore) putPayment(ctx context.Context, project string, p payment) (
 		return nil, err
 	}
 	if old != nil {
-		keep := func(dst *string, v string) {
-			if *dst == "" {
-				*dst = v
-			}
-		}
-		keep(&p.Parent, old.Parent)
-		keep(&p.Customer, old.Customer)
-		keep(&p.PaymentIntent, old.PaymentIntent)
-		keep(&p.Invoice, old.Invoice)
-		keep(&p.Subscription, old.Subscription)
-		keep(&p.Checkout, old.Checkout)
-		keep(&p.RefUser, old.RefUser)
-		keep(&p.BillingReason, old.BillingReason)
-		p.Renewal = p.Renewal || old.Renewal
-		if p.AccountCurrency == "" {
-			p.AccountAmount, p.AccountCurrency = old.AccountAmount, old.AccountCurrency
-		}
-		p.UserID, p.MatchedBy, p.Unmatched, p.FirstFrom, p.First, p.LastFrom, p.Last = old.UserID, old.MatchedBy, old.Unmatched, old.FirstFrom, old.First, old.LastFrom, old.Last
-		if p.Kind != kindRefund {
-			p.Kind = old.Kind
-		}
+		p.keep(old)
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO payments (project, `+paymentCols+`) VALUES (`+placeholders+`)`, p.args(project)...); err != nil {
 		return nil, err
 	}
 	return &p, nil
+}
+
+// keep takes over what p, a newer account of old, doesn't say.
+func (p *payment) keep(old *payment) {
+	keep := func(dst *string, v string) {
+		if *dst == "" {
+			*dst = v
+		}
+	}
+	keep(&p.Parent, old.Parent)
+	keep(&p.Customer, old.Customer)
+	keep(&p.PaymentIntent, old.PaymentIntent)
+	keep(&p.Invoice, old.Invoice)
+	keep(&p.Subscription, old.Subscription)
+	keep(&p.Checkout, old.Checkout)
+	keep(&p.RefUser, old.RefUser)
+	keep(&p.BillingReason, old.BillingReason)
+	p.Renewal = p.Renewal || old.Renewal
+	if p.AccountCurrency == "" {
+		p.AccountAmount, p.AccountCurrency = old.AccountAmount, old.AccountCurrency
+	}
+	p.UserID, p.MatchedBy, p.Unmatched, p.FirstFrom, p.First, p.LastFrom, p.Last = old.UserID, old.MatchedBy, old.Unmatched, old.FirstFrom, old.First, old.LastFrom, old.Last
+	if p.Kind != kindRefund {
+		p.Kind = old.Kind
+	}
 }
 
 // setMatch saves a payment's match and kind; its refunds inherit the match.
@@ -216,8 +222,36 @@ func (s *attrStore) firstPayment(ctx context.Context, project, id, customer, use
 	return p, err
 }
 
-func (s *attrStore) paymentsWhere(ctx context.Context, where string, args ...any) ([]*payment, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+paymentCols+` FROM payments WHERE `+where, args...)
+func (s *attrStore) payments(ctx context.Context, project string, pq payQuery) ([]*payment, error) {
+	q, args := `SELECT `+paymentCols+` FROM payments WHERE project = ? AND status NOT IN ('failed', 'canceled')`, []any{project}
+	add := func(cond string, v any) { q, args = q+` AND `+cond, append(args, v) }
+	if pq.Provider != "" {
+		add(`provider = ?`, pq.Provider)
+	}
+	if pq.Currency != "" {
+		add(`account_currency = ?`, pq.Currency)
+	}
+	if pq.User != "" {
+		add(`user_id = ?`, pq.User)
+	}
+	if !pq.From.IsZero() {
+		add(`at >= ?`, pq.From.UnixMilli())
+	}
+	if !pq.To.IsZero() {
+		add(`at < ?`, pq.To.UnixMilli())
+	}
+	if !pq.Refunds {
+		add(`kind != ?`, kindRefund)
+	}
+	if pq.Unmatched {
+		add(`matched_by = ?`, "")
+	}
+	if pq.Newest > 0 {
+		q, args = q+` ORDER BY at DESC, id DESC LIMIT ?`, append(args, pq.Newest)
+	} else {
+		q += ` ORDER BY at, id`
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -273,25 +307,19 @@ func (s *attrStore) hasPayments(ctx context.Context, project, provider string) b
 	return n == 1
 }
 
-// deleteRevenue deletes a provider's payments (and, for Stripe, the
-// subscriptions and events) of a project.
-func (s *attrStore) deleteRevenue(ctx context.Context, project, provider string) error {
+// deleteSales deletes a project's payments, refunds and subscriptions.
+func (s *attrStore) deleteSales(ctx context.Context, project string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM payments WHERE project = ?1 AND ?2 IN ('', provider)`, project, provider); err != nil {
-		return err
-	}
-	if provider != providerStripe && provider != "" {
-		return nil
-	}
-	for _, t := range []string{"subscriptions", "subscription_discounts", "stripe_items", "stripe_products"} {
+	for _, t := range []string{"payments", "subscriptions", "subscription_discounts", "stripe_items", "stripe_products", "stripe_events"} {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+t+` WHERE project = ?`, project); err != nil {
 			return err
 		}
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM stripe_events WHERE project = ?`, project)
-	return err
+	return nil
 }
+
+func (s *attrStore) putDispute(context.Context, string, dispute) error { return nil } // attribution.db has no place for them
 
 // ---- subscriptions ----
 
@@ -300,10 +328,27 @@ type subscription struct {
 	Monthly                        int64
 	RefUser                        string
 	Started, Ended, Updated        time.Time
+	TrialEnds, Cancels             time.Time // Cancels: told to end then
+	Items                          []subItem
+	// Share is how much of the list price it pays while Discounted, until
+	// ShareEnds (zero: no end).
+	Discounted bool
+	Share      float64
+	ShareEnds  time.Time
 }
 
 // putSubscription saves a subscription unless a newer event already did.
 func (s *attrStore) putSubscription(ctx context.Context, project string, sub subscription) error {
+	var prods []string
+	for _, it := range sub.Items {
+		prods = append(prods, it.Product)
+	}
+	if err := s.putItems(ctx, project, itemSub, sub.ID, prods); err != nil {
+		return err
+	}
+	if err := s.putDiscount(ctx, project, sub.ID, sub.Share, sub.ShareEnds, sub.Discounted); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `INSERT INTO subscriptions (project, id, customer, status, currency, monthly, ref_user, started, ended, updated)
@@ -330,11 +375,13 @@ func (s *attrStore) subscriptionRef(ctx context.Context, project, id string) str
 	return ref
 }
 
-// activeSubscriptions are those counted in MRR (active and past due), with
-// the rate their latest payment converted at (0 when none is known).
-func (s *attrStore) activeSubscriptions(ctx context.Context, project string) ([]subscription, map[string]float64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, customer, status, currency, monthly FROM subscriptions
-		WHERE project = ? AND status IN ('active', 'past_due') AND monthly > 0`, project)
+// activeSubscriptions are those counted in MRR (active and past due) with
+// their discount in force at now, and the rate their latest payment converted
+// at (0 when none is known), by "id/currency".
+func (s *attrStore) activeSubscriptions(ctx context.Context, project string, now time.Time) ([]subscription, map[string]float64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT s.id, s.customer, s.status, s.currency, s.monthly, coalesce(d.factor, 1) FROM subscriptions s
+		LEFT JOIN subscription_discounts d ON d.project = s.project AND d.id = s.id AND (d.ends = 0 OR d.ends > ?)
+		WHERE s.project = ? AND s.status IN ('active', 'past_due') AND s.monthly > 0 ORDER BY s.id`, now.UnixMilli(), project)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -342,7 +389,7 @@ func (s *attrStore) activeSubscriptions(ctx context.Context, project string) ([]
 	var subs []subscription
 	for rows.Next() {
 		var sub subscription
-		if err := rows.Scan(&sub.ID, &sub.Customer, &sub.Status, &sub.Currency, &sub.Monthly); err != nil {
+		if err := rows.Scan(&sub.ID, &sub.Customer, &sub.Status, &sub.Currency, &sub.Monthly, &sub.Share); err != nil {
 			return nil, nil, err
 		}
 		subs = append(subs, sub)

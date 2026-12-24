@@ -28,7 +28,7 @@ func (m *Module) hookEvent(ctx context.Context, e hooks.Event) error {
 	if err := json.Unmarshal(e.Body, &ev); err != nil || ev.ID == "" || !contains(stripeEvents, ev.Type) {
 		return nil
 	}
-	fresh, err := m.attr.addEvent(ctx, e.Project, &ev, time.Now())
+	fresh, err := m.queue.addEvent(ctx, e.Project, &ev, time.Now())
 	if err != nil {
 		return err
 	}
@@ -81,11 +81,11 @@ func (m *Module) drainStripe(ctx context.Context) {
 	st := m.rev()
 	if time.Since(st.purged) > time.Hour {
 		st.purged = time.Now()
-		_ = m.attr.purgeEvents(ctx, time.Now())
+		_ = m.queue.purgeEvents(ctx, time.Now())
 	}
 	seen := map[int64]bool{}
 	for {
-		evs, err := m.attr.pendingEvents(ctx, 50)
+		evs, err := m.queue.pendingEvents(ctx, 50)
 		if err != nil || len(evs) == 0 {
 			return
 		}
@@ -100,14 +100,14 @@ func (m *Module) drainStripe(ctx context.Context) {
 			cancel()
 			switch {
 			case err == nil:
-				_ = m.attr.eventDone(ctx, q.rowid, "", false)
+				_ = m.queue.eventDone(ctx, q.rowid, "", false)
 			case q.attempts+1 >= maxEventAttempts || permanent(err):
-				_ = m.attr.eventDone(ctx, q.rowid, err.Error(), false)
+				_ = m.queue.eventDone(ctx, q.rowid, err.Error(), false)
 				if m.p != nil && m.p.Log != nil {
 					m.p.Log.Error("analytics: Stripe event", "project", q.project, "event", q.ev.ID, "err", err)
 				}
 			default:
-				_ = m.attr.eventDone(ctx, q.rowid, err.Error(), true)
+				_ = m.queue.eventDone(ctx, q.rowid, err.Error(), true)
 			}
 		}
 		if !progress {
@@ -135,6 +135,12 @@ func (m *Module) processEvent(ctx context.Context, project string, ev *stEvent) 
 	}
 	obj := ev.Data.Object
 	switch {
+	case strings.HasPrefix(ev.Type, "charge.dispute."):
+		var d stDispute
+		if err := json.Unmarshal(obj, &d); err != nil {
+			return err
+		}
+		return m.recordDispute(ctx, project, &d, time.Unix(ev.Created, 0))
 	case strings.HasPrefix(ev.Type, "charge."):
 		var o struct {
 			ID string `json:"id"`
@@ -195,6 +201,9 @@ func (m *Module) invoiceHints(ctx context.Context, project string, in *stInvoice
 	if ref == "" && sub != "" {
 		ref = m.attr.subscriptionRef(ctx, project, sub)
 	}
+	if lines := payLines(in.Lines.Data); len(lines) > 0 {
+		h.Lines = lines // over its checkout's: they say what was billed this time
+	}
 	return mergeHints(h, hints{Invoice: in.ID, Subscription: sub, BillingReason: in.BillingReason, RefUser: ref, Email: in.CustomerEmail})
 }
 
@@ -202,7 +211,8 @@ func (m *Module) invoiceHints(ctx context.Context, project string, in *stInvoice
 // buyer's return visit and to the account it names.
 func (m *Module) recordSession(ctx context.Context, project string, sa *stripeAPI, s *stSession) error {
 	h := sessionHints(s)
-	if err := m.sessionItems(ctx, project, sa, s.ID); err != nil && m.p != nil && m.p.Log != nil {
+	var err error
+	if h.Lines, err = m.sessionItems(ctx, project, sa, s.ID); err != nil && m.p != nil && m.p.Log != nil {
 		// Products are for the product choice: never a reason to lose the payment.
 		m.p.Log.Warn("analytics: a Checkout Session's products", "project", project, "session", s.ID, "err", err)
 	}
@@ -223,6 +233,7 @@ func (m *Module) recordSession(ctx context.Context, project string, sa *stripeAP
 			if _, err := m.recordCharge(ctx, project, sa, &charges[i], h, nil); err != nil {
 				return err
 			}
+			h.Lines = nil // paid in parts: the first carries what it was for
 		}
 	}
 	if s.Invoice.ID != "" {
@@ -263,9 +274,20 @@ func (m *Module) recordInvoice(ctx context.Context, project string, sa *stripeAP
 			if _, err := m.recordCharge(ctx, project, sa, &charges[i], h, nil); err != nil {
 				return err
 			}
+			h.Lines = nil // paid in parts: the first carries what it was for
 		}
 	}
 	return nil
+}
+
+// recordDispute keeps a dispute of a payment the project has.
+func (m *Module) recordDispute(ctx context.Context, project string, d *stDispute, at time.Time) error {
+	p, err := m.attr.getPayment(ctx, project, d.Charge.ID)
+	if err != nil || p == nil {
+		return err
+	}
+	return m.attr.putDispute(ctx, project, dispute{ID: d.ID, Provider: providerStripe, Payment: p.ID, At: time.Unix(d.Created, 0).UTC(), Updated: at.UTC(),
+		Amount: d.Amount, Currency: d.Currency, Reason: d.Reason, Status: d.Status})
 }
 
 // recordCharge saves a succeeded charge as a payment, matches it, and
@@ -280,7 +302,8 @@ func (m *Module) recordCharge(ctx context.Context, project string, sa *stripeAPI
 	}
 	p := payment{ID: c.ID, Provider: providerStripe, Kind: kindPayment, At: time.Unix(c.Created, 0).UTC(), Amount: amount, Currency: c.Currency,
 		AccountAmount: amount, AccountCurrency: c.Currency, Status: "succeeded", Customer: c.Customer.ID, PaymentIntent: c.PaymentIntent.ID,
-		Invoice: h.Invoice, Subscription: h.Subscription, Checkout: h.Checkout, RefUser: h.RefUser, BillingReason: h.BillingReason}
+		Invoice: h.Invoice, Subscription: h.Subscription, Checkout: h.Checkout, RefUser: h.RefUser, BillingReason: h.BillingReason,
+		Lines: h.Lines}
 	if p.RefUser == "" {
 		p.RefUser = c.Metadata["tiffin_user"]
 	}
@@ -387,7 +410,7 @@ func (m *Module) recordRefund(ctx context.Context, project string, sa *stripeAPI
 // recordSubscription keeps a subscription's state for MRR.
 func (m *Module) recordSubscription(ctx context.Context, project string, sa *stripeAPI, s *stSubscription, at time.Time, deleted bool) error {
 	sub := subscription{ID: s.ID, Customer: s.Customer.ID, Status: s.Status, Currency: s.Currency, Monthly: s.monthly(),
-		RefUser: s.Metadata["tiffin_user"], Updated: at}
+		RefUser: s.Metadata["tiffin_user"], Updated: at.Truncate(time.Second)} // like an event's time: one in the same second is newer
 	if deleted && sub.Status == "" {
 		sub.Status = "canceled"
 	}
@@ -397,12 +420,16 @@ func (m *Module) recordSubscription(ctx context.Context, project string, sa *str
 	if s.EndedAt > 0 {
 		sub.Ended = time.Unix(s.EndedAt, 0)
 	}
-	var prods []string
-	for _, it := range s.Items.Data {
-		prods = append(prods, it.Price.Product.ID)
+	if s.TrialEnd > 0 {
+		sub.TrialEnds = time.Unix(s.TrialEnd, 0)
 	}
-	if err := m.attr.putItems(ctx, project, itemSub, s.ID, prods); err != nil {
-		return err
+	if s.CancelAt > 0 {
+		sub.Cancels = time.Unix(s.CancelAt, 0)
+	}
+	for _, it := range s.Items.Data {
+		if it.Price.Product.ID != "" {
+			sub.Items = append(sub.Items, subItem{Product: it.Price.Product.ID, Price: it.Price.price(), Quantity: max(it.Quantity, 1)})
+		}
 	}
 	if sub.Status == "active" || sub.Status == "past_due" {
 		factor, ends, ok, err := m.discount(ctx, sa, s)
@@ -413,9 +440,7 @@ func (m *Module) recordSubscription(ctx context.Context, project string, sa *str
 			}
 			ok = false
 		}
-		if err := m.attr.putDiscount(ctx, project, s.ID, factor, ends, ok); err != nil {
-			return err
-		}
+		sub.Discounted, sub.Share, sub.ShareEnds = ok, factor, ends
 	}
 	return m.attr.putSubscription(ctx, project, sub)
 }
