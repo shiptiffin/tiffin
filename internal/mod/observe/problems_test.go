@@ -82,6 +82,25 @@ func TestLogErrorsBecomeIssues(t *testing.T) {
 	}
 }
 
+func TestReadMoreBelongsToTheErrorBefore(t *testing.T) {
+	m := problemModule(t)
+	feed(m, "prod",
+		"ERR Error: Dynamic server usage failed on /prices",
+		"ERR Read more: https://nextjs.org/docs/messages/dynamic-server-error",
+	)
+	is := issues(t, m)
+	if len(is) != 1 || is[0].Title != "Error: Dynamic server usage failed on /prices" {
+		t.Fatalf("%+v", is)
+	}
+	d, err := m.store.GetIssue(context.Background(), is[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Events) != 1 || !strings.Contains(d.Events[0].Event.Detail, "dynamic-server-error") {
+		t.Fatalf("the link is not with the error: %+v", d)
+	}
+}
+
 func TestLogNoiseIsNotAnIssue(t *testing.T) {
 	m := problemModule(t)
 	feed(m, "prod",
@@ -93,6 +112,12 @@ func TestLogNoiseIsNotAnIssue(t *testing.T) {
 		"GET /error-codes 200",
 		"ERR (node:1) DeprecationWarning: something failed",
 		"",
+	)
+	// Next.js says a bot's made-up Server Action in two lines and a stack.
+	feed(m, "prod",
+		`ERR Error: Failed to find Server Action "x". This request might be from an older or newer deployment.`,
+		"ERR Read more: https://nextjs.org/docs/messages/failed-to-find-server-action",
+		"ERR     at l (/app/node_modules/next/dist/compiled/next-server/app-page-turbo.runtime.prod.js:3:149)",
 	)
 	feed(m, "pr-12", "ERR TypeError: x is undefined") // a preview
 	if is := issues(t, m); len(is) != 0 {

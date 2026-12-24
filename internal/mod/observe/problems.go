@@ -264,7 +264,7 @@ var (
 	// What printed the line, ahead of what it says.
 	reLinePrefix = regexp.MustCompile(`^(?:\[?\d{4}-\d\d-\d\d[T ][\d:.,]+(?:Z|[+-]\d\d:?\d\d)?\]?|\[?\d\d:\d\d:\d\d(?:[.,]\d+)?\]?)\s*`)
 	// Lines that go on about the error before them.
-	reContinues = regexp.MustCompile(`^(?:\s+\S|[})\]]|at |Caused by|\[cause\]|\[errors\]|digest:|code:|Node\.js v|-+ |<---|---->)`)
+	reContinues = regexp.MustCompile(`^(?:\s+\S|[})\]]|at |Caused by|Read more: |\[cause\]|\[errors\]|digest:|code:|Node\.js v|-+ |<---|---->)`)
 	// A line on stderr without a level that still says something failed.
 	reSaysFailed = regexp.MustCompile(`(?i)\b(?:fail(?:ed|ure|s|ing)?|error|errors|exception|could ?n[o']t|cannot|can't|unable to|refused|timed? ?out|denied|rejected|unhandled|uncaught|crash(?:ed)?)\b`)
 	// Lines that say nothing went wrong with the app: bots posting to
