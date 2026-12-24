@@ -23,7 +23,7 @@ func (m *Module) hookEvent(ctx context.Context, e hooks.Event) error {
 	if err := json.Unmarshal(e.Body, &ev); err != nil || ev.ID == "" || !contains(stripeEvents, ev.Type) {
 		return hooks.Skip
 	}
-	if m == nil || !m.started.Load() {
+	if !m.started.Load() {
 		return platform.ErrDatabaseStarting
 	}
 	if _, ok := m.stripeConn(ctx, e.Project); !ok || !m.Settings(ctx, e.Project).Attribution {

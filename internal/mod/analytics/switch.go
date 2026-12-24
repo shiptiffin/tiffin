@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,35 +15,31 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/shiptiffin/tiffin/internal/api"
-	"github.com/shiptiffin/tiffin/internal/mod/datakit"
+	"github.com/shiptiffin/tiffin/internal/mod/hooks"
 	"github.com/shiptiffin/tiffin/internal/mod/platdb"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
-// The rehearsal of the move to Postgres: a copy of the SQLite files is moved
-// into a database of its own, and both are asked every question the dashboard
-// and the CLI ask. What differs is logged as an error. Nothing it does touches
-// the data that is served, and it cleans up after itself.
+// The switch to Postgres: once per box, analytics, people and sales move out of
+// analytics.db and attribution.db. It happens before anything is written in
+// this start (page views wait in the access log, clicks at the collector,
+// Stripe events in the inbox), so both sides hold the same and are asked every
+// question the dashboard and the CLI ask. One different answer, and the box
+// stays on the files until the next start, with an error in the log.
 
-const (
-	rehearsalDB = "tiffin_rehearsal"
-	rehearsalNS = "analytics-rehearsal"
-)
+const switchNS = "analytics-postgres"
 
-// practice is how the last rehearsal went.
-type practice struct {
-	mu sync.Mutex
-	r  Rehearsal
-}
+// postgresWait is how long a start waits for Postgres before it goes on: on
+// the files when the data has not moved yet, else without it.
+var postgresWait = 2 * time.Minute
 
-// Rehearsal is one rehearsal's outcome.
-type Rehearsal struct {
+// Switch is how the move went.
+type Switch struct {
 	Version     string         `json:"version"`
 	At          time.Time      `json:"at"`
 	Seconds     int            `json:"seconds"`
@@ -54,157 +51,173 @@ type Rehearsal struct {
 	Error       string         `json:"error,omitempty"`
 }
 
-func (r Rehearsal) good() bool { return r.Error == "" && r.Different == 0 && !r.At.IsZero() }
-
-func (p *practice) detail() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	r := p.r
+func (r Switch) detail() string {
 	switch {
 	case r.At.IsZero():
 		return ""
 	case r.Error != "":
-		return "rehearsal of the move to Postgres failed: " + r.Error
+		return "still on the old files, the move to Postgres failed: " + r.Error
 	case r.Different > 0:
-		return fmt.Sprintf("rehearsal of the move to Postgres: %d of %d answers differ: %s", r.Different, r.Questions, strings.Join(r.Differences, "; "))
+		return fmt.Sprintf("still on the old files, %d of %d answers differ on Postgres: %s", r.Different, r.Questions, strings.Join(r.Differences, "; "))
 	}
-	return fmt.Sprintf("rehearsal of the move to Postgres: all %d answers for %d projects are the same (%s, %d s)", r.Questions, r.Projects, r.At.Format("Jan 2 15:04"), r.Seconds)
+	return fmt.Sprintf("on Postgres since %s: all %d answers for %d projects were the same", r.At.Format("Jan 2 15:04"), r.Questions, r.Projects)
 }
 
-// systemDatabases is the postgres module (it imports nothing of ours).
-type systemDatabases interface {
-	SystemDatabase(ctx context.Context, p *platform.Platform, name string) (string, error)
-	DropSystemDatabase(ctx context.Context, p *platform.Platform, name string) error
-}
-
-// rehearse runs it once per version, and again at the next start when it did
-// not go well.
-func (m *Module) rehearse(ctx context.Context, root string) {
-	if b, ok, err := m.p.DB.KVGet(ctx, rehearsalNS, "last"); err == nil && ok {
-		var last Rehearsal
-		if json.Unmarshal(b, &last) == nil && last.Version == m.p.Version && last.good() {
-			m.practice.mu.Lock()
-			m.practice.r = last
-			m.practice.mu.Unlock()
-			return
+// open picks where analytics is kept and opens it, moving it first when it
+// has not been. moved: it was moved just now.
+func (m *Module) open(ctx context.Context, root string, db *platdb.DB) (st Store, attr records, moved bool, err error) {
+	if db == nil {
+		st, attr, err = openFiles(root)
+		return st, attr, false, err
+	}
+	mv := analyticsMove(m.stripeLive)
+	done, err := db.Moved(ctx, mv)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	fresh := true // a new box, or the files are gone since
+	for _, f := range []string{mv.File, mv.Attach["stats"]} {
+		if _, err := os.Stat(filepath.Join(root, f)); err == nil {
+			fresh = false
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, false, err
 		}
 	}
-	db := platdb.Of()
-	if db == nil {
-		return
+	pg := func() (Store, records) { return newPGStore(db, m.p.DB), newPGRecords(db, m.stripeLive) }
+
+	if !done && !fresh { // the files as this version writes them, with nothing left waiting in them
+		s, a, err := openFiles(root)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if err := a.(*attrStore).handOver(ctx, hooks.Again); err != nil {
+			m.p.Log.Error("analytics: handing waiting Stripe events back to the inbox", "err", err)
+		}
+		err = splitVisits(ctx, s.(*sqliteStore))
+		s.Close()
+		a.close()
+		if err != nil {
+			return nil, nil, false, err
+		}
 	}
-	select { // Postgres is up, and the box has had time to settle
-	case <-ctx.Done():
-		return
-	case <-db.Ready():
-	}
+
+	var r Switch
+	began := time.Now()
 	select {
 	case <-ctx.Done():
-		return
-	case <-time.After(2 * time.Minute):
-	}
-	var pg systemDatabases
-	for _, x := range platform.Modules() {
-		if s, ok := x.(systemDatabases); ok {
-			pg = s
+		return nil, nil, false, ctx.Err()
+	case <-db.Ready():
+		// Also when done: a Postgres restored to before the move has it again.
+		moved, err = db.Bring(ctx, mv, func(rows map[string]int) error { return m.compare(ctx, root, db, rows, &r) })
+		if errors.Is(err, platform.ErrDatabaseStarting) && done {
+			err = nil
+		}
+	case <-time.After(postgresWait):
+		if !done && !fresh {
+			err = errors.New("Postgres did not start")
 		}
 	}
-	if pg == nil {
-		return
+	if err == nil && !moved {
+		st, attr = pg()
+		return st, attr, false, nil
 	}
-	drop := func() error {
-		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		return pg.DropSystemDatabase(c, m.p, rehearsalDB)
+	if err != nil && r.Different == 0 {
+		r.Error = err.Error()
 	}
-	r := func() Rehearsal {
-		if err := drop(); err != nil { // one that was cut short
-			return Rehearsal{Error: err.Error()}
-		}
-		dsn, err := pg.SystemDatabase(ctx, m.p, rehearsalDB)
-		if err != nil {
-			return Rehearsal{Error: err.Error()}
-		}
-		r := m.rehearsal(ctx, root, dsn)
-		if err := drop(); err != nil && r.Error == "" {
-			r.Error = "cleaning up: " + err.Error()
-		}
-		return r
-	}()
-	if ctx.Err() != nil {
-		return
-	}
-	r.Version, r.At = m.p.Version, time.Now().UTC()
-	m.practice.mu.Lock()
-	m.practice.r = r
-	m.practice.mu.Unlock()
+	_ = m.p.DB.KVDelete(ctx, "analytics-rehearsal", "last") // v0.43 tried the move on a copy
+	r.Version, r.At, r.Seconds = m.p.Version, time.Now().UTC(), int(time.Since(began).Seconds()+0.5)
 	b, _ := json.Marshal(r)
-	if err := m.p.DB.KVPut(ctx, rehearsalNS, "last", b); err != nil {
-		m.p.Log.Error("analytics: keeping the rehearsal's outcome", "err", err)
+	if err := m.p.DB.KVPut(ctx, switchNS, "last", b); err != nil {
+		m.p.Log.Error("analytics: keeping how the move went", "err", err)
 	}
-	if r.good() {
-		m.p.Log.Info("analytics: " + m.practice.detail())
-	} else {
-		m.p.Log.Error("analytics: " + m.practice.detail())
+	if err == nil {
+		m.p.Log.Info("analytics: " + r.detail())
+		st, attr = pg()
+		return st, attr, true, nil
 	}
+	if ctx.Err() != nil {
+		return nil, nil, false, ctx.Err()
+	}
+	m.p.Log.Error("analytics: " + r.detail())
+	st, attr, err = openFiles(root)
+	return st, attr, false, err
 }
 
-// rehearsal moves a copy of root's files into dsn and compares.
-func (m *Module) rehearsal(ctx context.Context, root, dsn string) (r Rehearsal) {
-	began := time.Now()
-	defer func() { r.Seconds = int(time.Since(began).Seconds() + 0.5) }()
-	fail := func(err error) Rehearsal { r.Error = err.Error(); return r }
-
-	dir := filepath.Join(root, "analytics", "rehearsal")
-	if err := os.RemoveAll(dir); err != nil {
-		return fail(err)
+// splitVisits gives visits of two apps under one number, from before v0.20,
+// a number each.
+func splitVisits(ctx context.Context, s *sqliteStore) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id, e.project, e.session, e.app FROM events e
+		JOIN (SELECT project, session, min(app) AS first FROM events WHERE session != 0 GROUP BY 1, 2 HAVING min(app) != max(app)) AS x
+		ON x.project = e.project AND x.session = e.session AND e.app != x.first`)
+	if err != nil {
+		return err
 	}
-	defer os.RemoveAll(dir)
-	if err := os.MkdirAll(filepath.Join(dir, "analytics"), 0o700); err != nil {
-		return fail(err)
+	defer rows.Close()
+	own, events := map[visitKey]int64{}, map[int64]int64{}
+	for rows.Next() {
+		var id int64
+		var k visitKey
+		if err := rows.Scan(&id, &k.project, &k.session, &k.app); err != nil {
+			return err
+		}
+		if own[k] == 0 {
+			own[k] = randID()
+		}
+		events[id] = own[k]
 	}
-	for _, f := range []string{"analytics", "attribution"} {
-		f += ".db"
-		if err := datakit.SQLiteSnapshot(ctx, filepath.Join(root, "analytics", f), filepath.Join(dir, "analytics", f)); err != nil {
-			return fail(fmt.Errorf("copying %s: %w", f, err))
+	if err := rows.Err(); err != nil || len(events) == 0 {
+		return err
+	}
+	rows.Close()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for id, visit := range events {
+		if _, err := tx.ExecContext(ctx, `UPDATE events SET session = ? WHERE id = ?`, visit, id); err != nil {
+			return err
 		}
 	}
+	return tx.Commit()
+}
 
-	st := &rehearsalState{State: m.p.DB, kv: map[string]map[string][]byte{}}
-	db := platdb.New(st, m.p.Log)
-	mv := analyticsMove(m.stripeLive)
-	db.Root, db.Moves = dir, []platdb.Move{mv}
-	if err := db.Open(ctx, dsn); err != nil {
-		return fail(err)
-	}
-	defer db.Close()
-	if b := st.kv["platdb"]["moved/"+mv.Name]; b != nil {
-		_ = json.Unmarshal(b, &r.Rows)
-	}
-
-	lite, err := OpenSQLite(filepath.Join(dir, mv.Attach["stats"]))
+func openFiles(root string) (Store, records, error) {
+	st, err := OpenSQLite(filepath.Join(root, "analytics", "analytics.db"))
 	if err != nil {
-		return fail(err)
+		return nil, nil, err
+	}
+	attr, err := openAttrStore(filepath.Join(root, "analytics", "attribution.db"))
+	if err != nil {
+		st.Close()
+		return nil, nil, err
+	}
+	return st, attr, nil
+}
+
+// compare asks the files and Postgres the same questions; an error when an
+// answer differs.
+func (m *Module) compare(ctx context.Context, root string, db *platdb.DB, rows map[string]int, r *Switch) error {
+	r.Rows = rows
+	lite, attr, err := openFiles(root)
+	if err != nil {
+		return err
 	}
 	defer lite.Close()
-	attr, err := openAttrStore(filepath.Join(dir, mv.File))
-	if err != nil {
-		return fail(err)
-	}
 	defer attr.close()
-	was, is := m.shadow(lite, attr), m.shadow(newPGStore(db, st), nil)
+	was, is := m.shadow(lite, attr), m.shadow(newPGStore(db, m.p.DB), newPGRecords(db, m.stripeLive))
 	defer revStates.Delete(was)
 	defer revStates.Delete(is)
 
 	projects, err := m.p.DB.ListProjects(ctx)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	sort.Strings(projects)
-	c := newComparison(was, is, &r)
+	c := newComparison(was, is, r)
 	for _, p := range projects {
 		if ctx.Err() != nil {
-			return fail(ctx.Err())
+			return ctx.Err()
 		}
 		c.project(ctx, p)
 	}
@@ -213,14 +226,16 @@ func (m *Module) rehearsal(ctx context.Context, root, dsn string) (r Rehearsal) 
 		c.ask(ctx, "/v1/analytics/box/journeys", url.Values{"period": {period}})
 	}
 	r.Projects = len(projects)
-	return r
+	if r.Different > 0 {
+		return fmt.Errorf("%d answers differ", r.Different)
+	}
+	return nil
 }
 
 // shadow is a module that answers questions from st and does nothing else.
 func (m *Module) shadow(st Store, attr records) *Module {
 	s := &Module{attr: attr}
 	s.setup(m.p, st, m.geo)
-	s.started.Store(true)
 	s.rev().lastSweep = time.Now().Add(24 * time.Hour) // the real one sweeps
 	return s
 }
@@ -230,11 +245,11 @@ func (m *Module) registerReads(a huma.API) { m.RegisterAPI(a, m.p) }
 type comparison struct {
 	was, is *Module
 	a, b    http.Handler
-	r       *Rehearsal
+	r       *Switch
 	now     time.Time
 }
 
-func newComparison(was, is *Module, r *Rehearsal) *comparison {
+func newComparison(was, is *Module, r *Switch) *comparison {
 	return &comparison{was: was, is: is, a: api.Inside(was.registerReads), b: api.Inside(is.registerReads), r: r, now: time.Now()}
 }
 
@@ -489,51 +504,4 @@ func each(ctx context.Context, db *sql.DB, query, project string, ask func(id st
 		out = append(out, v)
 	}
 	return out, rows.Err()
-}
-
-// rehearsalState reads the platform's state and keeps what the rehearsal
-// writes to itself.
-type rehearsalState struct {
-	platdb.State
-	mu sync.Mutex
-	kv map[string]map[string][]byte
-}
-
-func (*rehearsalState) AdoptProjectUID(context.Context, string, string) error { return nil }
-func (*rehearsalState) RetireProject(context.Context, string) error           { return nil }
-func (*rehearsalState) GoneProjects(context.Context) ([]string, error)        { return nil, nil }
-func (*rehearsalState) ForgetGone(context.Context, string) error              { return nil }
-
-func (s *rehearsalState) KVGet(_ context.Context, ns, k string) ([]byte, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, ok := s.kv[ns][k]
-	return v, ok, nil
-}
-
-func (s *rehearsalState) KVPut(_ context.Context, ns, k string, v []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.kv[ns] == nil {
-		s.kv[ns] = map[string][]byte{}
-	}
-	s.kv[ns][k] = v
-	return nil
-}
-
-func (s *rehearsalState) KVDelete(_ context.Context, ns, k string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.kv[ns], k)
-	return nil
-}
-
-func (s *rehearsalState) KVList(_ context.Context, ns string) (map[string][]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := map[string][]byte{}
-	for k, v := range s.kv[ns] {
-		out[k] = v
-	}
-	return out, nil
 }

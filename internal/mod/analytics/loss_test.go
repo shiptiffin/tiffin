@@ -27,6 +27,7 @@ func TestEstimateLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &Module{store: st}
+	m.started.Store(true)
 	del := change.Op{Action: change.Delete, Address: "service/analytics"}
 	l, err := m.EstimateLoss(ctx, nil, "shop", del)
 	if err != nil || l != nil {

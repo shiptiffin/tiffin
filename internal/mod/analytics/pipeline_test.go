@@ -136,6 +136,7 @@ func TestDeletionDropsPendingEvents(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	m := &Module{store: st, pipe: testPipeline(st), vit: &Vitals{Store: st}}
+	m.started.Store(true)
 	m.rt = m.pipe.RT
 	now := time.Now()
 	for _, p := range []string{"shop", "blog"} {

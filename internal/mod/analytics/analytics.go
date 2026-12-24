@@ -36,6 +36,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/mod/observe"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/logtail"
+	"github.com/shiptiffin/tiffin/internal/mod/platdb"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
@@ -57,11 +58,12 @@ type Module struct {
 	geo      *enrich.Geo
 	vit      *Vitals
 	attr     records
-	queue    *attrStore // Stripe events waiting to be applied
 	settings settingsCache
 	recent   *recent // who requested what lately, for the edge's bot check
 	started  atomic.Bool
-	practice practice // the move to Postgres, tried on a copy
+	opened   chan struct{} // closed when started
+	failed   atomic.Value  // why it did not start
+	pending  pending
 	listErr  atomic.Value
 }
 
@@ -108,34 +110,21 @@ func (m *Module) Provision(ctx context.Context, s *platform.System) error {
 	return os.Rename(filepath.Join(tmp, "dbip-country.mmdb"), dest)
 }
 
-// Start opens the store, restores realtime and starts the collector, the
-// edge log reader and the rollup/retention loops.
+// Start listens for clicks and opens the rest in the background (begin):
+// Postgres may be down, or the data still has to move to it, and the box must
+// start all the same.
 func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 	root := p.DataRoot
 	if root == "" {
 		root = "/var/lib/tiffin"
 	}
-	st, err := OpenSQLite(filepath.Join(root, "analytics", "analytics.db"))
-	if err != nil {
-		return err
-	}
 	geo, _ := enrich.OpenGeo(geoPath(root))
-	attr, err := openAttrStore(filepath.Join(root, "analytics", "attribution.db"))
-	if err != nil {
-		return err
-	}
-	m.attr = attr
-	if err := attr.handOver(ctx, hooks.Again); err != nil {
-		p.Log.Error("analytics: handing waiting Stripe events back to the inbox", "err", err)
-	}
-	m.setup(p, st, geo)
+	m.base(p, geo)
 	if geo.Loaded() { // "New sign-in" emails name the country a sign-in came from
 		api.SetLocator(func(ip string) string { return enrich.CountryName(geo.Country(ip)) })
 	}
-	if err := m.pipe.Restore(ctx); err != nil {
-		p.Log.Error("analytics restore", "err", err)
-	}
 	m.listErr.Store("")
+	h := m.hold(m.collectorHandler())
 	for _, addr := range observe.ListenAddrs(ctx, p, CollectorPort) {
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
@@ -143,14 +132,68 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 			p.Log.Error("analytics collector listen", "addr", addr, "err", err)
 			continue
 		}
-		srv := &http.Server{Handler: m.collectorHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+		srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 		go func() { _ = srv.Serve(ln) }()
 		go func() { <-ctx.Done(); _ = srv.Close() }()
 	}
 	edge.SetFirstVisitSource(m.firstVisitHosts)
 	edge.SetPageScriptsSource("analytics", m.pageScriptHosts)
+	go m.begin(ctx, root)
+	return nil
+}
+
+// begin opens the stores and starts what writes to them.
+func (m *Module) begin(ctx context.Context, root string) {
+	st, attr, moved, err := m.open(ctx, root, platdb.Of())
+	if err != nil {
+		if ctx.Err() == nil {
+			m.failed.Store(err.Error())
+			m.p.Log.Error("analytics: did not start", "err", err)
+			close(m.opened) // who waits learns why
+		}
+		return
+	}
+	m.use(st, attr)
+	opened := time.Now()
+	err = m.pipe.Restore(ctx, opened)
+	if err != nil && !errors.Is(err, platform.ErrDatabaseStarting) { // then: once it answers, below
+		m.p.Log.Error("analytics restore", "err", err)
+	}
+	if err != nil {
+		go m.restoreLater(ctx, opened)
+	}
+	m.started.Store(true)
+	close(m.opened)
 	go m.pipe.Run(ctx)
 	go m.vit.Run(ctx)
+	go m.laterLoop(ctx)
+	go m.follow(ctx, root)
+	go m.retentionLoop(ctx)
+	m.importAgain(ctx, moved)
+}
+
+// restoreLater picks up the visits going on once the database answers. One
+// that went on meanwhile counts as two.
+func (m *Module) restoreLater(ctx context.Context, opened time.Time) {
+	for ctx.Err() == nil {
+		if err := m.pipe.Restore(ctx, opened); !errors.Is(err, platform.ErrDatabaseStarting) {
+			if err != nil && ctx.Err() == nil {
+				m.p.Log.Error("analytics restore", "err", err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// follow reads page views from the edge's access log. While they can't be
+// stored it stops reading: the log keeps them, and the place in it is saved.
+func (m *Module) follow(ctx context.Context, root string) {
+	p := m.p
+	skipped := false // stopping in an outage: the lines left are for the next start
 	tl := &logtail.Tailer{Path: filepath.Join(root, "logs", "access.log"), FromStart: true,
 		Load: func() (logtail.Position, bool) {
 			b, ok, err := p.DB.KVGet(ctx, "analytics", "access-log")
@@ -161,31 +204,101 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 			return pos, true
 		},
 		Save: func(pos logtail.Position) {
+			if skipped {
+				return
+			}
 			b, _ := json.Marshal(pos)
-			_ = p.DB.KVPut(ctx, "analytics", "access-log", b)
+			_ = p.DB.KVPut(context.WithoutCancel(ctx), "analytics", "access-log", b)
 		},
-		Line: func(line []byte) { m.handleEdge(ctx, line) }}
-	go tl.Run(ctx)
-	go m.retentionLoop(ctx)
-	go m.rehearse(ctx, root)
-	m.started.Store(true)
-	return nil
+		Line: func(line []byte) {
+			for m.pipe.Away() {
+				select {
+				case <-ctx.Done():
+					skipped = true
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			if skipped {
+				return
+			}
+			m.handleEdge(ctx, line)
+		}}
+	tl.Run(ctx)
 }
 
-func (m *Module) setup(p *platform.Platform, st Store, geo *enrich.Geo) {
-	m.p, m.store, m.geo = p, st, geo
+// base sets what needs no store.
+func (m *Module) base(p *platform.Platform, geo *enrich.Geo) {
+	m.p, m.geo = p, geo
 	m.rt = &Realtime{}
 	m.recent = &recent{}
 	m.sites = &edgelog.Sites{DB: p.DB, Domain: p.AppsDomain()}
-	if pg, ok := st.(*pgStore); ok {
-		m.attr = newPGRecords(pg.db, m.stripeLive)
-	} else if m.attr == nil {
-		m.attr, _ = openAttrStore(":memory:")
-	}
 	m.settings = settingsCache{load: m.loadSettings}
-	m.pipe = &Pipeline{Store: st, Bots: enrich.NewBots(), Agents: enrich.NewAgents(), Geo: geo, RT: m.rt, Own: m.ownPage,
+	m.opened = make(chan struct{})
+}
+
+// use sets the stores and what writes to them.
+func (m *Module) use(st Store, attr records) {
+	m.store, m.attr = st, attr
+	m.pipe = &Pipeline{Store: st, Bots: enrich.NewBots(), Agents: enrich.NewAgents(), Geo: m.geo, RT: m.rt, Own: m.ownPage,
 		Settings: m.Settings, Checkout: m.noteCheckout, FirstVisit: m.noteFirstVisit}
 	m.vit = &Vitals{Store: st}
+}
+
+// setup is all of it at once: for a shadow, and tests.
+func (m *Module) setup(p *platform.Platform, st Store, geo *enrich.Geo) {
+	attr := m.attr
+	if pg, ok := st.(*pgStore); ok {
+		attr = newPGRecords(pg.db, m.stripeLive)
+	} else if attr == nil {
+		attr, _ = openAttrStore(":memory:")
+	}
+	m.base(p, geo)
+	m.use(st, attr)
+	m.started.Store(true)
+	close(m.opened)
+}
+
+// running is nil once the stores are open.
+func (m *Module) running() error {
+	switch {
+	case m.started.Load():
+		return nil
+	case m.p == nil:
+		p := api.NewProblem(409, "precondition", "analytics runs on a Tiffin box; this server was started without --box")
+		p.Hint = "use a box: tiffin up"
+		return p
+	}
+	if e, _ := m.failed.Load().(string); e != "" {
+		return errors.New("analytics did not start: " + e)
+	}
+	return platform.ErrDatabaseStarting
+}
+
+// wait waits for the stores to open: a moment, but for the start in which the
+// data moves, or in which Postgres is down.
+func (m *Module) wait(ctx context.Context) error {
+	if m.started.Load() || m.p == nil {
+		return m.running()
+	}
+	select {
+	case <-m.opened:
+	case <-ctx.Done():
+	}
+	return m.running()
+}
+
+// hold keeps what is sent to the collector waiting until it can be stored.
+func (m *Module) hold(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if err := m.wait(r.Context()); err != nil {
+				reply(w, http.StatusServiceUnavailable, map[string]string{"error": "analytics is starting"})
+				return
+			}
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // retentionLoop deletes raw events past each project's retention daily.
@@ -202,7 +315,7 @@ func (m *Module) retentionLoop(ctx context.Context) {
 
 func (m *Module) applyRetention(ctx context.Context) {
 	note := func(project, what string, err error) {
-		if err != nil && ctx.Err() == nil {
+		if err != nil && ctx.Err() == nil && !errors.Is(err, platform.ErrDatabaseStarting) { // then: the next round
 			m.p.Log.Error("analytics: deleting what is past its time", "project", project, "what", what, "err", err)
 		}
 	}
@@ -287,8 +400,8 @@ func (*Module) Kinds() []string { return []string{"service/analytics"} }
 // Reconcile enables analytics (and applies retention) or, when the service
 // is removed, stops collecting.
 func (m *Module) Reconcile(ctx context.Context, p *platform.Platform, project, address string, spec json.RawMessage) error {
-	if m.store == nil {
-		return errors.New("analytics is not running on this server")
+	if err := m.wait(ctx); err != nil {
+		return err
 	}
 	m.sites.Invalidate()
 	if spec == nil {
@@ -377,7 +490,7 @@ func (m *Module) deleteProject(ctx context.Context, project string) error {
 // noteCheckout keeps a buyer's visit coming back from Stripe Checkout, for
 // the payment to join (attribution only; the pipeline checks).
 func (m *Module) noteCheckout(project, id string, t Touch, at time.Time) {
-	if err := m.attr.putCheckout(context.Background(), project, id, t, at); err != nil && m.p != nil {
+	if err := m.later(context.Background(), "a checkout return", project, func(ctx context.Context) error { return m.attr.putCheckout(ctx, project, id, t, at) }); err != nil && m.p != nil {
 		m.p.Log.Error("analytics checkout return", "project", project, "err", err)
 	}
 }
@@ -397,8 +510,11 @@ func ScriptURL(p *platform.Platform) string { return p.URL(p.Host("t")) + "/scri
 
 // Env gives apps of projects with analytics the track() endpoint and key.
 func (m *Module) Env(ctx context.Context, p *platform.Platform, project, app string) (map[string]string, error) {
-	if m.store == nil {
+	if m.p == nil {
 		return nil, nil
+	}
+	if err := m.wait(ctx); err != nil {
+		return nil, err
 	}
 	if _, ok := m.spec(ctx, project); !ok {
 		return nil, nil
@@ -416,8 +532,12 @@ func (m *Module) Env(ctx context.Context, p *platform.Platform, project, app str
 
 // Checks reports the collector and the country database.
 func (m *Module) Checks(ctx context.Context, p *platform.Platform) []platform.Check {
-	if !m.started.Load() {
-		return nil
+	if err := m.running(); err != nil {
+		if m.p == nil {
+			return nil
+		}
+		e, _ := m.failed.Load().(string)
+		return []platform.Check{{Name: "analytics.collector", OK: e == "", Detail: err.Error()}}
 	}
 	out := []platform.Check{}
 	if e, _ := m.listErr.Load().(string); e != "" {
@@ -432,8 +552,11 @@ func (m *Module) Checks(ctx context.Context, p *platform.Platform) []platform.Ch
 	} else {
 		out = append(out, platform.Check{Name: "analytics.geoip", OK: true, Detail: "no country database: countries show as unknown (re-run tiffin up to download it)"})
 	}
-	if d := m.practice.detail(); d != "" {
-		out = append(out, platform.Check{Name: "analytics.postgres", OK: true, Detail: d})
+	if b, ok, err := m.p.DB.KVGet(ctx, switchNS, "last"); err == nil && ok {
+		var r Switch
+		if json.Unmarshal(b, &r) == nil {
+			out = append(out, platform.Check{Name: "analytics.postgres", OK: true, Detail: r.detail()})
+		}
 	}
 	return out
 }

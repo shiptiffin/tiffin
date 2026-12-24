@@ -68,8 +68,8 @@ func (m *Module) registerDelete(a huma.API) {
 		if err := pr.Require(tokens.ScopeApplyIrreversible, in.Project); err != nil {
 			return nil, err
 		}
-		if m.store == nil {
-			return nil, api.NewProblem(503, "precondition", "analytics is not running on this server")
+		if err := m.running(); err != nil {
+			return nil, err
 		}
 		if _, err := m.p.DB.ProjectUID(ctx, in.Project); err != nil {
 			return nil, api.NewProblem(404, "not_found", "no project "+in.Project)

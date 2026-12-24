@@ -585,7 +585,7 @@ func (s *sqliteStore) CustomEvents(ctx context.Context, q Query, limit int) ([]E
 		if err != nil {
 			return nil, err
 		}
-		pr, err := s.db.QueryContext(ctx, `SELECT j.key, CAST(j.value AS TEXT), COUNT(*) FROM events, json_each(events.props) AS j
+		pr, err := s.db.QueryContext(ctx, `SELECT j.key, CASE WHEN j.type IN ('true', 'false') THEN j.type ELSE CAST(j.value AS TEXT) END, COUNT(*) FROM events, json_each(events.props) AS j
 			WHERE `+where+` AND kind = 'event' AND name = ? AND props != ''
 			GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2`, append(args, out[i].Name)...)
 		if err != nil {

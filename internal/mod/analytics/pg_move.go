@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"sort"
 	"time"
 
@@ -329,8 +328,7 @@ type movedVisit struct {
 }
 
 // visits works out the visits from their events: a visit is as its first
-// event found it. Visits of two apps never share a number since v0.20; those
-// from before get one of their own.
+// event found it. No two apps share a visit's number (splitVisits).
 func (t *tables) visits(ctx context.Context) (map[visitKey]*movedVisit, error) {
 	out := map[visitKey]*movedVisit{}
 	var project, app, person, country, browser, os, device string
@@ -384,14 +382,8 @@ func (t *tables) visits(ctx context.Context) (map[visitKey]*movedVisit, error) {
 		}
 		return a.app < b.app
 	})
-	for i, k := range keys {
+	for _, k := range keys {
 		v := out[k]
-		if i > 0 && keys[i-1].project == k.project && keys[i-1].session == k.session {
-			h := fnv.New64a()
-			fmt.Fprintf(h, "%d|%s", k.session, k.app)
-			v.id = int64(h.Sum64() >> 1)
-			t.m.Rows["visits given a number of their own"]++
-		}
 		t.add("analytics.visits", v.uid, v.id, k.app, fromMS(v.ts), v.country, v.browser, v.os, v.device)
 		for person, at := range v.people {
 			n, isNew := t.id("people.people", v.uid+"|"+person)

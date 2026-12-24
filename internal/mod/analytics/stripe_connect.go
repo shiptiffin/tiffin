@@ -296,12 +296,22 @@ func (m *Module) maybeSweep() {
 // ---- back-fill ----
 
 func (m *Module) startBackfill(project, source string, sa *stripeAPI) {
+	run := m.newBackfill(project, source, sa)
+	if stripeInline {
+		run()
+		return
+	}
+	go run()
+}
+
+// newBackfill marks a back-fill as running; run it.
+func (m *Module) newBackfill(project, source string, sa *stripeAPI) (run func()) {
 	st := m.rev()
 	prog := &BackfillState{State: "running", Started: time.Now().UTC()}
 	st.mu.Lock()
 	st.backfills[project] = prog
 	st.mu.Unlock()
-	run := func() {
+	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 		defer cancel()
 		err := m.backfill(ctx, project, source, sa, prog)
@@ -320,11 +330,55 @@ func (m *Module) startBackfill(project, source string, sa *stripeAPI) {
 			return true
 		})
 	}
-	if stripeInline {
-		run()
+}
+
+// importAgain imports each connected project's last 12 months once after the
+// move to Postgres, which keeps more of a sale than the old files did: what
+// was bought, disputes, how subscriptions changed. One project at a time; a
+// restart goes on with those still to do.
+func (m *Module) importAgain(ctx context.Context, moved bool) {
+	const todo = "import/"
+	all, err := m.p.DB.KVList(ctx, stripeNS)
+	if err != nil {
+		m.p.Log.Error("analytics: importing sales after the move", "err", err)
 		return
 	}
-	go run()
+	if moved {
+		for project := range all {
+			if err := m.p.DB.KVPut(ctx, switchNS, todo+project, []byte("{}")); err != nil {
+				m.p.Log.Error("analytics: importing sales after the move", "project", project, "err", err)
+			}
+		}
+	}
+	left, err := m.p.DB.KVList(ctx, switchNS)
+	if err != nil {
+		m.p.Log.Error("analytics: importing sales after the move", "err", err)
+		return
+	}
+	for k := range left {
+		project, ok := strings.CutPrefix(k, todo)
+		if !ok {
+			continue
+		}
+		if c, on := m.stripeConn(ctx, project); on && !c.legacy() && m.Settings(ctx, project).Attribution {
+			sa, err := m.stripeClient(ctx, c)
+			if err == nil {
+				m.newBackfill(project, c.Source, sa)()
+				if c, _ := m.stripeConn(ctx, project); c != nil && c.Backfill.State == "failed" {
+					err = errors.New(c.Backfill.Error)
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil { // the project's sales page says so too, and stripe connect tries again
+				m.p.Log.Error("analytics: importing sales after the move", "project", project, "err", err)
+			}
+		}
+		if err := m.p.DB.KVDelete(ctx, switchNS, k); err != nil {
+			m.p.Log.Error("analytics: importing sales after the move", "project", project, "err", err)
+		}
+	}
 }
 
 // interrupted: the stored back-fill says running, but none runs (the box

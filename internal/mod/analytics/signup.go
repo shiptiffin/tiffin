@@ -26,7 +26,7 @@ func init() {
 // authSink gives the auth engine the collector's sign-up endpoint and the
 // project's key.
 func (m *Module) authSink(ctx context.Context, project string) (string, string, bool) {
-	if m.store == nil {
+	if m.wait(ctx) != nil {
 		return "", "", false
 	}
 	key, err := m.store.Key(ctx, project, authApp)
@@ -103,12 +103,16 @@ func (m *Module) signupReport(w http.ResponseWriter, r *http.Request) {
 	if matched {
 		su.Matched, su.Visit = "visit", visit
 	}
-	if set.FirstVisitCookie != manifest.FirstVisitOff && validFirstVisitID(b.FirstVisit) {
-		if fv, err := m.attr.firstVisit(ctx, project, b.FirstVisit); err == nil && fv != nil {
+	if err := m.later(ctx, "a sign-up", project, func(ctx context.Context) error {
+		if set.FirstVisitCookie != manifest.FirstVisitOff && validFirstVisitID(b.FirstVisit) {
+			fv, err := m.attr.firstVisit(ctx, project, b.FirstVisit)
+			if err != nil {
+				return err
+			}
 			su.First = fv
 		}
-	}
-	if err := m.attr.putSignup(ctx, project, su); err != nil {
+		return m.attr.putSignup(ctx, project, su)
+	}); err != nil {
 		m.p.Log.Error("analytics sign-up", "project", project, "err", err)
 		reply(w, http.StatusInternalServerError, map[string]string{"error": "couldn't save the sign-up"})
 		return
@@ -130,7 +134,7 @@ func (m *Module) signupDeleted(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusBadRequest, map[string]string{"error": "body must be JSON {userId}"})
 		return
 	}
-	if err := m.attr.forgetUser(r.Context(), project, b.UserID); err != nil {
+	if err := m.later(r.Context(), "a deleted account", project, func(ctx context.Context) error { return m.attr.forgetUser(ctx, project, b.UserID) }); err != nil {
 		reply(w, http.StatusInternalServerError, map[string]string{"error": "couldn't delete"})
 		return
 	}

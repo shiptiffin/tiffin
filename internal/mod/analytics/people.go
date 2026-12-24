@@ -358,7 +358,7 @@ func (k *memory) add(v *Visit, session int64) {
 // CurrentVisit is the visit going on now for the person behind ip and ua
 // (platform.VisitRecorder).
 func (m *Module) CurrentVisit(ctx context.Context, project, ip, ua string) string {
-	if m.pipe == nil {
+	if !m.started.Load() {
 		return ""
 	}
 	if id, _, ok := m.pipe.going(ctx, project, ip, ua, time.Time{}); ok {
@@ -369,7 +369,7 @@ func (m *Module) CurrentVisit(ctx context.Context, project, ip, ua string) strin
 
 // NoteVisit adds to a visit what another module saw it do.
 func (m *Module) NoteVisit(ctx context.Context, n platform.VisitNote) {
-	if m.pipe == nil || !m.sites.AnalyticsEnabled(ctx, n.Project) {
+	if !m.started.Load() || !m.sites.AnalyticsEnabled(ctx, n.Project) {
 		return
 	}
 	m.pipe.Add(ctx, Hit{Project: n.Project, App: n.App, Kind: kindAuto, Name: n.Event, URL: n.URL, IP: n.IP, UA: n.UA, Props: n.Props, Src: "server"})

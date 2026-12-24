@@ -12,7 +12,7 @@ import (
 // EstimateLoss says how many events go when analytics' retention is
 // shortened: those older than the new limit.
 func (m *Module) EstimateLoss(ctx context.Context, _ *platform.Platform, project string, op change.Op) (*change.Loss, error) {
-	if op.Address != change.KindService+"/analytics" || m.store == nil {
+	if op.Address != change.KindService+"/analytics" || m.wait(ctx) != nil {
 		return nil, nil
 	}
 	if op.Action != change.Update {

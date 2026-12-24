@@ -32,6 +32,7 @@ func TestProjectDeletedForgetsEverything(t *testing.T) {
 	blogKey, _ := st.Key(ctx, "blog", "web")
 
 	m := &Module{store: st}
+	m.started.Store(true)
 	if err := m.ProjectDeleted(ctx, nil, "shop"); err != nil {
 		t.Fatal(err)
 	}

@@ -3,15 +3,23 @@ package analytics
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/shiptiffin/tiffin/internal/mod/platdb"
 	"github.com/shiptiffin/tiffin/internal/mod/platdb/pgtest"
+	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
 // busySite fills the SQLite files of root with a few months of two projects,
@@ -156,41 +164,222 @@ func busySite(t *testing.T, h *revHarness, root string) {
 	}
 }
 
-func TestRehearsal(t *testing.T) {
+// boxDB is the box's platform database, over the files in root.
+func boxDB(t *testing.T, h *revHarness, root string) (*platdb.DB, string) {
+	t.Helper()
+	dsn := pgtest.DSN(t)
+	db := platdb.New(h.db, h.p.Log)
+	db.Root = root
+	if err := db.Open(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	return db, dsn
+}
+
+func lastSwitch(t *testing.T, h *revHarness) (r Switch) {
+	t.Helper()
+	b, _, err := h.db.KVGet(t.Context(), switchNS, "last")
+	if err == nil {
+		err = json.Unmarshal(b, &r)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestSwitch(t *testing.T) {
 	if !onPostgres {
 		t.Skip("needs Postgres")
 	}
+	ctx := t.Context()
 	h := newRevHarness(t)
 	root := t.TempDir()
 	busySite(t, h, root)
-	r := h.m.rehearsal(t.Context(), root, pgtest.DSN(t))
-	if r.Error != "" || r.Different != 0 {
-		t.Fatalf("%s\n%d of %d differ:\n%s", r.Error, r.Different, r.Questions, strings.Join(r.Differences, "\n"))
+	db, dsn := boxDB(t, h, root)
+	pg, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if r.Questions < 100 || r.Projects != 2 || r.Rows["analytics.events"] < 5000 || r.Rows["analytics.events, left behind"] == 0 {
-		t.Fatalf("%+v", r)
+	defer pg.Close(ctx)
+	do := func(q string) {
+		t.Helper()
+		if _, err := pg.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	t.Logf("%d questions in %d s, rows %v", r.Questions, r.Seconds, r.Rows)
-	if _, err := os.Stat(filepath.Join(root, "analytics", "rehearsal")); !os.IsNotExist(err) {
-		t.Fatal("the copy is still there")
-	}
-	if _, ok, _ := h.db.KVGet(t.Context(), "platdb", "moved/analytics"); ok {
-		t.Fatal("the rehearsal wrote to the platform's state")
-	}
-
-	// It fails when the old data can't be moved whole.
-	for _, broken := range []string{`UPDATE payments SET status = 'pending' WHERE id = 'ch_5'`} {
-		db, err := sql.Open("sqlite3", "file:"+filepath.Join(root, "analytics", "attribution.db"))
+	open := func(postgres, moved bool) {
+		t.Helper()
+		st, at, m, err := h.m.open(ctx, root, db)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec(broken); err != nil {
+		_, is := st.(*pgStore)
+		_, too := at.(*pgRecords)
+		if is != postgres || too != postgres || m != moved {
+			t.Fatalf("on Postgres %v %v, moved %v: %+v", is, too, m, lastSwitch(t, h))
+		}
+		st.Close()
+		at.close()
+	}
+
+	// One cent off, and the files stay.
+	do(`CREATE FUNCTION public.off() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.external_id = 'ch_7' THEN NEW.account_amount := NEW.account_amount + 1; END IF; RETURN NEW; END $$`)
+	do(`CREATE TRIGGER off BEFORE INSERT ON sales.payments FOR EACH ROW EXECUTE FUNCTION public.off()`)
+	open(false, false)
+	if r := lastSwitch(t, h); r.Different == 0 || r.Error != "" || !strings.Contains(r.detail(), "still on the old files") {
+		t.Fatalf("%+v", r)
+	}
+	do(`DROP TRIGGER off ON sales.payments`)
+
+	open(true, true)
+	r := lastSwitch(t, h)
+	if r.Error != "" || r.Different != 0 || r.Questions < 100 || r.Projects != 2 || r.Rows["analytics.events"] < 5000 || r.Rows["analytics.events, left behind"] == 0 {
+		t.Fatalf("%+v", r)
+	}
+	t.Logf("%d questions in %d s, rows %v", r.Questions, r.Seconds, r.Rows)
+
+	// Once: what is written since stays.
+	do(`ALTER TABLE sales.payments NO FORCE ROW LEVEL SECURITY`)
+	do(`UPDATE sales.payments SET account_amount = 1 WHERE external_id = 'ch_7'`)
+	open(true, false)
+	var n int
+	if err := pg.QueryRow(ctx, `SELECT count(*) FROM sales.payments WHERE external_id = 'ch_7' AND account_amount = 1`).Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+
+	// Postgres put back to before the move: it moves again.
+	do(`DELETE FROM core.moves`)
+	open(true, true)
+
+	// Down at the start: on, without it. Down before the move: on the files.
+	was := postgresWait
+	postgresWait = 10 * time.Millisecond
+	defer func() { postgresWait = was }()
+	up := db
+	db = platdb.New(h.db, h.p.Log)
+	db.Root = root
+	open(true, false)
+	if err := h.db.KVDelete(ctx, "platdb", "moved/analytics"); err != nil {
+		t.Fatal(err)
+	}
+	open(false, false)
+	if r := lastSwitch(t, h); !strings.Contains(r.Error, "did not start") {
+		t.Fatalf("%+v", r)
+	}
+	db = up
+
+	// What can't be moved whole is not moved.
+	old, err := sql.Open("sqlite3", "file:"+filepath.Join(root, "analytics", "attribution.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if _, err := old.Exec(`UPDATE payments SET status = 'pending' WHERE id = 'ch_5'`); err != nil {
+		t.Fatal(err)
+	}
+	open(false, false)
+	if r := lastSwitch(t, h); !strings.Contains(r.Error, "ch_5") {
+		t.Fatalf("%+v", r)
+	}
+
+	// Without files there is nothing to move.
+	root = t.TempDir()
+	db.Root = root
+	open(true, false)
+	if _, err := os.Stat(filepath.Join(root, "analytics")); !os.IsNotExist(err) {
+		t.Fatal("made the old files")
+	}
+}
+
+// Writes made while the database is down are kept, in order, and the access
+// log waits.
+func TestDatabaseAway(t *testing.T) {
+	h := newRevHarness(t)
+	m, ctx := h.m, t.Context()
+	down := true
+	var wrote []string
+	write := func(name string, fail error) {
+		t.Helper()
+		if err := m.later(ctx, name, "shop", func(context.Context) error {
+			if down {
+				return platform.ErrDatabaseStarting
+			}
+			wrote = append(wrote, name)
+			return fail
+		}); err != nil {
 			t.Fatal(err)
 		}
-		db.Close()
 	}
-	if r := h.m.rehearsal(t.Context(), root, pgtest.DSN(t)); !strings.Contains(r.Error, "ch_5") {
-		t.Fatalf("%+v", r)
+	write("a", nil)
+	write("b", errors.New("no good"))
+	write("c", nil)
+	m.workLater(ctx)
+	if len(wrote) != 0 || len(m.pending.list) != 3 {
+		t.Fatal(wrote, m.pending.list)
+	}
+	down = false
+	write("d", nil) // behind the others
+	m.workLater(ctx)
+	write("e", nil)
+	if got := strings.Join(wrote, ""); got != "abcde" || len(m.pending.list) != 0 {
+		t.Fatal(got)
+	}
+
+	st := &awayStore{Store: m.store, away: true}
+	m.pipe.Store = st
+	applyManifest(t, h.db, `{"project":"shop","apps":{"web":{"routes":["shop"]}},"services":{"analytics":{}}}`)
+	if ok, why := m.pipe.Add(ctx, serverHit("shop", time.Now(), "/")); !ok {
+		t.Fatal(why)
+	}
+	if err := m.pipe.Flush(ctx); !errors.Is(err, platform.ErrDatabaseStarting) || !m.pipe.Away() {
+		t.Fatal(err, m.pipe.Away())
+	}
+	st.away = false
+	if err := m.pipe.Flush(ctx); err != nil || m.pipe.Away() || st.n != 1 {
+		t.Fatal(err, m.pipe.Away(), st.n)
+	}
+}
+
+type awayStore struct {
+	Store
+	away bool
+	n    int
+}
+
+func (s *awayStore) Insert(ctx context.Context, evs []Event) error {
+	if s.away {
+		return platform.ErrDatabaseStarting
+	}
+	s.n += len(evs)
+	return s.Store.Insert(ctx, evs)
+}
+
+// What is sent before the stores are open waits for them.
+func TestWaitsForTheStores(t *testing.T) {
+	h := newRevHarness(t)
+	m := &Module{attr: h.m.attr}
+	m.base(h.p, nil)
+	if err := m.ready(t.Context(), "shop"); !errors.Is(err, platform.ErrDatabaseStarting) {
+		t.Fatal(err)
+	}
+	got := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		m.hold(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })).ServeHTTP(w, httptest.NewRequest("POST", "/e", nil))
+		got <- w.Code
+	}()
+	select {
+	case code := <-got:
+		t.Fatal("did not wait", code)
+	case <-time.After(50 * time.Millisecond):
+	}
+	m.use(h.m.store, h.m.attr)
+	m.started.Store(true)
+	close(m.opened)
+	if code := <-got; code != http.StatusAccepted {
+		t.Fatal(code)
 	}
 }
 
@@ -231,7 +420,7 @@ func TestDifference(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		r := Rehearsal{}
+		r := Switch{}
 		c := newComparison(a, b, &r)
 		c.project(ctx, "shop")
 		if (r.Different > 0) != (q != "") {
@@ -267,7 +456,11 @@ func TestMoveSplitsSharedVisits(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
-	if r := h.m.rehearsal(t.Context(), root, pgtest.DSN(t)); r.Error != "" || r.Rows["analytics.visits"] != 2 || r.Rows["visits given a number of their own"] != 1 {
+	db, _ := boxDB(t, h, root)
+	if _, _, moved, err := h.m.open(t.Context(), root, db); err != nil || !moved {
+		t.Fatalf("%v %+v", err, lastSwitch(t, h))
+	}
+	if r := lastSwitch(t, h); r.Error != "" || r.Rows["analytics.visits"] != 2 {
 		t.Fatalf("%+v", r)
 	}
 }

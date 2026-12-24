@@ -80,7 +80,7 @@ func (m *Module) noteFirstVisit(project, id string, t Touch) {
 	if !edge.ValidFirstVisitID(id) {
 		return
 	}
-	if err := m.attr.putFirstVisit(context.Background(), project, id, t); err != nil && m.p != nil {
+	if err := m.later(context.Background(), "a first visit", project, func(ctx context.Context) error { return m.attr.putFirstVisit(ctx, project, id, t) }); err != nil && m.p != nil {
 		m.p.Log.Error("analytics first visit", "project", project, "err", err)
 	}
 }
@@ -95,13 +95,16 @@ func (m *Module) choose(w http.ResponseWriter, r *http.Request, choice string) {
 	if c, err := r.Cookie(edge.FirstVisitCookie); err == nil && edge.ValidFirstVisitID(c.Value) {
 		if site, ok := m.sites.Lookup(r.Context(), r.Host, "/"); ok {
 			ctx := context.WithoutCancel(r.Context()) // they asked; closing the page doesn't undo it
-			err := m.attr.forgetFirstVisit(ctx, site.Project, c.Value)
-			if err == nil {
-				err = m.pipe.Flush(ctx)
-			}
-			if err == nil {
-				err = m.store.ForgetPeople(ctx, site.Project, c.Value, time.Time{})
-			}
+			err := m.later(ctx, "a visitor who asked to be forgotten", site.Project, func(ctx context.Context) error {
+				err := m.attr.forgetFirstVisit(ctx, site.Project, c.Value)
+				if err == nil {
+					err = m.pipe.Flush(ctx)
+				}
+				if err == nil {
+					err = m.store.ForgetPeople(ctx, site.Project, c.Value, time.Time{})
+				}
+				return err
+			})
 			if err != nil && m.p != nil {
 				m.p.Log.Error("analytics: forgetting a visitor", "project", site.Project, "err", err)
 			}

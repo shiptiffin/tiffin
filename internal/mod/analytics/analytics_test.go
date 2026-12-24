@@ -250,7 +250,7 @@ func TestFixtureTrafficExactCounts(t *testing.T) {
 	// A restart rebuilds realtime from the store.
 	m2 := &Module{}
 	m2.setup(p, st, geo)
-	if err := m2.pipe.Restore(ctx); err != nil {
+	if err := m2.pipe.Restore(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if v := m2.rt.View("shop", "", time.Now()); v.Pageviews30m != 10 || v.VisitorsNow != 5 {

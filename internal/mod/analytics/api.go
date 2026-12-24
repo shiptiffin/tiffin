@@ -142,10 +142,8 @@ func resolve(period, fromDay, toDay string, now time.Time) (from, to time.Time, 
 }
 
 func (m *Module) ready(ctx context.Context, project string) error {
-	if m.store == nil {
-		p := api.NewProblem(409, "precondition", "analytics runs on a Tiffin box; this server was started without --box")
-		p.Hint = "use a box: tiffin up"
-		return p
+	if err := m.running(); err != nil {
+		return err
 	}
 	if err := api.PrincipalFrom(ctx).Require(tokens.ScopeRead, project); err != nil {
 		return err

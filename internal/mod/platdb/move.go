@@ -53,37 +53,68 @@ func (d *DB) moveIn(ctx context.Context, pool *pgxpool.Pool) error {
 		return nil
 	}
 	for _, mv := range d.Moves {
-		path := filepath.Join(d.Root, mv.File)
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
+		if _, err := d.moveOne(ctx, pool, mv, nil); err != nil {
 			return err
 		}
-		_, inState, err := d.state.KVGet(ctx, kvNS, "moved/"+mv.Name)
-		if err != nil {
-			return err
-		}
-		var rows map[string]int
-		if err := every(ctx, pool, func(tx Tx) error {
-			var here bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM core.moves WHERE name = $1)`, mv.Name).Scan(&here); err != nil || here && inState {
-				return err
-			}
-			rows, err = d.move(ctx, tx, mv)
-			return err
-		}); err != nil {
-			return fmt.Errorf("moving %s in: %w", mv.File, err)
-		}
-		if rows == nil {
-			continue
-		}
-		b, _ := json.Marshal(rows)
-		if err := d.state.KVPut(ctx, kvNS, "moved/"+mv.Name, b); err != nil {
-			return err
-		}
-		d.log.Info("platform database: moved in", "from", mv.File, "rows", string(b))
 	}
 	return nil
+}
+
+// Moved says whether the platform state has mv as done.
+func (d *DB) Moved(ctx context.Context, mv Move) (bool, error) {
+	_, ok, err := d.state.KVGet(ctx, kvNS, "moved/"+mv.Name)
+	return ok, err
+}
+
+// Bring runs a move that is not registered, once the database is ready. When
+// check finds fault with what was moved, it does not count as done: the next
+// Bring starts over. False: there was nothing to do.
+func (d *DB) Bring(ctx context.Context, mv Move, check func(rows map[string]int) error) (bool, error) {
+	d.mu.RLock()
+	pool := d.pool
+	d.mu.RUnlock()
+	if pool == nil {
+		return false, ErrNotReady
+	}
+	moved, err := d.moveOne(ctx, pool, mv, check)
+	return moved, away(err)
+}
+
+func (d *DB) moveOne(ctx context.Context, pool *pgxpool.Pool, mv Move, check func(rows map[string]int) error) (bool, error) {
+	if _, err := os.Stat(filepath.Join(d.Root, mv.File)); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	inState, err := d.Moved(ctx, mv)
+	if err != nil {
+		return false, err
+	}
+	var rows map[string]int
+	if err := every(ctx, pool, func(tx Tx) error {
+		var here bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM core.moves WHERE name = $1)`, mv.Name).Scan(&here); err != nil || here && inState {
+			return err
+		}
+		rows, err = d.move(ctx, tx, mv)
+		return err
+	}); err != nil {
+		return false, fmt.Errorf("moving %s in: %w", mv.File, err)
+	}
+	if rows == nil {
+		return false, nil
+	}
+	if check != nil {
+		if err := check(rows); err != nil {
+			return false, err
+		}
+	}
+	b, _ := json.Marshal(rows)
+	if err := d.state.KVPut(ctx, kvNS, "moved/"+mv.Name, b); err != nil {
+		return false, err
+	}
+	d.log.Info("platform database: moved in", "from", mv.File, "rows", string(b))
+	return true, nil
 }
 
 func (d *DB) move(ctx context.Context, tx Tx, mv Move) (map[string]int, error) {

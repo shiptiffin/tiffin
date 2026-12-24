@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/mod/analytics/enrich"
+	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
 // Hit is one raw observation before enrichment. IP and UA are used to
@@ -146,6 +149,7 @@ type Pipeline struct {
 	mu       sync.Mutex
 	buf      []Event
 	bufBytes int
+	away     bool // the last flush failed because the database is down
 	sessions map[sessKey]*sess
 	latest   map[visKey]*sess   // each visitor's latest visit on any app of the project
 	dirty    map[[3]string]bool // project, app, day with stored events needing a rollup
@@ -434,6 +438,7 @@ func (pl *Pipeline) flush(ctx context.Context) error {
 	}
 	if err := pl.Store.Insert(ctx, batch); err != nil {
 		pl.mu.Lock()
+		pl.away = errors.Is(err, platform.ErrDatabaseStarting)
 		if len(pl.buf)+len(batch) <= maxBufferedEvents && pl.bufBytes+bytes <= maxBufferedBytes {
 			pl.buf = append(batch, pl.buf...)
 			pl.bufBytes += bytes
@@ -446,6 +451,7 @@ func (pl *Pipeline) flush(ctx context.Context) error {
 	// The days are dirty once their events are stored: marked earlier, a
 	// rollup could run before the event it was for is in the store.
 	pl.mu.Lock()
+	pl.away = false
 	if pl.dirty == nil {
 		pl.dirty = map[[3]string]bool{}
 	}
@@ -454,6 +460,14 @@ func (pl *Pipeline) flush(ctx context.Context) error {
 	}
 	pl.mu.Unlock()
 	return nil
+}
+
+// Away says that what is buffered can't be stored for now: the database is
+// down. Who can wait before adding more, does.
+func (pl *Pipeline) Away() bool {
+	pl.mu.Lock()
+	defer pl.mu.Unlock()
+	return pl.away && len(pl.buf) > 0
 }
 
 // Forget drops everything pending for project (buffered events, days to
@@ -540,12 +554,13 @@ func (pl *Pipeline) RollupDirty(ctx context.Context) error {
 }
 
 // Restore rebuilds sessions and the realtime view from recent events after
-// a restart.
-func (pl *Pipeline) Restore(ctx context.Context) error {
+// a restart. What came in since is known already.
+func (pl *Pipeline) Restore(ctx context.Context, restart time.Time) error {
 	evs, err := pl.Store.Recent(ctx, pl.now().Add(-time.Hour))
 	if err != nil {
 		return err
 	}
+	evs = slices.DeleteFunc(evs, func(e Event) bool { return e.TS.After(restart) })
 	pl.mu.Lock()
 	if pl.sessions == nil {
 		pl.sessions = map[sessKey]*sess{}
@@ -559,6 +574,9 @@ func (pl *Pipeline) Restore(ctx context.Context) error {
 		}
 		k := sessKey{e.Project, e.App, e.Visitor}
 		s := pl.sessions[k]
+		if s != nil && s.last.After(e.TS) {
+			continue // seen since: a restore that had to wait for the database
+		}
 		if s == nil || s.id != e.Session {
 			s = &sess{id: e.Session, touch: touchOf(&e)}
 			pl.sessions[k] = s
