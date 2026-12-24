@@ -111,8 +111,10 @@ export type AnalyticsPaths = S["AnalyticsPaths"];
 export type Visit = S["AnalyticsVisit"];
 export type VisitStep = S["AnalyticsStep"];
 export type BoxJourneys = S["AnalyticsRollup"];
-export type JourneysQuery = { period?: Period; outcome?: string; who?: string; source?: string; utmCampaign?: string; entry?: string; exit?: string; page?: string };
+export type JourneysQuery = { period?: Period; outcome?: string; who?: string; source?: string; utmCampaign?: string; entry?: string; exit?: string; page?: string; version?: string };
 export type Desk = S["Desk"];
+export type Experiment = S["ExperimentsExperiment"];
+export type ExperimentRound = S["ExperimentsRound"];
 export type DeskChange = S["DeskChange"];
 export type DeskChat = S["DeskChat"];
 export type DeskTopic = S["DeskTopic"];
@@ -373,6 +375,13 @@ export const mod2 = {
   personVisits: (p: string, person: string) => request<S["AnalyticsJourneys"]>("GET", `/v1/analytics/journeys${qs({ project: p, person, limit: 20 })}`),
   /** What became of every project's visits. */
   boxJourneys: (period: "24h" | "7d" | "30d") => request<BoxJourneys>("GET", `/v1/analytics/box/journeys${qs({ period })}`),
+  // experiments
+  experiments: (p: string) => request<S["Experiments-listResponse"]>("GET", `${P(p)}/experiments`).then((r) => r.experiments ?? []),
+  experiment: (p: string, key: string) => request<Experiment>("GET", `${P(p)}/experiments/${e(key)}`),
+  startExperiment: (p: string, key: string) => request<Experiment>("POST", `${P(p)}/experiments/${e(key)}/start`, {}),
+  stopExperiment: (p: string, key: string, why: string) => request<Experiment>("POST", `${P(p)}/experiments/${e(key)}/stop`, { why }),
+  finishExperiment: (p: string, key: string, lesson: string) => request<Experiment>("POST", `${P(p)}/experiments/${e(key)}/finish`, { lesson }),
+  deleteExperiment: (p: string, key: string) => request<unknown>("DELETE", `${P(p)}/experiments/${e(key)}`),
   // front desk
   desk: (p: string) => request<Desk>("GET", `${P(p)}/desk`),
   setDesk: (p: string, c: DeskChange) => request<Desk>("PATCH", `${P(p)}/desk`, c),
@@ -508,6 +517,8 @@ export const mq = {
   rules: queryOptions({ queryKey: ["rules"], queryFn: mod.rules }),
   monitor: queryOptions({ queryKey: ["monitor"], queryFn: mod.monitor, refetchInterval: 30_000 }),
   // Polled by the shell for the alarm state; stops when the box has no protection module.
+  experiments: (p: string) => queryOptions({ queryKey: ["experiments", p], queryFn: () => mod2.experiments(p), staleTime: 60_000 }),
+  experiment: (p: string, key: string) => queryOptions({ queryKey: ["experiments", p, key], queryFn: () => mod2.experiment(p, key), staleTime: 60_000 }),
   /** Every Front Desk on the box: who is waiting for a reply (the sidebar's badge), and the sites to filter by. */
   deskStatus: queryOptions({ queryKey: ["desk", "status"], queryFn: () => mod2.deskStatus(), staleTime: 60_000, retry: false, refetchInterval: (q) => (q.state.error ? false : 120_000) }),
   protect: queryOptions({ queryKey: ["protect"], queryFn: mod2.protect, retry: false, refetchInterval: (q) => (q.state.error ? false : 20_000) }),

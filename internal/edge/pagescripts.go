@@ -114,7 +114,20 @@ func (h *PageScriptsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, n
 	// browser sent.
 	r2 := r.Clone(r.Context())
 	r2.Header.Del("Accept-Encoding")
-	pw := &pageWriter{ResponseWriterWrapper: &caddyhttp.ResponseWriterWrapper{ResponseWriter: w}, scripts: h.Scripts}
+	pw := &pageWriter{ResponseWriterWrapper: &caddyhttp.ResponseWriterWrapper{ResponseWriter: w}, mark: headEnd, drop: "X-Tiffin-Scripts", add: func(hd http.Header) []byte {
+		if strings.EqualFold(hd.Get("X-Tiffin-Scripts"), "off") {
+			return nil
+		}
+		attr, ok := scriptAttr(hd.Values("Content-Security-Policy"))
+		if !ok {
+			return nil
+		}
+		var b bytes.Buffer
+		for _, s := range h.Scripts {
+			b.WriteString(`<script defer src="` + html.EscapeString(s) + `"` + attr + `></script>`)
+		}
+		return b.Bytes()
+	}}
 	err := next.ServeHTTP(pw, r2)
 	if e := pw.finish(); err == nil {
 		err = e
@@ -128,11 +141,15 @@ var headEnd = []byte("</head")
 
 const maxHeadScan = 1 << 20
 
-// pageWriter passes a response through, adding tags ahead of </head>. It
-// holds back at most len(headEnd)-1 bytes, so streamed pages keep streaming.
+// pageWriter passes a response through, adding something to an HTML page at
+// its first mark. It holds back at most len(mark)-1 bytes, so streamed pages
+// keep streaming.
 type pageWriter struct {
 	*caddyhttp.ResponseWriterWrapper
-	scripts []string
+	mark    []byte                   // lowercase, found in any case
+	after   bool                     // add behind the mark, not ahead of it
+	add     func(http.Header) []byte // for a page with these headers; nil leaves it alone
+	drop    string                   // a header of the app's that was meant for add
 	wrote   bool
 	tags    []byte // nil: nothing (more) to add
 	held    []byte
@@ -146,19 +163,15 @@ func (w *pageWriter) WriteHeader(status int) {
 	}
 	w.wrote = true
 	hd := w.Header()
-	optOut := strings.EqualFold(hd.Get("X-Tiffin-Scripts"), "off")
-	hd.Del("X-Tiffin-Scripts")
-	if !optOut && status != http.StatusNoContent && status != http.StatusNotModified && status != http.StatusPartialContent &&
+	if status != http.StatusNoContent && status != http.StatusNotModified && status != http.StatusPartialContent &&
 		hd.Get("Content-Encoding") == "" && strings.HasPrefix(strings.ToLower(hd.Get("Content-Type")), "text/html") {
-		if attr, ok := scriptAttr(hd.Values("Content-Security-Policy")); ok {
-			var b bytes.Buffer
-			for _, s := range w.scripts {
-				b.WriteString(`<script defer src="` + html.EscapeString(s) + `"` + attr + `></script>`)
-			}
-			w.tags = b.Bytes()
+		if w.tags = w.add(hd); w.tags != nil {
 			hd.Del("Content-Length")
 			hd.Del("Accept-Ranges")
 		}
+	}
+	if w.drop != "" {
+		hd.Del(w.drop)
 	}
 	w.ResponseWriterWrapper.WriteHeader(status)
 }
@@ -174,14 +187,17 @@ func (w *pageWriter) Write(p []byte) (int, error) {
 		return w.ResponseWriterWrapper.Write(p)
 	}
 	buf := append(w.held, p...)
-	if i := indexFold(buf, headEnd); i >= 0 {
+	if i := indexFold(buf, w.mark); i >= 0 {
+		if w.after {
+			i += len(w.mark)
+		}
 		out := make([]byte, 0, len(buf)+len(w.tags))
 		out = append(append(append(out, buf[:i]...), w.tags...), buf[i:]...)
 		w.tags, w.held = nil, nil
 		_, err := w.ResponseWriterWrapper.Write(out)
 		return written(len(p), err)
 	}
-	keep := min(len(headEnd)-1, len(buf))
+	keep := min(len(w.mark)-1, len(buf))
 	w.scanned += len(p)
 	if w.scanned > maxHeadScan {
 		w.tags, keep = nil, 0

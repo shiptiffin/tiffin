@@ -8,6 +8,7 @@ import { hooksQ, mod2, mq } from "@/api/modules";
 import { Skeleton } from "@/components/page";
 import { cn } from "@/lib/cn";
 import { count, int } from "@/lib/format";
+import { undecided } from "@/lib/experiments";
 import { projectHooks } from "@/lib/hooks";
 import type { ProjectPage } from "@/lib/sections";
 
@@ -16,13 +17,14 @@ const calm = { retry: false, refetchOnWindowFocus: false, staleTime: 15_000 } as
 /**
  * The first thing on a project's Overview: does anything need me today?
  * People waiting for a reply, open errors, jobs that gave up and webhooks
- * that never arrived, each a link to where it's handled; one quiet line when
+ * that never arrived, experiments with a verdict, each a link to where it’s handled; one quiet line when
  * there is none. A check that can't be read is named, never taken for "fine".
  * A failed deploy isn't repeated here: the project's status line says it.
  */
 export function NeedsYou({ project }: { project: string }) {
   const issues = useQuery({ ...mq.issues(project, "unresolved"), ...calm });
   const desk = useQuery(mq.deskStatus);
+  const tried = useQuery({ ...mq.experiments(project), ...calm });
   const queues = useQuery({ ...jq.stats(project), ...calm, refetchInterval: 60_000 });
   const sources = useQuery({ ...hooksQ.sources, ...calm, refetchInterval: 60_000 });
   // A shared source counts every project's events, so this project's failures are asked for by name.
@@ -33,6 +35,7 @@ export function NeedsYou({ project }: { project: string }) {
   const waiting = (desk.data?.desks ?? []).reduce((n, d) => (d.project === project ? n + d.waiting : n), 0);
   const errors = issues.data?.length ?? 0;
   const jobs = (queues.data ?? []).reduce((n, s) => n + s.dead, 0);
+  const verdicts = undecided(tried.data ?? []).length;
   const events = failed.reduce((n, f) => n + (f.data?.length ?? 0), 0);
 
   const rows: Array<{ n: number; words: ReactNode; does: string; to: ProjectPage }> = [
@@ -40,6 +43,7 @@ export function NeedsYou({ project }: { project: string }) {
     { n: errors, words: `${errors >= 200 ? "200+ open errors" : count(errors, "open error")}`, does: "See what broke", to: "/projects/$project/monitoring/errors" as ProjectPage },
     { n: jobs, words: `${count(jobs, "job")} gave up`, does: "Retry or discard", to: "/projects/$project/jobs/failed" as ProjectPage },
     { n: events, words: `${events >= 50 ? "50+ webhooks" : count(events, "webhook")} didn’t reach your app`, does: "Send again", to: "/projects/$project/webhooks" as ProjectPage },
+    { n: verdicts, words: `${count(verdicts, "experiment has", "experiments have")} a verdict`, does: "See who won", to: "/projects/$project/experiments" as ProjectPage },
   ].filter((r) => r.n > 0);
 
   const checks = [
@@ -47,6 +51,7 @@ export function NeedsYou({ project }: { project: string }) {
     { what: "conversations", q: desk },
     { what: "jobs", q: queues },
     { what: "webhooks", q: sources },
+    { what: "experiments", q: tried },
     ...failed.map((q) => ({ what: "webhooks", q })),
   ];
   const pending = checks.some((c) => c.q.isPending);

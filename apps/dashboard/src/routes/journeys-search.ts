@@ -23,6 +23,8 @@ export type JourneySearch = {
   entry?: string;
   exit?: string;
   page?: string;
+  /** One version of an experiment: "price-on-home:b". */
+  version?: string;
   /** The open visit. */
   visit?: string;
 };
@@ -40,5 +42,6 @@ export const journeySearch = (s: Record<string, unknown>): JourneySearch => ({
   entry: str(s.entry),
   exit: str(s.exit),
   page: str(s.page),
+  version: str(s.version),
   visit: str(s.visit),
 });

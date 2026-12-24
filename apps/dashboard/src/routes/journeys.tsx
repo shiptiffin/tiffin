@@ -196,10 +196,10 @@ export function wins(o: Outcomes): string {
 }
 
 function Visits({ project, period, search, go }: { project: string; period: JourneyPeriod; search: JourneySearch; go: (s: JourneySearch, replace?: boolean) => void }) {
-  const { outcome, who, source, ad, entry, exit, page, visit } = search;
+  const { outcome, who, source, ad, entry, exit, page, version, visit } = search;
   const list = useInfiniteQuery({
-    ...pagedQuery(["analytics", project, "journeys", period, outcome ?? "", who ?? "", source ?? "", ad ?? "", entry ?? "", exit ?? "", page ?? ""], (cursor, signal) =>
-      mod2.journeys(project, { period, outcome, who, source, utmCampaign: ad, entry, exit, page }, cursor, signal),
+    ...pagedQuery(["analytics", project, "journeys", period, outcome ?? "", who ?? "", source ?? "", ad ?? "", entry ?? "", exit ?? "", page ?? "", version ?? ""], (cursor, signal) =>
+      mod2.journeys(project, { period, outcome, who, source, utmCampaign: ad, entry, exit, page, version }, cursor, signal),
     ),
     placeholderData: keepPreviousData,
   });
@@ -224,6 +224,7 @@ function Visits({ project, period, search, go }: { project: string; period: Jour
   if (entry) chips.push([`Came in on ${entry}`, { entry: undefined }]);
   if (exit) chips.push([`Left from ${exit}`, { exit: undefined }]);
   if (page) chips.push([`Saw ${page}`, { page: undefined }]);
+  if (version) chips.push([`Version ${version.split(":")[1]} of ${version.split(":")[0]}`, { version: undefined }]);
 
   return (
     <Group

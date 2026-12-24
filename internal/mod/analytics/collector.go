@@ -167,7 +167,7 @@ func (m *Module) handleEdge(ctx context.Context, line []byte) {
 	}
 	m.pipe.Add(ctx, Hit{At: e.Time, Project: site.Project, App: site.App, Kind: "pageview", URL: e.URI, Host: e.Host,
 		Referrer: ref, IP: e.ClientIP, UA: ua, Src: "edge", GPC: e.Header("Sec-GPC") == "1",
-		Lang: e.Header("Accept-Language") != "", FirstVisit: e.FirstVisit, NotBrowser: why})
+		Lang: e.Header("Accept-Language") != "", FirstVisit: e.FirstVisit, Experiments: e.Experiments, NotBrowser: why})
 }
 
 // ownPage reports whether ref is a page served by one of project's apps.

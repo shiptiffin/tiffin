@@ -32,7 +32,7 @@ Newsreader for the occasional sentence, Instrument Sans for the interface, Commi
   Your box: General, Machine, Git, DNS, Shield, People, Server access (the owner's SSH keys); You: Sign-ins, Touch ID / Face ID), so the sidebar
   never goes three levels deep. Inside a project: "← All projects", then only that project's sections,
   each with its icon: Overview; **Grow**: Analytics (Traffic, Journeys, Funnels), Search (Google, AI, Indexing), Revenue
-  (Sales, Where they came from), Front Desk; **Run**: Deployments, Monitoring (Health, Errors, Logs, Requests, Page speed,
+  (Sales, Where they came from), Experiments (verdict first; a running one never shows who leads), Front Desk; **Run**: Deployments, Monitoring (Health, Errors, Logs, Requests, Page speed,
   Resources), Domains, Environment variables; **Services**: the ones with something in them, and "Add a service" for the rest
   (`lib/services.ts`; what was in use is remembered, so the list doesn't jump; one that can't be read is shown);
   then Activity (the same changes as the box's Activity, for this project) and Settings. A section's views are pages of
@@ -55,7 +55,7 @@ Newsreader for the occasional sentence, Instrument Sans for the interface, Commi
   Usage), then a card per project: icon, name, live address, one status line, its parts as small glyphs. Sort, list view and (past six projects) search. Nothing about the platform here.
 - **Project overview**: name, status line, live address (its own domain once that's live, the automatic
   address listed under it as "also at"); then "does anything need me today?": people waiting for a reply, open errors, jobs that
-  gave up and webhooks that never arrived, each a link, or one quiet line when there is none, with today's visitors beside it;
+  gave up, webhooks that never arrived and experiments with a verdict, each a link, or one quiet line when there is none, with today's visitors beside it;
   then Production, the latest deployments, its services and its domains. **Monitoring › Resources**: memory, CPU and disk, its database, cache and builds
   against their limits, one Limit choice (no limit, or a share of the box that holds all of it) with storage,
   cache and query time under its Advanced, copies and exact numbers under Details. **History**: plain

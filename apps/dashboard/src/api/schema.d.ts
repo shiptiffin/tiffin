@@ -3932,6 +3932,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project}/experiments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show a project's experiments
+         * @description Every question asked of the site's visitors, the latest first, with each round's versions, dates, verdict and lesson. Read it before trying something: it may have been tried. next says what an experiment waits for, retry why an old answer may be worth asking for again.
+         */
+        get: operations["experiments-list"];
+        put?: never;
+        /**
+         * Plan a round of an experiment
+         * @description Writes down the question, the versions and the goal, and says how long an answer takes with the visitors the pages have. Visitors see no change: everyone gets the first version until experiments start. Drafting again replaces the draft. The app's code holds the versions and asks which to show: version(request, "key") from @shiptiffin/sdk/experiments on the server, or in CSS the attribute data-experiment-KEY="b" the box puts on the <html> tag, which also works on finished (static) pages.
+         */
+        post: operations["experiments-draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/experiments/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show one experiment
+         * @description Its rounds, the latest first. A draft shows how long it would take; a running round how many visitors came, but not who leads: early leads are mostly chance. With the verdict come the numbers of every version. To see single visits of a version: analytics journeys --version KEY:b.
+         */
+        get: operations["experiments-show"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an experiment and its verdicts
+         * @description For one drafted by mistake. What was learned goes with it.
+         */
+        delete: operations["experiments-delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/experiments/{key}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a decided round with its lesson
+         * @description After the verdict: keep the winning version in the code, delete the others and the question which one to show, deploy, then write down in one sentence what was learned. The box then stops handing out the version. The round and its verdict stay as they are.
+         */
+        post: operations["experiments-finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/experiments/{key}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start sharing visitors out
+         * @description From now on visitors get one of the versions, the same one each time. Deploy the versions and look at each first. It refuses when an answer would take more than 12 weeks. The verdict comes by itself; a version that does far worse ends it early.
+         */
+        post: operations["experiments-start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/experiments/{key}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a running round by hand
+         * @description Everyone gets the first version again and the round ends without an answer. For when something is wrong with it, not for when it looks decided: that is what the verdict is for.
+         */
+        post: operations["experiments-stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project}/exports": {
         parameters: {
             query?: never;
@@ -7012,6 +7120,7 @@ export interface components {
             utmCampaign?: string;
             utmMedium?: string;
             utmSource?: string;
+            version?: string;
         };
         AnalyticsFormCount: {
             form: string;
@@ -11080,6 +11189,201 @@ export interface components {
             url: string;
             /** @description Postmark: the user name in the address (the password is shown once, when it is made) */
             user?: string;
+        };
+        "Experiments-finishRequest": {
+            /** @description What this says about the site's visitors, for whoever plans the next one */
+            lesson: string;
+        };
+        "Experiments-listResponse": {
+            experiments: components["schemas"]["ExperimentsExperiment"][] | null;
+        };
+        "Experiments-stopRequest": {
+            /** @description What was wrong */
+            why: string;
+        };
+        ExperimentsDraft: {
+            /** @description What the new versions do differently and why it could help; for a new round, what is different from last time */
+            change?: string;
+            /** @description What should happen more: page:/path, an event's name, outcome:signed_up or outcome:bought. The nearer it is to the change, the sooner there is an answer. */
+            goal: string;
+            /** @description What must not drop, written like goal. A version that wins the goal and loses this is not a winner. */
+            guard?: string;
+            /** @description What the app's code calls the experiment, such as pricing-headline. A key used before gets a new round; earlier ones stay as they are. */
+            key: string;
+            /**
+             * Format: double
+             * @description The smallest change worth finding: 0.5 is half as many again. Smaller ones need far more visitors.
+             * @default 0.5
+             */
+            lift: number;
+            /** @description Where it is seen: /pricing, or /guides/* for everything below. Only visitors who saw one of these count. Default: every page. */
+            pages?: string[] | null;
+            /** @description What you want to know, in one sentence */
+            question: string;
+            /** @description What lies between, written like goal, to see where the versions differ */
+            steps?: string[] | null;
+            /** @description What each version is, in a few words. The first is how the site is today. The code gets them as a, b, c. */
+            versions: string[] | null;
+        };
+        ExperimentsEstimate: {
+            /**
+             * Format: int64
+             * @description Visitors each version needs to find a change of the size asked for (lift)
+             */
+            needed: number;
+            /**
+             * Format: double
+             * @description Visitors a day on the round's pages
+             */
+            perDay: number;
+            /** @description It fits in 12 weeks; a round that doesn't can't be started */
+            possible: boolean;
+            /**
+             * Format: double
+             * @description How many of them reach the goal today, 0 to 1
+             */
+            rate: number;
+            /**
+             * Format: double
+             * @description The smallest change (lift) these pages can find within 12 weeks. 0: none
+             */
+            smallest?: number;
+            /**
+             * Format: int64
+             * @description How long that takes
+             */
+            weeks: number;
+            /** @description The same in a sentence */
+            why: string;
+        };
+        ExperimentsExperiment: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @description What the app's code calls it */
+            key: string;
+            /** @description What to do now */
+            next: string;
+            project: string;
+            question: string;
+            /** @description Why an old answer may be worth asking for again */
+            retry?: string;
+            /** @description Latest first */
+            rounds: components["schemas"]["ExperimentsRound"][] | null;
+        };
+        ExperimentsResult: {
+            /**
+             * Format: double
+             * @description Against the first version: 0.2 is a fifth more
+             */
+            change?: number;
+            /**
+             * Format: double
+             * @description and at most this
+             */
+            high?: number;
+            /** @enum {string} */
+            kind: "goal" | "guard" | "step";
+            /**
+             * Format: double
+             * @description The change is likely at least this
+             */
+            low?: number;
+            measure: string;
+            /**
+             * Format: double
+             * @description Of the version's visitors, 0 to 1
+             */
+            rate: number;
+            /** Format: int64 */
+            reached: number;
+        };
+        ExperimentsRound: {
+            /** @description What is different this time, and why */
+            change?: string;
+            /** Format: date-time */
+            closedAt?: string;
+            /**
+             * Format: date-time
+             * @description The verdict counts visitors up to here: whole weeks, unless it ended early
+             */
+            countedTo?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /**
+             * Format: date-time
+             * @description The verdict comes by then, whatever came
+             */
+            endsAt?: string;
+            /** @description Drafts: what it takes now. Later: what was expected when it started. */
+            estimate?: components["schemas"]["ExperimentsEstimate"];
+            goal: string;
+            /** @description What must not drop */
+            guard?: string;
+            lesson?: string;
+            /**
+             * Format: double
+             * @description The smallest change worth finding: 0.5 is half as many again
+             */
+            lift: number;
+            /**
+             * Format: int64
+             * @description Visitors left out because they were given two versions: their address or cookie changed
+             */
+            mixed?: number;
+            /**
+             * Format: int64
+             * @description Visitors each version needs
+             */
+            needed?: number;
+            /** Format: int64 */
+            number: number;
+            /** @description Where it is seen; empty for every page */
+            pages: string[] | null;
+            /**
+             * Format: int64
+             * @description While it runs: visitors who reached the goal, all versions together. Which version leads is not told before the verdict, because early leads are mostly chance.
+             */
+            reached?: number;
+            /**
+             * Format: int64
+             * @description Releases that went live while it ran: other changes both versions had
+             */
+            releases?: number;
+            /** Format: date-time */
+            startedAt?: string;
+            /**
+             * @description draft: everyone gets the first version. running: visitors are shared out. decided: everyone gets the winner while the code still has the others. closed: finished, with its lesson.
+             * @enum {string}
+             */
+            state: "draft" | "running" | "decided" | "closed";
+            steps: string[] | null;
+            /**
+             * @description won: a new version did better. lost: the new ones did worse. none: no real difference. broken: the numbers can't be compared. stopped: ended by hand.
+             * @enum {string}
+             */
+            verdict?: "won" | "lost" | "none" | "broken" | "stopped";
+            /** @description The first is how the site was when it began */
+            versions: components["schemas"]["ExperimentsVersion"][] | null;
+            /** @description The verdict in numbers */
+            why?: string;
+            /** @description The version everyone gets since */
+            winner?: string;
+        };
+        ExperimentsVersion: {
+            /** @description What the app's code is told: a, b, c */
+            key: string;
+            /** @description Opens the page with this version. Your own visits that way are not counted; ?tiffin-version=off ends it. */
+            look?: string;
+            name: string;
+            /** @description With the verdict: how many reached the goal, the guard and each step */
+            results?: components["schemas"]["ExperimentsResult"][] | null;
+            /**
+             * Format: int64
+             * @description Visitors counted so far, or when the verdict was reached
+             */
+            visitors: number;
         };
         Field: {
             help?: string;
@@ -17091,6 +17395,8 @@ export interface operations {
                 os?: string;
                 /** @description Only visitors on this kind of device */
                 device?: "desktop" | "mobile" | "tablet";
+                /** @description Only visits that were given this version in an experiment's latest round: price:b */
+                version?: string;
             };
             header?: never;
             path?: never;
@@ -17191,6 +17497,8 @@ export interface operations {
                 os?: string;
                 /** @description Only visitors on this kind of device */
                 device?: "desktop" | "mobile" | "tablet";
+                /** @description Only visits that were given this version in an experiment's latest round: price:b */
+                version?: string;
             };
             header?: never;
             path?: never;
@@ -17289,6 +17597,8 @@ export interface operations {
                 os?: string;
                 /** @description Only visitors on this kind of device */
                 device?: "desktop" | "mobile" | "tablet";
+                /** @description Only visits that were given this version in an experiment's latest round: price:b */
+                version?: string;
                 /** @description Only visits that got this far and no further */
                 outcome?: "bounced" | "left" | "goal" | "signed_up" | "bought";
                 /** @description Only visits by people who had not been here, who had, or who had bought before */
@@ -17403,6 +17713,8 @@ export interface operations {
                 os?: string;
                 /** @description Only visitors on this kind of device */
                 device?: "desktop" | "mobile" | "tablet";
+                /** @description Only visits that were given this version in an experiment's latest round: price:b */
+                version?: string;
             };
             header?: never;
             path?: never;
@@ -17505,6 +17817,8 @@ export interface operations {
                 os?: string;
                 /** @description Only visitors on this kind of device */
                 device?: "desktop" | "mobile" | "tablet";
+                /** @description Only visits that were given this version in an experiment's latest round: price:b */
+                version?: string;
             };
             header?: never;
             path?: never;
@@ -17603,6 +17917,8 @@ export interface operations {
                 os?: string;
                 /** @description Only visitors on this kind of device */
                 device?: "desktop" | "mobile" | "tablet";
+                /** @description Only visits that were given this version in an experiment's latest round: price:b */
+                version?: string;
                 /** @description Rows per table */
                 limit?: number;
             };
@@ -18429,6 +18745,8 @@ export interface operations {
                 os?: string;
                 /** @description Only visitors on this kind of device */
                 device?: "desktop" | "mobile" | "tablet";
+                /** @description Only visits that were given this version in an experiment's latest round: price:b */
+                version?: string;
             };
             header?: never;
             path?: never;
@@ -34622,6 +34940,502 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "experiments-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Experiments-listResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "experiments-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExperimentsDraft"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentsExperiment"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "experiments-show": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+                /** @description The experiment's key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentsExperiment"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "experiments-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+                /** @description The experiment's key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "experiments-finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+                /** @description The experiment's key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Experiments-finishRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentsExperiment"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "experiments-start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+                /** @description The experiment's key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentsExperiment"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "experiments-stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+                /** @description The experiment's key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Experiments-stopRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExperimentsExperiment"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -110,6 +110,11 @@ func insertEvents(ctx context.Context, tx platdb.Tx, evs []*Event) error {
 		cookie string
 	}
 	people := map[seen]time.Time{}
+	type seenVersion struct {
+		visit int64
+		Given
+	}
+	given := map[seenVersion]bool{}
 	for _, e := range evs {
 		at := platdb.MS(e.TS)
 		i, ok := visits[e.Session]
@@ -128,6 +133,9 @@ func insertEvents(ctx context.Context, tx platdb.Tx, evs []*Event) error {
 				people[who] = at
 			}
 		}
+		for _, g := range e.Given {
+			given[seenVersion{e.Session, g}] = true
+		}
 		c.id, c.visit, c.visitor, c.at = append(c.id, e.id), append(c.visit, e.Session), append(c.visitor, e.Visitor), append(c.at, at)
 		c.kind, c.name = append(c.kind, e.Kind), append(c.name, platdb.Text(e.Name))
 		c.host, c.path = append(c.host, platdb.Text(e.Host)), append(c.path, platdb.Text(e.Path))
@@ -140,6 +148,20 @@ func insertEvents(ctx context.Context, tx platdb.Tx, evs []*Event) error {
 		ON CONFLICT (project_id, id) DO UPDATE SET started_at = excluded.started_at WHERE excluded.started_at < v.started_at`,
 		tx.Project, v.id, v.app, v.at, v.country, v.browser, v.os, v.device); err != nil {
 		return err
+	}
+	if len(given) > 0 {
+		var visit, round []int64
+		var version []string
+		for g := range given {
+			visit, round, version = append(visit, g.visit), append(round, g.Round), append(version, g.Version)
+		}
+		// Rounds deleted since are passed over.
+		if _, err := tx.Exec(ctx, `INSERT INTO experiments.assignments (project_id, round_id, visit_id, version)
+			SELECT $1, u.round, u.visit, u.version FROM unnest($2::bigint[], $3::bigint[], $4::text[]) AS u (visit, round, version)
+			JOIN experiments.versions v ON v.project_id = $1 AND v.round_id = u.round AND v.key = u.version
+			ON CONFLICT DO NOTHING`, tx.Project, visit, round, version); err != nil {
+			return err
+		}
 	}
 	if len(people) > 0 {
 		var visit []int64
@@ -270,6 +292,11 @@ func (s *pgStore) visits(ctx context.Context, tx platdb.Tx, q Query) ([]int64, e
 		if c[1] != "" {
 			where += ` AND v.` + c[0] + ` = ` + a.add(c[1])
 		}
+	}
+	if key, version, ok := strings.Cut(f.Version, ":"); ok {
+		where += ` AND EXISTS (SELECT 1 FROM experiments.assignments g WHERE g.project_id = v.project_id AND g.visit_id = v.id AND g.version = ` + a.add(version) + `
+			AND g.round_id = (SELECT r.id FROM experiments.rounds r JOIN experiments.experiments x ON x.project_id = r.project_id AND x.id = r.experiment_id
+				WHERE r.project_id = v.project_id AND x.key = ` + a.add(key) + ` AND r.started_at IS NOT NULL ORDER BY r.number DESC LIMIT 1))`
 	}
 	var conds []string
 	first := func(col string) string { return `(array_agg(e.` + col + ` ORDER BY e.at, e.id))[1]` }

@@ -30,7 +30,7 @@ export const PART_PAGE: Record<Part, { to: ProjectPage; label: string }> = {
 export function partOfPath(tail: string): Part | undefined {
   const [a, b] = tail.split("/");
   if ((a === "data" && b === "kv") || a === "kv") return "valkey";
-  return ({ data: "postgres", storage: "storage", email: "email", users: "auth", orgs: "auth", analytics: "analytics", search: "analytics", revenue: "analytics", queues: "jobs", workflows: "jobs", jobs: "jobs", schedules: "jobs", apps: "apps" } as Record<string, Part>)[a];
+  return ({ data: "postgres", storage: "storage", email: "email", users: "auth", orgs: "auth", analytics: "analytics", search: "analytics", revenue: "analytics", experiments: "analytics", queues: "jobs", workflows: "jobs", jobs: "jobs", schedules: "jobs", apps: "apps" } as Record<string, Part>)[a];
 }
 
 /**

@@ -86,6 +86,7 @@ type FilterQuery struct {
 	Browser     string `query:"browser" maxLength:"100" doc:"Only visitors on this browser, as listed in browsers (Chrome, Mobile Safari)"`
 	OS          string `query:"os" maxLength:"100" doc:"Only visitors on this system, as listed in os (Mac OS X, Android)"`
 	Device      string `query:"device" enum:"desktop,mobile,tablet" doc:"Only visitors on this kind of device"`
+	Version     string `query:"version" pattern:"^[a-z][a-z0-9-]{0,39}:[a-z]$" doc:"Only visits that were given this version in an experiment's latest round: price:b"`
 }
 
 func (f FilterQuery) filters() Filters { return Filters(f) }

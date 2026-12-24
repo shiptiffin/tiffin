@@ -21,6 +21,7 @@
     "./kv": { "types": "./dist/kv.d.ts", "default": "./dist/kv.js" },
     "./analytics": { "types": "./dist/analytics.d.ts", "default": "./dist/analytics.js" },
     "./vitals": { "types": "./dist/vitals.d.ts", "default": "./dist/vitals.js" },
+    "./experiments": { "types": "./dist/experiments.d.ts", "default": "./dist/experiments.js" },
     "./storage": { "types": "./dist/storage.d.ts", "default": "./dist/storage.js" },
     "./client": { "types": "./dist/client/index.d.ts", "default": "./dist/client/index.js" },
     "./client/auth": { "types": "./dist/client/auth-client.d.ts", "default": "./dist/client/auth-client.js" },

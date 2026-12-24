@@ -18,6 +18,7 @@ import { journeySearch, type JourneyPeriod, type JourneySearch } from "@/routes/
 import { HomePage } from "@/routes/home";
 import { Page } from "@/components/page";
 import { q } from "@/api/queries";
+import { mq } from "@/api/modules";
 import { lazy, Suspense, type ComponentType, type ReactElement } from "react";
 import { Skeleton } from "@/components/page";
 
@@ -76,6 +77,8 @@ const DomainsPage = lz<{ project: string }>(() => import("@/routes/domains"), "D
 const DnsSettingsPage = lz(() => import("@/routes/dns-settings"), "DnsSettingsPage");
 const SearchSettingsPage = lz(() => import("@/routes/search-settings"), "SearchSettingsPage");
 const WebhooksSettingsPage = lz(() => import("@/routes/webhooks-settings"), "WebhooksSettingsPage");
+const ExperimentsPage = lz<{ project: string }>(() => import("@/routes/experiments"), "ExperimentsPage");
+const ExperimentPage = lz<{ project: string; k: string }>(() => import("@/routes/experiments"), "ExperimentPage");
 const FrontDeskPage = lz<{ project: string; tab: "conversations" | "topics" | "settings"; search: DeskSearch }>(() => import("@/routes/front-desk"), "FrontDeskPage");
 const BoxFrontDeskPage = lz<{ search: DeskSearch }>(() => import("@/routes/front-desk"), "BoxFrontDeskPage");
 const JourneysPage = lz<{ project: string; search: JourneySearch }>(() => import("@/routes/journeys"), "JourneysPage");
@@ -763,6 +766,27 @@ const projectWebhooks = createRoute({
     return <WebhooksPage key={p} project={p} />;
   },
 });
+const experiments = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/experiments",
+  loader: ({ params, context }) => {
+    void ExperimentsPage.preload();
+    void context.queryClient.prefetchQuery(mq.experiments(params.project));
+  },
+  component: function Experiments() {
+    const { project: p } = experiments.useParams();
+    return <ExperimentsPage key={p} project={p} />;
+  },
+});
+const experiment = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/experiments/$key",
+  loader: () => void ExperimentPage.preload(),
+  component: function OneExperiment() {
+    const { project: p, key } = experiment.useParams();
+    return <ExperimentPage key={`${p}/${key}`} project={p} k={key} />;
+  },
+});
 const boxFrontDesk = createRoute({
   getParentRoute: () => app,
   path: "/front-desk",
@@ -1117,6 +1141,8 @@ const tree = root.addChildren([
     searchIndexing,
     revenue,
     revenueSources,
+    experiments,
+    experiment,
     projectWebhooks,
     boxFrontDesk,
     frontDesk,

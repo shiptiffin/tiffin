@@ -91,6 +91,7 @@ const pages: Array<{ label: string; to: string; part?: Part; kw: string[]; keys?
   { label: "Search: indexing", to: "/projects/$project/search/indexing", part: "analytics", kw: ["sitemap", "crawlers", "indexnow", "bing"] },
   { label: "Revenue", to: "/projects/$project/revenue", part: "analytics", kw: ["sales", "payments", "stripe", "mrr", "customers"] },
   { label: "Revenue: where they came from", to: "/projects/$project/revenue/sources", part: "analytics", kw: ["attribution", "sources", "campaigns", "utm"] },
+  { label: "Experiments", to: "/projects/$project/experiments", part: "analytics", kw: ["a/b", "ab test", "split test", "versions", "variants", "try", "optimize"] },
   { label: "Front Desk", to: "/projects/$project/front-desk", kw: ["support", "chat", "assistant", "questions", "help", "conversations"] },
   { label: "Jobs", to: "/projects/$project/jobs", part: "jobs", kw: ["runs", "workflows", "progress", "live"], keys: "g j" },
   { label: "Jobs: schedules", to: "/projects/$project/jobs/schedules", part: "jobs", kw: ["cron", "schedule", "timer", "pause"] },

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,7 +88,26 @@ type Event struct {
 	// Person is the first-visit cookie's id, on page views of visitors who
 	// have one: what makes a later visit the same person's.
 	Person string
-	id     int64 // pgStore's
+	// Given is what the visitor got in running experiments.
+	Given []Given
+	id    int64 // pgStore's
+}
+
+// Given is the version of one experiment's round a visitor was given.
+type Given struct {
+	Round   int64
+	Version string
+}
+
+// given reads the access log's "12:b,15:a".
+func given(s string) (out []Given) {
+	for _, p := range strings.Split(s, ",") {
+		r, v, ok := strings.Cut(p, ":")
+		if id, err := strconv.ParseInt(r, 10, 64); ok && err == nil && v != "" && len(out) < 20 {
+			out = append(out, Given{id, v})
+		}
+	}
+	return out
 }
 
 // Query selects events: one project, optionally one app, a time range and
@@ -117,6 +137,7 @@ type Filters struct {
 	Browser     string `json:"browser,omitempty"`
 	OS          string `json:"os,omitempty"`
 	Device      string `json:"device,omitempty"`
+	Version     string `json:"version,omitempty"` // of an experiment: price:b
 }
 
 // Any reports whether a filter is set.

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Activity as ActivityIcon, ArchiveRestore, ArrowLeft, BarChart3, Braces, ChevronsUpDown, CircleDollarSign, Gauge, Globe, HeartPulse, House, KeyRound, LayoutGrid, Menu as MenuIcon, MessageCircle, Rocket, Search, Settings as SettingsIcon, TextSearch } from "lucide-react";
+import { Activity as ActivityIcon, ArchiveRestore, ArrowLeft, BarChart3, Braces, ChevronsUpDown, CircleDollarSign, FlaskConical, Gauge, Globe, HeartPulse, House, KeyRound, LayoutGrid, Menu as MenuIcon, MessageCircle, Rocket, Search, Settings as SettingsIcon, TextSearch } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { notOnBox } from "@/api/client";
 import { mq } from "@/api/modules";
@@ -378,6 +378,7 @@ function ProjectNav({ project, path }: { project: string; path: string }) {
           <NavItem to="/projects/$project/analytics" params={params} label="Analytics" lead={<BarChart3 className={icon} />} />
           <NavItem to="/projects/$project/search" params={params} label="Search" lead={<TextSearch className={icon} />} />
           <NavItem to="/projects/$project/revenue" params={params} label="Revenue" lead={<CircleDollarSign className={icon} />} />
+          <NavItem to="/projects/$project/experiments" params={params} label="Experiments" lead={<FlaskConical className={icon} />} />
           <NavItem to="/projects/$project/front-desk" params={params} label="Front Desk" lead={<MessageCircle className={icon} />} aside={<Waiting project={project} />} />
           <NavHeading>Run</NavHeading>
           <NavItem to="/projects/$project/deployments" params={params} label="Deployments" active={at("deployments", "apps")} lead={<Rocket className={icon} />} />

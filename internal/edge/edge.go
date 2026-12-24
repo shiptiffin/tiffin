@@ -216,6 +216,9 @@ func render(cfg Config) (*rendered, error) {
 	if cfg.PageScripts == nil {
 		cfg.PageScripts = currentPageScripts()
 	}
+	if cfg.Experiments == nil {
+		cfg.Experiments = currentExperiments()
+	}
 	c, err := withCertSource(cfg).normalized()
 	if err != nil {
 		return nil, err

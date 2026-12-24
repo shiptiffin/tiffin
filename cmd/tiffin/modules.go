@@ -11,6 +11,7 @@ import (
 	_ "github.com/shiptiffin/tiffin/internal/mod/desk"
 	_ "github.com/shiptiffin/tiffin/internal/mod/domains"
 	_ "github.com/shiptiffin/tiffin/internal/mod/email"
+	_ "github.com/shiptiffin/tiffin/internal/mod/experiments"
 	_ "github.com/shiptiffin/tiffin/internal/mod/hooks"
 	_ "github.com/shiptiffin/tiffin/internal/mod/managed"
 	_ "github.com/shiptiffin/tiffin/internal/mod/monitor"

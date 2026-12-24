@@ -40,6 +40,8 @@ type Hit struct {
 	Lang bool
 	// FirstVisit is the first-visit cookie's id the edge named, if any.
 	FirstVisit string
+	// Experiments is the versions the edge gave the visitor (edgelog.Entry).
+	Experiments string
 	// NotBrowser is why the edge saw that the request did not come from a
 	// browser (edge hits only; see edgeNotBrowser), or "".
 	NotBrowser string
@@ -278,7 +280,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 	}
 	ev := Event{TS: h.At, Project: h.Project, App: h.App, Kind: h.Kind, Name: h.Name, Host: page.Host, Path: page.Path,
 		RefSource: src, RefHost: refHost, UTMSource: page.UTM["utm_source"], UTMMedium: page.UTM["utm_medium"], UTMCamp: page.UTM["utm_campaign"],
-		Country: pl.Geo.Country(h.IP), Browser: ag.Browser, OS: ag.OS, Device: ag.Device, Visitor: vis, Src: h.Src}
+		Country: pl.Geo.Country(h.IP), Browser: ag.Browser, OS: ag.OS, Device: ag.Device, Visitor: vis, Src: h.Src, Given: given(h.Experiments)}
 	if ev.Kind == "pageview" {
 		ev.Name = "pageview"
 	}

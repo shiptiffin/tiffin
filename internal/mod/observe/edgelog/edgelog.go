@@ -37,6 +37,9 @@ type Entry struct {
 	// FirstVisit is the visitor's first-visit cookie id, when the edge set
 	// or saw one (marketing attribution's first-visit cookie).
 	FirstVisit string
+	// Experiments is the versions the visitor was given in running
+	// experiments: "12:b,15:a", round and version.
+	Experiments string
 	// BoxError is set when the box answered for the app (BoxErrorHeader).
 	BoxError string
 }
@@ -71,6 +74,7 @@ type rawEntry struct {
 	Status      int                 `json:"status"`
 	RequestID   string              `json:"request_id"`
 	FirstVisit  string              `json:"first_visit"`
+	Experiments string              `json:"experiments"`
 	RespHeaders map[string][]string `json:"resp_headers"`
 }
 
@@ -95,7 +99,7 @@ func Parse(line []byte) (Entry, bool) {
 		Size:       r.Size,
 		Headers:    r.Request.Headers,
 		RequestID:  r.RequestID,
-		FirstVisit: r.FirstVisit,
+		FirstVisit: r.FirstVisit, Experiments: r.Experiments,
 	}
 	if v := r.RespHeaders[BoxErrorHeader]; len(v) > 0 {
 		e.BoxError = v[0]

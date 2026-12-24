@@ -28,6 +28,7 @@ const PAGES: Array<[path: string, title: string]> = [
   ["/search/indexing", "Search"],
   ["/revenue", "Revenue"],
   ["/revenue/sources", "Revenue"],
+  ["/experiments", "Experiments"],
   ["/front-desk", "Front Desk"],
   ["/monitoring", "Monitoring"],
   ["/monitoring/errors", "Monitoring"],
