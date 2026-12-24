@@ -15,8 +15,8 @@ import (
 // account's source, the visits that came back from a checkout, first visits
 // remembered by the cookie, and payments. It is its own SQLite file
 // (attribution.db, next to analytics.db) so the anonymous statistics and
-// what is about customers never mix, and turning attribution off empties it
-// for the project.
+// what is about customers never mix. Turning attribution off keeps it;
+// analytics delete empties it for the project.
 type attrStore struct {
 	db *sql.DB
 	mu sync.Mutex // one writer at a time
@@ -238,6 +238,18 @@ func (s *attrStore) purge(ctx context.Context, now time.Time) error {
 	return err
 }
 
+// deletePeople deletes what links a project's visits to people.
+func (s *attrStore) deletePeople(ctx context.Context, project string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range []string{"signups", "checkouts", "first_visits"} {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+t+` WHERE project = ?`, project); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // deleteProject deletes all of a project's attribution data.
 func (s *attrStore) deleteProject(ctx context.Context, project string) error {
 	s.mu.Lock()
@@ -253,8 +265,8 @@ func (s *attrStore) deleteProject(ctx context.Context, project string) error {
 	return nil
 }
 
-// projectRows counts a project's attribution rows (plans say what turning
-// attribution off deletes).
+// projectRows counts a project's attribution rows (analytics delete says
+// what goes).
 func (s *attrStore) projectRows(ctx context.Context, project string) (map[string]int64, error) {
 	attrSchemaMu.Lock()
 	tables := append([]string(nil), attrTables...)

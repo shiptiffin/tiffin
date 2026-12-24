@@ -256,12 +256,22 @@ func TestFixtureTrafficExactCounts(t *testing.T) {
 	if v := m2.rt.View("shop", "", time.Now()); v.Pageviews30m != 10 || v.VisitorsNow != 5 {
 		t.Fatalf("restored realtime %+v", v)
 	}
-	// Removing the service deletes the data.
+	// Removing the service keeps the data and takes no more; deleting is its
+	// own step.
 	if err := m.Reconcile(ctx, p, "shop", "service/analytics", nil); err != nil {
 		t.Fatal(err)
 	}
+	if v, pv, e, _ := st.Counts(ctx, Query{Project: "shop", From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}); pv != 10 {
+		t.Fatalf("turning it off lost data: %d visitors, %d views, %d events", v, pv, e)
+	}
+	if ok, _ := m.pipe.Add(ctx, serverHit("shop", time.Now(), "/late")); ok {
+		t.Fatal("a hit was counted with analytics off")
+	}
+	if err := m.deleteData(ctx, "shop", deleteAll); err != nil {
+		t.Fatal(err)
+	}
 	if v, pv, e, _ := st.Counts(ctx, Query{Project: "shop", From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}); v+pv+e != 0 {
-		t.Fatal("data left after the service was removed")
+		t.Fatal("data left after it was deleted")
 	}
 }
 

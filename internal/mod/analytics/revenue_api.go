@@ -609,10 +609,11 @@ func (m *Module) registerRevenueAPI(a huma.API) {
 		return &struct{ Body StripeStatus }{m.stripeStatus(ctx, project)}, nil
 	}))
 
-	dc := api.Op("analytics-stripe-disconnect", http.MethodDelete, "/v1/analytics/stripe", "analytics stripe disconnect", api.RiskDestructive,
-		"Disconnect Stripe and delete its revenue",
-		"Deletes every payment, refund and subscription imported from Stripe for the project (and the webhook endpoint of a connection from before hooks, best effort: a warning says if it could not). "+
-			"The project's Stripe hook stays: its events no longer count as revenue. revenue() calls count again afterwards. Connecting again imports the last 12 months anew.", "analytics")
+	dc := api.Op("analytics-stripe-disconnect", http.MethodDelete, "/v1/analytics/stripe", "analytics stripe disconnect", api.RiskWrite,
+		"Stop counting revenue from Stripe",
+		"The project's Stripe events no longer count as revenue; its hook stays. The payments counted so far stay too: analytics delete --what sales removes them. "+
+			"revenue() calls count again afterwards. Connecting again imports the last 12 months anew. "+
+			"(The webhook endpoint of a connection from before hooks is deleted from Stripe, best effort: a warning says if it could not.)", "analytics")
 	dc.Errors = append(dc.Errors, 404)
 	huma.Register(a, dc, api.Wrap(func(ctx context.Context, in *projectIn) (*struct {
 		Body struct {
@@ -623,7 +624,7 @@ func (m *Module) registerRevenueAPI(a huma.API) {
 		if err := m.ready(ctx, in.Project); err != nil {
 			return nil, err
 		}
-		if err := api.PrincipalFrom(ctx).Require(tokens.ScopeApplyIrreversible, in.Project); err != nil {
+		if err := api.PrincipalFrom(ctx).Require(tokens.ScopeApplyReversible, in.Project); err != nil {
 			return nil, err
 		}
 		warn, err := m.disconnectStripe(ctx, in.Project)

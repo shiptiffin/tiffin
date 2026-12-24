@@ -229,7 +229,7 @@ func testRisk(t *testing.T, s change.Store) {
 		{"drop bucket", func(m *manifest.Manifest) { m.Services.Storage.Buckets = nil }, change.TierIrreversible},
 		{"drop app", func(m *manifest.Manifest) { m.Apps = nil; m.Crons = nil; m.Queues = nil; m.Topics = nil }, change.TierIrreversible},
 		{"drop auth", func(m *manifest.Manifest) { m.Services.Auth = nil }, change.TierIrreversible},
-		{"drop analytics", func(m *manifest.Manifest) { m.Services.Analytics = nil }, change.TierIrreversible},
+		{"drop analytics", func(m *manifest.Manifest) { m.Services.Analytics = nil }, change.TierReversible},
 		{"shorten retention", func(m *manifest.Manifest) { m.Services.Analytics.RetentionDays = 30 }, change.TierIrreversible},
 		{"lengthen retention", func(m *manifest.Manifest) { m.Services.Analytics.RetentionDays = 730 }, change.TierReversible},
 		{"drop email", func(m *manifest.Manifest) { m.Services.Email = nil }, change.TierReversible},

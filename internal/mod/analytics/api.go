@@ -349,6 +349,7 @@ type Setup struct {
 func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 	m.registerPrivacyAPI(a)
 	m.registerRevenueAPI(a)
+	m.registerDelete(a)
 	m.registerBoxAPI(a)
 	m.registerFunnelAPI(a)
 	m.registerJourneyAPI(a)

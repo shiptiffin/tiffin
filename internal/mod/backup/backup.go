@@ -565,6 +565,9 @@ func repoInfo(ctx context.Context) ([]repoBackup, error) { return repoInfoOf(ctx
 // prune drops sets whose pgBackRest backup has expired, and failed sets
 // older than a week.
 func prune(ctx context.Context, p *platform.Platform) {
+	for _, old := range pruneBroken(postgres.DataDir, time.Now()) {
+		p.Log.Info("backup: removed the data folder kept from a broken database", "path", old)
+	}
 	info, err := repoInfo(ctx)
 	if err != nil {
 		return

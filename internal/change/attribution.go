@@ -70,9 +70,9 @@ func attributionReason(before, after json.RawMessage) (Tier, string, bool) {
 	switch {
 	case b.On && !a.On:
 		return TierReversible, "turns on marketing attribution: campaign tags are kept and each new account's source is saved with it; " +
-			"your privacy policy must say so (tiffin analytics privacy, text " + PrivacyTextVersion + "); undo turns it off and deletes what it collected", true
+			"your privacy policy must say so (tiffin analytics privacy, text " + PrivacyTextVersion + "); undo turns it off and keeps what it collected", true
 	case a.On && !b.On:
-		return TierIrreversible, "turns off marketing attribution and deletes what it linked to accounts: sign-up sources, checkout returns, first visits and payments", true
+		return TierReversible, "stops marketing attribution and disconnects Stripe; what it saved so far stays (tiffin analytics delete removes it)", true
 	case cookieRank(b.Cookie) > cookieRank(a.Cookie):
 		return TierReversible, "sets the first-visit cookie (" + b.Cookie + ") for 90 days on visitors' browsers; your privacy policy must list it " +
 			"(tiffin analytics privacy, text " + PrivacyTextVersion + ")", true

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -606,7 +607,8 @@ func TestStripeRevenue(t *testing.T) {
 		t.Fatalf("ch_6 after match again %+v", p)
 	}
 
-	// Disconnect: the connection and the Stripe revenue go.
+	// Disconnect: the connection goes, the payments stay, and no event counts.
+	before, _ := h.m.attr.projectRows(ctx, "shop")
 	var dc struct{ Warning string }
 	if c := h.call("DELETE", "/v1/analytics/stripe?project=shop", nil, &dc); c != 200 || dc.Warning != "" {
 		t.Fatalf("disconnect: %d %+v", c, dc)
@@ -614,12 +616,29 @@ func TestStripeRevenue(t *testing.T) {
 	if _, ok := h.m.stripeConn(ctx, "shop"); ok {
 		t.Fatal("the connection is still stored")
 	}
-	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 0 || rows["subscriptions"] != 0 || rows["stripe_events"] != 0 {
-		t.Fatalf("left after disconnect: %v", rows)
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] == 0 || !maps.Equal(rows, before) {
+		t.Fatalf("after disconnect: %v, before %v", rows, before)
 	}
 	h.hook("shop", event("evt_6", "charge.succeeded", map[string]any{"id": "ch_7", "object": "charge"}, time.Now()))
-	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["stripe_events"] != 0 {
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); !maps.Equal(rows, before) {
 		t.Fatalf("an event counted after disconnect: %v", rows)
+	}
+	// Deleting is its own step: it says what goes first, then does it.
+	var pv struct {
+		Confirm string
+		Preview DeletePreview
+	}
+	if c := h.call("DELETE", "/v1/analytics/data?project=shop&what=sales", nil, &pv); c != 428 || pv.Preview.Rows["payments"] != before["payments"] || pv.Preview.Rows["signups"] != 0 {
+		t.Fatalf("delete preview: %d %+v", c, pv)
+	}
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); !maps.Equal(rows, before) {
+		t.Fatalf("the preview deleted: %v", rows)
+	}
+	if c := h.call("DELETE", "/v1/analytics/data?project=shop&what=sales&confirm="+pv.Confirm, nil, nil); c != 200 {
+		t.Fatalf("delete: %d", c)
+	}
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 0 || rows["subscriptions"] != 0 || rows["stripe_events"] != 0 || rows["signups"] != before["signups"] {
+		t.Fatalf("after delete: %v", rows)
 	}
 }
 
@@ -635,8 +654,8 @@ func (h *revHarness) revenue(key, body string) (int, string) {
 	return res.StatusCode, string(b)
 }
 
-// Turning attribution off deletes the revenue with the rest, and the next
-// sweep removes the connection. (The import skips another app's charge on
+// Turning attribution off keeps the revenue, and the next sweep removes the
+// connection. (The import skips another app's charge on
 // the shared source.)
 func TestStripeAttributionOff(t *testing.T) {
 	h := newRevHarness(t)
@@ -655,8 +674,8 @@ func TestStripeAttributionOff(t *testing.T) {
 	if err := h.m.Reconcile(ctx, h.p, "shop", "service/analytics", res["service/analytics"].Spec); err != nil {
 		t.Fatal(err)
 	}
-	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 0 {
-		t.Fatalf("payments kept with attribution off: %v", rows)
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 1 {
+		t.Fatalf("payments with attribution off: %v", rows)
 	}
 	if revenueConnected(ctx, h.m, "shop") && h.m.privacy(ctx, "shop").Revenue {
 		t.Fatal("privacy text still covers payments")
@@ -890,12 +909,19 @@ func TestStripeProductChoice(t *testing.T) {
 		t.Fatalf("every payment again:\n got %+v\nwant %+v", again.Totals, all.Totals)
 	}
 
-	// Disconnecting forgets the products with the payments.
+	// Disconnecting keeps the products with the payments; deleting sales
+	// forgets both.
 	if c := h.call("DELETE", "/v1/analytics/stripe?project=shop", nil, nil); c != 200 && c != 204 {
 		t.Fatalf("disconnect %d", c)
 	}
-	if rows, _ := h.m.attr.projectRows(context.Background(), "shop"); rows["stripe_items"] != 0 || rows["stripe_products"] != 0 {
+	if rows, _ := h.m.attr.projectRows(context.Background(), "shop"); rows["stripe_items"] == 0 || rows["stripe_products"] == 0 {
 		t.Fatalf("after disconnect %v", rows)
+	}
+	if err := h.m.deleteData(context.Background(), "shop", deleteSales); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := h.m.attr.projectRows(context.Background(), "shop"); rows["stripe_items"] != 0 || rows["stripe_products"] != 0 || rows["payments"] != 0 {
+		t.Fatalf("after deleting sales %v", rows)
 	}
 }
 

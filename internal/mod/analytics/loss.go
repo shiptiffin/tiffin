@@ -9,24 +9,20 @@ import (
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
-// EstimateLoss says how many events go when analytics is removed (all of
-// them) or its retention is shortened (those older than the new limit).
+// EstimateLoss says how many events go when analytics' retention is
+// shortened: those older than the new limit.
 func (m *Module) EstimateLoss(ctx context.Context, _ *platform.Platform, project string, op change.Op) (*change.Loss, error) {
 	if op.Address != change.KindService+"/analytics" || m.store == nil {
 		return nil, nil
 	}
-	var before time.Time
-	switch op.Action {
-	case change.Delete:
-	case change.Update:
-		var s serviceSpec
-		if err := json.Unmarshal(op.After, &s); err != nil || s.RetentionDays <= 0 {
-			return nil, err
-		}
-		before = time.Now().AddDate(0, 0, -s.RetentionDays)
-	default:
+	if op.Action != change.Update {
 		return nil, nil
 	}
+	var sp serviceSpec
+	if err := json.Unmarshal(op.After, &sp); err != nil || sp.RetentionDays <= 0 {
+		return nil, err
+	}
+	before := time.Now().AddDate(0, 0, -sp.RetentionDays)
 	n, b, err := m.store.Footprint(ctx, project, before)
 	if err != nil {
 		return nil, err

@@ -126,7 +126,7 @@ func checkOffsiteSource(ctx context.Context, p *platform.Platform, rec *offsiteS
 	if err != nil {
 		return false, fmt.Errorf("checking whether the box is empty: %w", err)
 	}
-	live, err := clusterID(ctx)
+	live, err := liveClusterID(ctx)
 	if err != nil {
 		return false, err
 	}

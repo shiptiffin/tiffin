@@ -165,7 +165,7 @@ func TestClassifyPlatform(t *testing.T) {
 		reason string
 	}{
 		{Op{Action: Delete, Address: "service/auth"}, TierIrreversible, "every user account, session and organization"},
-		{Op{Action: Delete, Address: "service/analytics"}, TierIrreversible, "all collected analytics events"},
+		{Op{Action: Delete, Address: "service/analytics"}, TierReversible, "stops collecting analytics"},
 		{Op{Action: Delete, Address: "service/email"}, TierReversible, "email"},
 		{Op{Action: Create, Address: "cron/tick"}, TierReversible, "cron tick"},
 		{Op{Action: Delete, Address: "cron/tick"}, TierReversible, "cron"},

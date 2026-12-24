@@ -224,15 +224,15 @@ func (m *Module) disconnectStripe(ctx context.Context, project string) (warn str
 	if err := m.p.DB.KVDelete(ctx, stripeNS, project); err != nil {
 		return warn, err
 	}
-	return warn, m.attr.deleteRevenue(ctx, project, providerStripe)
+	return warn, nil
 }
 
 // forgetStripe drops a connection whose project is gone or has attribution
-// off: the revenue rows, and an endpoint from before hooks.
+// off, and an endpoint from before hooks. The payments it brought stay
+// (deleteData removes them; a deleted project's go with it).
 func (m *Module) forgetStripe(ctx context.Context, c *stripeConn) {
 	m.deleteLegacyEndpoint(ctx, c)
 	_ = m.p.DB.KVDelete(ctx, stripeNS, c.Project)
-	_ = m.attr.deleteRevenue(ctx, c.Project, providerStripe)
 }
 
 // sweepStripe checks every connection: a project that is gone or turned

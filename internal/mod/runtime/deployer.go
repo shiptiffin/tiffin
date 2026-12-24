@@ -24,6 +24,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/ids"
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/budget"
+	"github.com/shiptiffin/tiffin/internal/mod/releases"
 	"github.com/shiptiffin/tiffin/internal/mod/runtime/srcpack"
 	"github.com/shiptiffin/tiffin/internal/peer"
 	"github.com/shiptiffin/tiffin/internal/platform"
@@ -694,6 +695,11 @@ func (r *rt) promoteLocked(ctx context.Context, d *Deploy, spec *manifest.App, m
 			d.TotalSecs = round1(now.Sub(d.CreatedAt).Seconds())
 		}
 		_ = r.st.putDeploy(ctx, d)
+		if d.Preview == "" && (mode == modeDeploy || mode == modeRollback) {
+			if err := releases.Note(ctx, r.p.DB, releaseOf(d, mode, now)); err != nil {
+				r.p.Log.Error("release history: noting a release", "deploy", d.ID, "err", err)
+			}
+		}
 		if d.Preview == "" {
 			r.p.Solved(ctx, deployProblem(d))
 		}

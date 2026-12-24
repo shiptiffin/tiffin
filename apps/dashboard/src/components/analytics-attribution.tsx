@@ -45,8 +45,7 @@ import { change, doneWords, intentFor, pendingFor, planEdits, undoChange, usePen
  * and the privacy text to add, then plan and apply (should the box ever answer
  * reauth_required, the dialog confirms it's the person in place and tries
  * again). The other switches change at
- * once, with Undo. Turning it off deletes what it saved: the plan comes back
- * irreversible and the usual confirm dialog shows the box's reason.
+ * once, with Undo. Turning it off keeps what it saved.
  */
 
 const path = (f?: string) => (f ? [...ATTR, f] : ATTR);
@@ -108,7 +107,7 @@ export function AttributionView({ project, onRevenue }: { project: string; onRev
   const turnOff = () =>
     change(
       project,
-      { kind: "set", path: path(), from: specOf(m.data.manifest), to: undefined, what: `Turn off marketing attribution for ${project}`, undo: "Marketing attribution is on again, with nothing saved" },
+      { kind: "set", path: path(), from: specOf(m.data.manifest), to: undefined, what: `Turn off marketing attribution for ${project}`, undo: "Marketing attribution is on again" },
       { immediate: true },
     );
 
@@ -174,14 +173,14 @@ export function AttributionView({ project, onRevenue }: { project: string; onRev
               <h2 id="attr-off" className="text-[0.875rem] font-[550] text-ink">
                 Turn off marketing attribution
               </h2>
-              <p className="mt-0.5 max-w-[34rem] text-[0.8125rem] text-ink-3">Deletes the sign-up sources, checkout returns, first visits and payments it saved. Visit counts stay.</p>
+              <p className="mt-0.5 max-w-[34rem] text-[0.8125rem] text-ink-3">New sign-ups and payments are no longer linked to visits, and Stripe is disconnected. What it saved so far stays.</p>
             </div>
-            {can("apply:irreversible") ? (
+            {writer ? (
               <Button variant="danger-outline" disabled={turningOff} onClick={turnOff}>
                 {turningOff ? "Turning off…" : "Turn off"}
               </Button>
             ) : (
-              <p className="text-[0.8125rem] text-ink-3">Only an admin can turn it off</p>
+              <p className="text-[0.8125rem] text-ink-3">You can’t change this project</p>
             )}
           </section>
         </div>
@@ -348,7 +347,7 @@ const ON: Attribution = { on: true, campaigns: true, signups: true, cookie: "off
 
 function TurnOnFlow({ project, onClose }: { project: string; onClose: () => void }) {
   const [edits] = useState<StagedEdit[]>(() => [
-    { kind: "set", path: ATTR, from: undefined, to: {}, what: `Turn on marketing attribution for ${project}`, undo: "Marketing attribution is off again, and what it saved is deleted" },
+    { kind: "set", path: ATTR, from: undefined, to: {}, what: `Turn on marketing attribution for ${project}`, undo: "Marketing attribution is off again" },
   ]);
   const { run, sudo, back: stepBack, failed } = useApplyAsPerson(project, edits, onClose);
   const text = privacyText(ON);
@@ -379,7 +378,7 @@ function TurnOnFlow({ project, onClose }: { project: string; onClose: () => void
         {failed && <ProblemNote className="mt-4" error={failed} title="Couldn’t turn it on" />}
       </DialogBody>
       <DialogFooter>
-        <span className="mr-auto text-[0.8125rem] leading-5 text-ink-3 max-sm:text-center">Turning it off later deletes what it saved.</span>
+        <span className="mr-auto text-[0.8125rem] leading-5 text-ink-3 max-sm:text-center">You can turn it off later; what it saved stays.</span>
         <Button type="button" variant="ghost" onClick={onClose}>
           Cancel
         </Button>

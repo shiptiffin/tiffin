@@ -313,7 +313,9 @@ tiffin restore latest --time "2026-10-07 14:32"   # Postgres to that moment (UTC
 tiffin backups schedule --incremental-every-hours 1 --retain-full 14
 ```
 
-Restoring on a box with projects takes a safety backup first. The default targets
+Restoring on a box with projects takes a safety backup first. If Postgres won't start,
+none can be taken: the restore then keeps its data folder beside the new one for 7 days
+(and puts it back if the restore fails), and does Postgres alone. The default targets
 are `postgres` and `valkey`. A list passed to `--targets` replaces those defaults.
 Use `--targets files` for buckets, mail and app disk folders alone, or
 `--targets postgres,valkey,files` for all three. Point-in-time restore requires

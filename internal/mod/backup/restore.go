@@ -60,7 +60,7 @@ type BackupRestored struct {
 	From       string     `json:"from" enum:"local,offsite"`
 	Time       *time.Time `json:"time,omitempty" doc:"A point-in-time restore: the moment Postgres went back to"`
 	Targets    []string   `json:"targets"`
-	SafetyID   string     `json:"safetyBackup" doc:"Backup of the state just before the restore; restore it to go back (empty on a box with no projects)"`
+	SafetyID   string     `json:"safetyBackup" doc:"Backup of the state just before the restore; restore it to go back (empty on a box with no projects, or when Postgres would not start: a note then says where its old data folder is)"`
 	DurationMs int64      `json:"durationMs"`
 	Restarting bool       `json:"restarting,omitempty" doc:"The box's service restarts now to swap in the restored files or state (seconds)"`
 	Notes      []string   `json:"notes,omitempty" doc:"What else happened, in plain words"`
@@ -98,6 +98,9 @@ func defaultTargets(ctx context.Context, p *platform.Platform) []string {
 	if projects, err := p.DB.ListProjects(ctx); err == nil && len(projects) == 0 {
 		return []string{TargetFiles, TargetPlatform, TargetPostgres, TargetValkey}
 	}
+	if pgDown(ctx) {
+		return []string{TargetPostgres}
+	}
 	return []string{TargetPostgres, TargetValkey}
 }
 
@@ -132,6 +135,16 @@ func Preview(ctx context.Context, p *platform.Platform, b *Backup, from string, 
 	for _, t := range targets {
 		switch t {
 		case TargetPostgres:
+			if len(projects) > 0 && pgDown(ctx) {
+				point := "the Postgres backup in this set"
+				if at != nil {
+					point = "their state at " + at.UTC().Format(time.RFC3339)
+				}
+				pv.Safety = "Postgres is not answering, so no backup can be taken first. Its data folder is kept beside the new one for 7 days instead, and put back if the restore fails"
+				pv.Overwrites = append(pv.Overwrites, BackupOverwrite{Target: t, Items: []string{"every database"},
+					What: "every database goes back to " + point + ". Changes since then are lost"})
+				continue
+			}
 			admin, err := postgres.Admin(ctx, "postgres")
 			if err != nil {
 				return nil, err
@@ -220,6 +233,9 @@ type restoreFrom struct {
 	// at is a point-in-time restore's moment: Postgres replays WAL from
 	// label up to it; the other targets come back from b.
 	at *time.Time
+	// aside: Postgres does not start, so its folder is kept instead of a
+	// safety backup.
+	aside bool
 }
 
 // checkTargets refuses what the box cannot do.
@@ -236,7 +252,7 @@ func checkTargets(ctx context.Context, p *platform.Platform, targets []string) e
 	if (slices.Contains(targets, TargetPlatform) || slices.Contains(targets, TargetFiles)) && p.Restart == nil {
 		return errors.New("files and the platform state are swapped in by a restart of the box's service, and this process is not it")
 	}
-	return nil
+	return checkDown(ctx, p, targets)
 }
 
 // Restore puts a backup back from this box. It takes a safety backup first.
@@ -260,7 +276,7 @@ func restore(ctx context.Context, p *platform.Platform, src restoreFrom, targets
 		return nil, err
 	}
 	if src.from == SourceOffsite && slices.Contains(targets, TargetPostgres) {
-		live, err := clusterID(ctx)
+		live, err := liveClusterID(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -276,7 +292,15 @@ func restore(ctx context.Context, p *platform.Platform, src restoreFrom, targets
 	if err := p.DB.KVPut(ctx, nsOffsite, "notBefore", []byte(time.Now().UTC().Format(time.RFC3339Nano))); err != nil {
 		return nil, err
 	}
-	if src.at != nil && !safety {
+	aside := safety && slices.Contains(targets, TargetPostgres) && pgDown(ctx)
+	if aside {
+		if err := roomAside(src.b.Postgres.SizeBytes); err != nil {
+			return nil, err
+		}
+		safety = false
+	}
+	src.aside = aside
+	if src.at != nil && !safety && !aside {
 		// The safety backup's marker commit and WAL archiving are what give
 		// the recovery a commit after the target to stop at.
 		return nil, errors.New("a point-in-time restore needs its safety backup")
@@ -391,6 +415,14 @@ func restorePostgres(ctx context.Context, p *platform.Platform, src restoreFrom)
 	if err := systemctl(ctx, "stop", postgres.UnitName); err != nil {
 		return "", err
 	}
+	note, old, back := "", "", func() error { return nil }
+	if src.aside {
+		_ = systemctl(ctx, "reset-failed", postgres.UnitName) // it may have given up starting it
+		if old, back, err = setAside(postgres.DataDir, time.Now()); err != nil {
+			return "", fmt.Errorf("moving the broken data folder aside: %w", err)
+		}
+		note = "The data folder of the Postgres that would not start is kept at " + old + " for 7 days."
+	}
 	args := restoreArgs(src)
 	run := pgbackrest
 	if src.repo == 2 {
@@ -398,9 +430,10 @@ func restorePostgres(ctx context.Context, p *platform.Platform, src restoreFrom)
 		args = append(args, `--recovery-option=restore_command=pgbackrest --config=`+offConfPath+` --stanza=`+Stanza+` --repo=2 archive-get %f "%p"`)
 	}
 	_, rerr := run(ctx, append(args, "restore")...)
-	note := ""
 	if rerr == nil && src.repo == 2 {
-		note, rerr = adoptCluster(ctx, p, src)
+		var n string
+		n, rerr = adoptCluster(ctx, p, src)
+		note = strings.TrimSpace(note + " " + n)
 	}
 	// Start again whatever happened. A restore that failed partway may have
 	// rewritten some files already; the safety backup taken before it is how
@@ -411,6 +444,15 @@ func restorePostgres(ctx context.Context, p *platform.Platform, src restoreFrom)
 	}
 	if err := postgres.WaitReady(ctx, 5*time.Minute); err != nil && rerr == nil {
 		rerr = err
+	}
+	if rerr != nil && src.aside {
+		// Nothing better came of it: the old folder goes back, as it was.
+		if err := errors.Join(systemctl(ctx, "stop", postgres.UnitName), back()); err != nil {
+			return "", fmt.Errorf("%w; the old data folder is at %s (putting it back failed: %v)", rerr, old, err)
+		}
+		_ = systemctl(ctx, "reset-failed", postgres.UnitName)
+		_ = systemctl(ctx, "start", postgres.UnitName)
+		return "", fmt.Errorf("%w; the old data folder was put back as it was", rerr)
 	}
 	return note, rerr
 }

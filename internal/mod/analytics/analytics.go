@@ -200,10 +200,12 @@ func (m *Module) applyRetention(ctx context.Context) {
 		return
 	}
 	for _, pr := range projects {
+		days := 365 // analytics is off: what it collected still ages out
 		if spec, ok := m.spec(ctx, pr); ok {
-			_, _ = m.store.Purge(ctx, pr, time.Now().AddDate(0, 0, -spec.RetentionDays))
-			_ = m.store.ForgetPeople(ctx, pr, "", time.Now().Add(-firstVisitKeep))
+			days = spec.RetentionDays
 		}
+		_, _ = m.store.Purge(ctx, pr, time.Now().AddDate(0, 0, -days))
+		_ = m.store.ForgetPeople(ctx, pr, "", time.Now().Add(-firstVisitKeep))
 	}
 }
 
@@ -234,30 +236,25 @@ func (m *Module) spec(ctx context.Context, project string) (serviceSpec, bool) {
 func (*Module) Kinds() []string { return []string{"service/analytics"} }
 
 // Reconcile enables analytics (and applies retention) or, when the service
-// is removed, deletes the project's analytics data.
+// is removed, stops collecting.
 func (m *Module) Reconcile(ctx context.Context, p *platform.Platform, project, address string, spec json.RawMessage) error {
 	if m.store == nil {
 		return errors.New("analytics is not running on this server")
 	}
 	m.sites.Invalidate()
 	if spec == nil {
+		// Off: nothing more is collected. What was stays for its retention;
+		// deleting it is an action of its own (deleteData).
 		m.settings.forget(project)
-		return m.deleteProject(ctx, project)
+		m.pipe.Forget(project)
+		m.vit.Forget(project)
+		m.sweepSoon()
+		return nil
 	}
 	set := parseSettings(spec)
 	m.settings.set(project, set)
 	if !set.Attribution {
-		// Off (or turned off): what attribution linked to people goes, and
-		// so does a Stripe connection.
-		if err := m.attr.deleteProject(ctx, project); err != nil {
-			return err
-		}
-		m.sweepSoon()
-	}
-	if set.FirstVisitCookie == manifest.FirstVisitOff {
-		if err := m.store.ForgetPeople(ctx, project, "", time.Time{}); err != nil {
-			return err
-		}
+		m.sweepSoon() // off, or turned off: Stripe is disconnected
 	}
 	m.pipe.Revive(project)
 	m.vit.Revive(project)
@@ -270,6 +267,35 @@ func (m *Module) Reconcile(ctx context.Context, p *platform.Platform, project, a
 	}
 	_, err := m.store.Purge(ctx, project, time.Now().AddDate(0, 0, -s.RetentionDays))
 	return err
+}
+
+// The parts of a project's data deleteData deletes.
+const (
+	deleteAll    = "all"
+	deletePeople = "people" // sign-up sources, checkout returns, who is behind a visit
+	deleteSales  = "sales"  // payments, refunds and subscriptions
+)
+
+// deleteData deletes what analytics collected about a project, whether it
+// is on or off. A project with analytics on starts again from nothing.
+func (m *Module) deleteData(ctx context.Context, project, what string) error {
+	if what == deleteAll {
+		if err := m.deleteProject(ctx, project); err != nil {
+			return err
+		}
+		if _, ok := m.spec(ctx, project); ok {
+			m.pipe.Revive(project)
+			m.vit.Revive(project)
+		}
+		return nil
+	}
+	if what == deleteSales {
+		return m.attr.deleteRevenue(ctx, project, "")
+	}
+	if err := m.attr.deletePeople(ctx, project); err != nil {
+		return err
+	}
+	return m.store.ForgetPeople(ctx, project, "", time.Time{})
 }
 
 // deleteProject deletes a project's analytics data, after dropping what

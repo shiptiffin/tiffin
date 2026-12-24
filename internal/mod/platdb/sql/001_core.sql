@@ -27,7 +27,8 @@ CREATE TABLE core.projects (
 );
 CALL core.guard('core.projects', 'id');
 
--- Every time a version of an app went live, by a deploy or by going back.
+-- Every time a version of an app went live, by a deploy or by going back. It
+-- was live until the app's next row.
 CREATE TABLE core.releases (
 	id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	project_id uuid NOT NULL REFERENCES core.projects ON DELETE CASCADE,
@@ -38,7 +39,6 @@ CREATE TABLE core.releases (
 	commit_id  text NOT NULL DEFAULT '',
 	message    text NOT NULL DEFAULT '',
 	live_at    timestamptz NOT NULL,
-	ended_at   timestamptz,
 	UNIQUE (project_id, app, live_at)
 );
 CALL core.guard('core.releases');

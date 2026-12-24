@@ -44,6 +44,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/analytics/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a project's analytics data
+         * @description Deletes what analytics collected, whether it is on or off: all of it, only what links visits to people, or only sales. Turning analytics, attribution or Stripe off deletes nothing; this does, for good. Without confirm nothing changes: you get status 428 with what would go and the confirm value.
+         */
+        delete: operations["analytics-delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/analytics/events": {
         parameters: {
             query?: never;
@@ -283,8 +303,8 @@ export interface paths {
          */
         post: operations["analytics-stripe-connect"];
         /**
-         * Disconnect Stripe and delete its revenue
-         * @description Deletes every payment, refund and subscription imported from Stripe for the project (and the webhook endpoint of a connection from before hooks, best effort: a warning says if it could not). The project's Stripe hook stays: its events no longer count as revenue. revenue() calls count again afterwards. Connecting again imports the last 12 months anew.
+         * Stop counting revenue from Stripe
+         * @description The project's Stripe events no longer count as revenue; its hook stays. The payments counted so far stay too: analytics delete --what sales removes them. revenue() calls count again afterwards. Connecting again imports the last 12 months anew. (The webhook endpoint of a connection from before hooks is deleted from Stripe, best effort: a warning says if it could not.)
          */
         delete: operations["analytics-stripe-disconnect"];
         options?: never;
@@ -3130,6 +3150,26 @@ export interface paths {
          * @description Stops a preview's instance now to free memory; its URL keeps working and the next request wakes it (about a second). Previews also sleep on their own after 15 idle minutes.
          */
         post: operations["preview-sleep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/apps/{app}/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List when an app's versions went live
+         * @description Every time a version of the app went live in production, newest first: deploys, and rollbacks to an earlier version, with the time each took over and ended. deploys list has the builds themselves. (Rollbacks from before v0.43 are missing, except a version's latest.)
+         */
+        get: operations["releases-list"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6910,6 +6950,21 @@ export interface components {
                 [key: string]: number;
             };
         };
+        AnalyticsDeletePreview: {
+            /**
+             * Format: int64
+             * @description Visits, clicks and events (all only)
+             */
+            events: number;
+            note: string;
+            project: string;
+            /** @description Sign-up sources, payments and the like, by kind */
+            rows: {
+                [key: string]: number;
+            };
+            /** @enum {string} */
+            what: "all" | "people" | "sales";
+        };
         AnalyticsEventSummary: {
             /** Format: int64 */
             count: number;
@@ -8787,7 +8842,7 @@ export interface components {
             notes?: string[] | null;
             /** @description The box's service restarts now to swap in the restored files or state (seconds) */
             restarting?: boolean;
-            /** @description Backup of the state just before the restore; restore it to go back (empty on a box with no projects) */
+            /** @description Backup of the state just before the restore; restore it to go back (empty on a box with no projects, or when Postgres would not start: a note then says where its old data folder is) */
             safetyBackup: string;
             targets: string[] | null;
             /**
@@ -14236,6 +14291,34 @@ export interface components {
             /** Format: int64 */
             status: number;
         };
+        "Releases-listResponse": {
+            releases: components["schemas"]["ReleasesRelease"][] | null;
+        };
+        ReleasesRelease: {
+            app: string;
+            commit?: string;
+            /** @description The deploy that went live (dep_...) */
+            deploy: string;
+            /**
+             * @description rollback: an earlier version came back
+             * @enum {string}
+             */
+            kind: "deploy" | "rollback";
+            /** Format: date-time */
+            liveAt: string;
+            message?: string;
+            project: string;
+            /**
+             * Format: date-time
+             * @description When the next version took over. Absent: nothing has since.
+             */
+            until?: string;
+            /**
+             * Format: int64
+             * @description The app's production version
+             */
+            version: number;
+        };
         RenderedConfig: {
             /** @description The manifest as a readable tiffin.config.ts, defaults left out (what tiffin pull writes) */
             config: string;
@@ -16861,6 +16944,96 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "analytics-delete": {
+        parameters: {
+            query: {
+                /** @description Project */
+                project: string;
+                /** @description all: everything. people: sign-up sources and what links visits to people. sales: payments, refunds and subscriptions. */
+                what?: "all" | "people" | "sales";
+                /** @description The confirm value from the preview (status 428) */
+                confirm?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsDeletePreview"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -30663,6 +30836,97 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "releases-list": {
+        parameters: {
+            query?: {
+                /** @description How many */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project slug */
+                project: string;
+                /** @description App name */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Releases-listResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

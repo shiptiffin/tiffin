@@ -278,10 +278,10 @@ func (s *attrStore) hasPayments(ctx context.Context, project, provider string) b
 func (s *attrStore) deleteRevenue(ctx context.Context, project, provider string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM payments WHERE project = ? AND provider = ?`, project, provider); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM payments WHERE project = ?1 AND ?2 IN ('', provider)`, project, provider); err != nil {
 		return err
 	}
-	if provider != providerStripe {
+	if provider != providerStripe && provider != "" {
 		return nil
 	}
 	for _, t := range []string{"subscriptions", "subscription_discounts", "stripe_items", "stripe_products"} {

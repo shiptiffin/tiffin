@@ -382,21 +382,21 @@ function Connection({ project, s }: { project: string; s: StripeStatus }) {
       <div className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-[12px] border border-danger-rule px-4 py-4 sm:px-5">
         <div className="min-w-0 flex-[1_1_18rem]">
           <h3 className="text-[0.875rem] font-[550] text-ink">Disconnect Stripe</h3>
-          <p className="mt-0.5 max-w-[34rem] text-[0.8125rem] text-ink-3">Deletes every payment imported from Stripe. The project’s Stripe hook stays. Connecting again imports the last 12 months anew.</p>
+          <p className="mt-0.5 max-w-[34rem] text-[0.8125rem] text-ink-3">New payments stop counting. The ones counted so far and the project’s Stripe hook stay. Connecting again brings the last 12 months up to date.</p>
         </div>
-        {can("apply:irreversible") ? (
+        {can("apply:reversible") ? (
           <Button variant="danger-outline" onClick={() => setConfirm(true)}>
             Disconnect
           </Button>
         ) : (
-          <p className="text-[0.8125rem] text-ink-3">Only an admin can disconnect it</p>
+          <p className="text-[0.8125rem] text-ink-3">You can’t change this project</p>
         )}
       </div>
       <Confirm
         open={confirm}
         onClose={() => setConfirm(false)}
         title={`Disconnect Stripe from ${project}?`}
-        body={`${b.payments ? `${int(b.payments)} imported payments` : "Every imported payment"} will be gone for good. Payments in Stripe itself stay.`}
+        body={`New payments stop counting here. ${b.payments ? `The ${int(b.payments)} imported so far stay` : "What was imported stays"}, and nothing changes in Stripe.`}
         action="Disconnect"
         cancel="Keep it"
         run={() => mod2.stripeDisconnect(project)}

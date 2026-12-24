@@ -4116,7 +4116,9 @@ tiffin restore latest --time "2026-10-07 14:32"   # Postgres to that moment (UTC
 tiffin backups schedule --incremental-every-hours 1 --retain-full 14
 ```
 
-Restoring on a box with projects takes a safety backup first. The default targets
+Restoring on a box with projects takes a safety backup first. If Postgres won't start,
+none can be taken: the restore then keeps its data folder beside the new one for 7 days
+(and puts it back if the restore fails), and does Postgres alone. The default targets
 are `postgres` and `valkey`. A list passed to `--targets` replaces those defaults.
 Use `--targets files` for buckets, mail and app disk folders alone, or
 `--targets postgres,valkey,files` for all three. Point-in-time restore requires
@@ -7058,9 +7060,9 @@ Attribution answers "which sources and campaigns bring us customers". With it on
 change but not apply it (`403`, "an API key can't turn on marketing attribution"); people
 in the dashboard and the owner token can. The plan step says it is turning
 attribution on and names the privacy text's version, so History records what the person
-was shown. Turning it off is irreversible: it deletes the sign-up sources, checkout
-returns, first visits and payments it collected. Anyone whose browser sends Global
-Privacy Control is left out of all of it.
+was shown. Turning it off stops it and disconnects Stripe; what it saved stays, and
+`tiffin analytics delete shop --what people` (or `sales`) removes it. Anyone whose browser
+sends Global Privacy Control is left out of all of it.
 
 **Your privacy policy has to say so.** Attribution is marketing measurement, which the
 cookie-free exemption for audience measurement doesn't cover (CNIL, 2025). The box writes
@@ -7109,7 +7111,7 @@ The box then counts each Stripe event routed to the project and imports the last
 months of payments, refunds and subscriptions with the source's key. On a shared source
 it imports only what routes to this project. `tiffin analytics stripe status` shows the
 connection, the import and any warning. Connecting again runs a failed import again.
-`tiffin analytics stripe disconnect` deletes the payments; the hook and its key stay.
+`tiffin analytics stripe disconnect` stops counting; the payments, the hook and its key stay.
 
 Connections made before hooks created their own webhook endpoint at `/_tiffin/stripe`.
 That path now answers `410`. Connect again once the project has a Stripe hook: the old
@@ -7198,8 +7200,9 @@ the first visit for 90 days:
 - Never with Global Privacy Control. `/_tiffin/opt-out` on every host of the app stops it
   and deletes what it remembered; the privacy text links it.
 - It also tells [journeys](#journeys-and-clicks) which visits are one person's: whether they
-  had been here before, and signed up or bought. Opting out unlinks them, turning the
-  cookie off unlinks everyone, and after 90 days visits are unlinked by themselves.
+  had been here before, and signed up or bought. Opting out unlinks them,
+  `tiffin analytics delete --what people` unlinks everyone, and after 90 days visits are
+  unlinked by themselves.
 - Turning it on needs a person, like attribution itself.
 
 ## Web Vitals
@@ -7449,8 +7452,9 @@ not counted, and neither is anyone whose browser sends Global Privacy Control.
 
 **Where it is kept, and for how long.** On the server that runs the site, and
 nowhere else: nothing is sent to Tiffin or to any other company. Visits are kept
-for `retentionDays` (365 by default) and then deleted; turning analytics off, or
-destroying the project, deletes all of them.
+for `retentionDays` (365 by default) and then deleted. Turning analytics off stops it and
+keeps them until then; `tiffin analytics delete`, or destroying the project, deletes all of
+them.
 
 **Your part.** Custom events hold whatever your code sends: don't send user IDs,
 email addresses or anything else that identifies a person, unless your privacy

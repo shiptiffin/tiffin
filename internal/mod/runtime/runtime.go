@@ -277,6 +277,9 @@ func (m *Module) start(ctx context.Context, p *platform.Platform, opt Options) e
 			r.p.Log.Warn("runtime: remove leftover helper containers", "err", err)
 		}
 	}
+	if err := r.noteEarlierReleases(ctx); err != nil {
+		r.p.Log.Error("release history: earlier deploys", "err", err)
+	}
 	go r.loop(ctx)
 	go r.resumeReports(ctx, true)
 	go r.deliveryLoop(ctx)
