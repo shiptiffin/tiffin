@@ -305,6 +305,9 @@ export default function PricingPage() {
 
       <Section id="faq" title="Pricing questions">
         <Faq items={FAQ} />
+        <p>
+          Something else? <a href="/#ask">Ask a question</a>.
+        </p>
       </Section>
 
       <CtaBand title="One box, every app on it">
