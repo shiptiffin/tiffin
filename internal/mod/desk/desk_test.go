@@ -191,6 +191,14 @@ func TestButtonStaysWhileScrolling(t *testing.T) {
 	}
 }
 
+// A press that takes focus from the text box resizes the chat on a phone, and
+// Send moved out from under the finger: the first tap did nothing.
+func TestPressingSendKeepsFocus(t *testing.T) {
+	if !strings.Contains(string(widgetJS), "panel.addEventListener('mousedown', e => { if (e.target.closest('button,a')) e.preventDefault() })") {
+		t.Error("pressing a button in the chat takes focus from the text box")
+	}
+}
+
 func TestVisitorConversation(t *testing.T) {
 	f := setup(t)
 	if hosts := f.m.scriptHosts(); hosts != nil {

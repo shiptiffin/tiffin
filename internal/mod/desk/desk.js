@@ -133,6 +133,9 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   view?.addEventListener('scroll', fit)
   root.addEventListener('focusin', fit)
   root.addEventListener('focusout', () => setTimeout(fit))
+  // Pressing a button leaves the text box in use. Were it to lose focus, the
+  // chat would change size under the finger and the tap on Send would miss.
+  panel.addEventListener('mousedown', e => { if (e.target.closest('button,a')) e.preventDefault() })
   // The page behind a chat that fills the screen doesn't scroll with it.
   const page = d.documentElement
   let was
