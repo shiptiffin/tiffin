@@ -72,6 +72,7 @@ func (l *limiter) allow(ip string) bool {
 func (m *Module) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(scriptPath, m.script)
+	mux.HandleFunc(facePath, m.face)
 	mux.HandleFunc(basePath+"/chat", m.visitorChat)
 	mux.HandleFunc(basePath+"/contact", m.visitorContact)
 	return mux
@@ -87,6 +88,7 @@ func reply(w http.ResponseWriter, status int, v any) {
 type widgetConfig struct {
 	Name        string   `json:"name"`
 	Greeting    string   `json:"greeting"`
+	Face        string   `json:"face,omitempty"`
 	Suggestions []string `json:"suggestions,omitempty"`
 	Bubble      string   `json:"bubble,omitempty"`
 	BubbleTest  bool     `json:"bubbleTest,omitempty"`
@@ -109,7 +111,7 @@ func (m *Module) script(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s = m.filled(r.Context(), site.Project, s)
-	cfg, _ := json.Marshal(widgetConfig{s.Name, s.Greeting, s.Suggestions, s.Bubble, s.BubbleTest, s.Color, s.Side, s.Hide, s.Only})
+	cfg, _ := json.Marshal(widgetConfig{s.Name, s.Greeting, s.faceURL(), s.Suggestions, s.Bubble, s.BubbleTest, s.Color, s.Side, s.Hide, s.Only})
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	_, _ = io.WriteString(w, "window.__tiffinDesk="+string(cfg)+";\n")
 	_, _ = w.Write(widgetJS)
@@ -130,7 +132,7 @@ func (m *Module) filled(ctx context.Context, project string, s Settings) Setting
 		s.Name = s.Site + " help"
 	}
 	if s.Greeting == "" {
-		s.Greeting = "Hi! Ask me anything about " + s.Site + "."
+		s.Greeting = "Hi, I'm so glad you're checking out " + s.Site + "! What can I answer for you?"
 	}
 	return s
 }

@@ -31,7 +31,12 @@ button{cursor:pointer;border:0;background:none;color:inherit}
 .open:focus-visible{outline-color:#fff;box-shadow:0 0 0 4px ${color}}
 .open svg{width:24px;height:24px}
 .open span{display:none}
-@media(min-width:900px) and (pointer:fine){.open{display:flex;align-items:center;gap:8px;width:auto;height:48px;border-radius:24px;padding:0 18px 0 14px}.open span{display:inline;font-weight:600;white-space:nowrap}}
+.face{object-fit:cover;border-radius:50%;flex:none;display:block}
+.open.has{position:relative;width:56px;height:56px;padding:0}
+.has .face{width:100%;height:100%;border:2px solid #fff}
+.open.has svg{position:absolute;right:-3px;bottom:-3px;width:22px;height:22px;padding:4px;border-radius:50%;background:${color};box-shadow:0 0 0 2px #fff}
+@media(min-width:900px) and (pointer:fine){.open{display:flex;align-items:center;gap:8px;width:auto;height:48px;border-radius:24px;padding:0 18px 0 14px}.open span{display:inline;font-weight:600;white-space:nowrap}
+.open.has{width:auto;height:54px;border-radius:27px;padding:0 20px 0 6px;gap:10px}.has .face{width:42px;height:42px}.open.has svg{display:none}}
 .bubble{display:none;position:absolute;bottom:calc(100% + 10px);${side}:0;width:max-content;max-width:min(280px,calc(100vw - 48px));align-items:center;background:#fff;border:1px solid #dfe2e6;border-radius:14px;border-bottom-${side}-radius:4px;box-shadow:0 6px 24px rgb(0 0 0/.18)}
 .bubble.up{display:flex;animation:up .25s ease-out}
 .bubble.try{display:flex;visibility:hidden}
@@ -42,6 +47,7 @@ button{cursor:pointer;border:0;background:none;color:inherit}
 .panel{display:none;flex-direction:column;width:min(370px,calc(100vw - 36px));height:min(560px,calc(100vh - 36px));height:min(560px,calc(100dvh - 36px));background:#fff;border-radius:14px;box-shadow:0 12px 44px rgb(0 0 0/.26);overflow:hidden}
 .on .panel{display:flex}.on .open{display:none}
 header{flex:none;display:flex;align-items:center;gap:8px;padding:10px 8px 10px 16px;background:${color};color:${ink}}
+header .face{width:40px;height:40px;border:2px solid #fff}
 header b{flex:1;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 header small{display:block;font-size:12px;font-weight:400;opacity:.82}
 .x{width:44px;height:44px;flex:none;display:grid;place-items:center;border-radius:8px}.x svg{width:18px;height:18px}
@@ -49,12 +55,13 @@ header small{display:block;font-size:12px;font-weight:400;opacity:.82}
 .log{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:16px;display:flex;flex-direction:column;gap:10px}
 .m{max-width:86%;padding:9px 12px;border-radius:12px;background:#f1f2f4;white-space:pre-wrap;overflow-wrap:anywhere;align-self:flex-start}
 .m a{color:inherit;text-decoration:underline}
+.pic{position:relative;margin-left:38px;max-width:calc(90% - 38px)}.pic .face{position:absolute;left:-38px;top:0;width:30px;height:30px}
 .me{align-self:flex-end;background:${color};color:${ink}}
 .err{background:#fdecec;color:#8a1c1c}
 .wait{display:flex;gap:4px;padding:14px}.wait i{width:6px;height:6px;border-radius:50%;background:#80868f;animation:b 1s infinite alternate}.wait i:nth-child(2){animation-delay:.2s}.wait i:nth-child(3){animation-delay:.4s}
 @keyframes b{to{opacity:.25}}
 @media(prefers-reduced-motion:reduce){.wait i,.bubble.up{animation:none}.open{transition:none!important}}
-.sug{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.sug{display:flex;flex-direction:column;align-items:flex-start;gap:6px}.in{margin-left:38px}
 .sug button{border:1px solid #cfd3d8;border-radius:10px;padding:10px 12px;min-height:44px;text-align:left}.sug button:hover{background:#f6f7f8}
 form{flex:none;display:flex;align-items:flex-end;gap:8px;padding:10px 12px;border-top:1px solid #e4e6e9}
 .mail{border:1px solid #dfe2e6;border-radius:12px;padding:10px;flex-wrap:wrap}
@@ -68,6 +75,7 @@ form{flex:none;display:flex;align-items:flex-end;gap:8px;padding:10px 12px;borde
 button,a,.text,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 @media ${phone}{:host{bottom:max(12px,env(safe-area-inset-bottom));${side}:12px}
 .open{width:44px;height:44px;transition:transform .2s,opacity .2s}.open svg{width:21px;height:21px}
+.open.has{width:52px;height:52px}.open.has svg{width:20px;height:20px}
 .away .open:not(:focus-visible){transform:translateY(72px);opacity:0;pointer-events:none}
 .on{position:fixed;inset:0;background:#fff}.on .panel{width:100%;height:100%;border-radius:0;box-shadow:none}
 .m{font-size:16px}
@@ -82,9 +90,16 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   const host = d.createElement('div')
   host.setAttribute('data-tiffin-private', '')
   const root = host.attachShadow({ mode: 'open' })
-  const sheet = new CSSStyleSheet()
-  sheet.replaceSync(css)
-  root.adoptedStyleSheets = [sheet]
+  // Safari before 16.4 can't make a style sheet this way.
+  try {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(css)
+    root.adoptedStyleSheets = [sheet]
+  } catch {
+    const style = d.createElement('style')
+    style.textContent = css
+    root.append(style)
+  }
   const el = (tag, props, ...kids) => {
     const n = Object.assign(d.createElement(tag), props)
     n.append(...kids)
@@ -99,7 +114,15 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     return s
   }
 
-  const open = el('button', { className: 'open', type: 'button', ariaLabel: 'Ask a question' }, icon('M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z'), el('span', { textContent: 'Ask a question' }))
+  // The face on the button and beside what the assistant says. Where it can't
+  // load, all looks as it does without one.
+  const face = () => {
+    if (!c.face) return []
+    const n = el('img', { className: 'face', src: c.face, alt: '', width: 40, height: 40, draggable: false })
+    n.addEventListener('error', () => { n.parentElement?.classList.remove('has', 'pic'); sug?.classList.remove('in'); n.remove() })
+    return [n]
+  }
+  const open = el('button', { className: 'open' + (c.face ? ' has' : ''), type: 'button', ariaLabel: 'Ask a question' }, ...face(), icon('M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z'), el('span', { textContent: 'Ask a question' }))
   const close = el('button', { className: 'x', type: 'button', ariaLabel: 'Close' }, icon('M6 6l12 12M18 6L6 18'))
   const log = el('div', { className: 'log', role: 'log', tabIndex: 0, ariaLabel: 'Conversation' })
   // Not a textarea: Chrome on an iPhone puts its bar for passwords, cards and
@@ -110,7 +133,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   const go = el('button', { className: 'go', type: 'submit', textContent: 'Send' })
   const form = el('form', {}, text, go)
   const panel = el('div', { className: 'panel', role: 'dialog', ariaLabel: c.name },
-    el('header', {}, el('b', {}, c.name, el('small', { textContent: 'AI assistant' })), close), log, form,
+    el('header', {}, ...face(), el('b', {}, c.name, el('small', { textContent: 'AI assistant' })), close), log, form,
     el('p', { className: 'note', textContent: 'Conversations are saved so we can help and improve.' }))
   const box = el('div', {}, panel, open)
   let offered // the form that asks for an email address
@@ -175,7 +198,8 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     return f
   })
   const say = (who, s, cls) => {
-    const n = el('div', { className: 'm ' + (who === 'me' ? 'me' : cls || '') }, ...(who === 'me' ? [s] : linked(s)))
+    const pic = who === 'me' ? [] : face()
+    const n = el('div', { className: 'm ' + (who === 'me' ? 'me' : cls || '') + (pic.length ? ' pic' : '') }, ...pic, ...(who === 'me' ? [s] : linked(s)))
     log.append(n)
     log.scrollTop = log.scrollHeight
     return n
@@ -229,7 +253,8 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     if (touch.matches) text.blur()
     if (!state.log.length) track('Asked the front desk')
     const mine = say('me', q)
-    const wait = el('div', { className: 'm wait', ariaLabel: 'Writing' }, el('i'), el('i'), el('i'))
+    const pic = face()
+    const wait = el('div', { className: 'm wait' + (pic.length ? ' pic' : ''), ariaLabel: 'Writing' }, ...pic, el('i'), el('i'), el('i'))
     log.append(wait)
     log.scrollTop = log.scrollHeight
     try {
@@ -273,7 +298,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
       say('desk', c.greeting)
       for (const [who, s] of state.log) say(who, s)
       if (!state.log.length && c.suggestions?.length) {
-        sug = el('div', { className: 'sug' }, ...c.suggestions.map(s => {
+        sug = el('div', { className: 'sug' + (c.face ? ' in' : '') }, ...c.suggestions.map(s => {
           const b = el('button', { type: 'button', textContent: s })
           b.addEventListener('click', () => ask(s))
           return b

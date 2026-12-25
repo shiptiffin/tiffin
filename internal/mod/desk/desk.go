@@ -59,6 +59,8 @@ type Settings struct {
 	// Site is how the business is called.
 	Site        string   `json:"site,omitempty" doc:"The product's name. Default: the title of its home page."`
 	Greeting    string   `json:"greeting,omitempty" doc:"First message a visitor sees"`
+	Avatar      string   `json:"avatar,omitempty" enum:"man,woman,own,none" doc:"The face beside its messages and on the button: a drawn man (default) or woman, your own picture, or none"`
+	Picture     string   `json:"picture,omitempty" doc:"Fingerprint of your own picture, when there is one"`
 	Suggestions []string `json:"suggestions,omitempty" doc:"Up to 4 questions to offer as buttons"`
 	Bubble      string   `json:"bubble,omitempty" doc:"A question shown once to each visitor in a small bubble by the button, so they learn the chat is there. Empty: no bubble."`
 	BubbleTest  bool     `json:"bubbleTest,omitempty" doc:"Only half the visitors get the bubble, to see whether it helps"`
@@ -139,7 +141,7 @@ func (m *Module) ProjectDeleted(ctx context.Context, p *platform.Platform, proje
 	if err := p.DB.KVDelete(ctx, kvNS, "site/"+project); err != nil {
 		return err
 	}
-	return nil // the conversations go with the project (platdb)
+	return p.DB.KVDelete(ctx, kvNS, pictureKey(project)) // the conversations go with the project (platdb)
 }
 
 func (m *Module) settings(ctx context.Context, project string) (Settings, error) {

@@ -60,9 +60,23 @@ pages belong to your customers and their guests.
 Without settings it uses the site's name and the page's `theme-color`. The same settings,
 and everything below, are on the project's **Front Desk** page in the dashboard.
 
+### A face
+
+The chat has a friendly drawn face on its button and beside every answer: a man unless you
+choose otherwise.
+
+```sh
+tiffin desk set shop --avatar woman          # man, woman, own or none
+tiffin desk set shop --picture @me.jpg       # your own picture: PNG, JPEG or WebP, cut to a square
+tiffin desk set shop --name Sam              # and a name, if you like
+```
+
+Whatever the face and the name, the chat still says "AI assistant" under them, so nobody
+takes it for a person.
+
 ### So people notice it
 
-On a computer the button says "Ask a question"; on a phone it is an icon.
+On a computer the button says "Ask a question" beside the face; on a phone it is the face alone.
 
 ```sh
 tiffin desk set shop --bubble "Do you ship abroad?"

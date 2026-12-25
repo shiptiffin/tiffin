@@ -2,7 +2,7 @@
 // read and answer, what people ask most, and how it looks and what it knows.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { notOnBox } from "@/api/client";
 import { mod2, mq, type Desk, type DeskChange, type DeskModel } from "@/api/modules";
 import { Inbox } from "@/components/desk-inbox";
@@ -15,6 +15,9 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/choice";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
+import { smallPicture } from "@/lib/picture";
+import man from "../../../../internal/mod/desk/man.webp";
+import woman from "../../../../internal/mod/desk/woman.webp";
 import { countWords, int } from "@/lib/format";
 import { useMe } from "@/lib/me";
 import { full, relative } from "@/lib/time";
@@ -149,6 +152,7 @@ function Setup({ project, d }: { project: string; d: Desk }) {
           {models.data && (
             <ModelChoice key={d.settings.model} current={d.settings.model} models={models.data} editable={editable} busy={save.isPending} onSave={(model) => save.mutate({ model })} onKey={() => qc.invalidateQueries({ queryKey: ["desk"] })} />
           )}
+          <FaceChoice d={d} editable={editable} busy={save.isPending} onSave={(c) => save.mutateAsync(c)} />
           <SettingsForm key={JSON.stringify(d.settings)} d={d} editable={editable} busy={save.isPending} onSave={(c) => save.mutate(c)} />
         </Group>
         <Group
@@ -257,6 +261,61 @@ function KeyForm({ m, onDone }: { m?: DeskModel; onDone: () => void }) {
   );
 }
 
+const faces = [
+  { value: "man", label: "Man" },
+  { value: "woman", label: "Woman" },
+  { value: "own", label: "Your own" },
+  { value: "none", label: "None" },
+] as const;
+
+/** The face on the chat button and beside its messages. Every pick is saved at once. */
+function FaceChoice({ d, editable, busy, onSave }: { d: Desk; editable: boolean; busy: boolean; onSave: (c: DeskChange) => Promise<unknown> }) {
+  const file = useRef<HTMLInputElement>(null);
+  const now = d.settings.avatar || "man";
+  const own = d.picture ? `data:image/jpeg;base64,${d.picture}` : undefined;
+  const upload = useMutation({ mutationFn: async (f: File) => onSave({ picture: await smallPicture(f) }) });
+  const off = !editable || busy || upload.isPending;
+  return (
+    <fieldset className="border-t border-rule py-4" disabled={off}>
+      <legend className="float-left text-sm text-ink-2">Picture</legend>
+      <div className="clear-both grid grid-cols-4 gap-2 pt-2">
+        {faces.map((f) => {
+          const src = { man, woman, own, none: undefined }[f.value];
+          return (
+            <button
+              key={f.value}
+              type="button"
+              aria-pressed={now === f.value}
+              onClick={() => (f.value === "own" && !own ? file.current?.click() : now !== f.value && void onSave({ avatar: f.value }).catch(() => {}))}
+              className={cn(
+                "flex min-w-0 flex-col items-center gap-2 rounded-md border px-2 py-3 text-[0.8125rem] text-ink transition-colors focus-visible:shadow-[0_0_0_3px_var(--brass-wash)] outline-hidden",
+                now === f.value ? "border-brass bg-paper-hover" : "border-rule hover:border-rule-2",
+              )}
+            >
+              {src ? <img src={src} alt="" className="size-12 rounded-full object-cover" /> : <span aria-hidden className="grid size-12 place-items-center rounded-full border border-dashed border-rule-2 text-lg text-ink-3">{f.value === "own" ? "+" : "–"}</span>}
+              {f.value === "own" && !own ? "Upload" : f.label}
+            </button>
+          );
+        })}
+      </div>
+      <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (f) upload.mutate(f);
+      }} />
+      <p className="mt-2 text-[0.8125rem] text-ink-3">
+        On the button and beside every answer.{" "}
+        {editable && own && (
+          <button type="button" className="underline underline-offset-2" onClick={() => file.current?.click()}>
+            Upload another picture
+          </button>
+        )}
+      </p>
+      {upload.isError && <ProblemNote className="mt-3" error={upload.error} />}
+    </fieldset>
+  );
+}
+
 function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolean; busy: boolean; onSave: (c: DeskChange) => void }) {
   const s = d.settings;
   const [name, setName] = useState(s.name ?? "");
@@ -279,11 +338,11 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
       <fieldset disabled={!editable} className="space-y-4">
         <label className="block">
           <span className="text-sm text-ink-2">Name</span>
-          <Input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="The site’s name and “help”" className="mt-1" />
+          <Input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="The site’s name and “help”, or a person’s: Sam" className="mt-1" />
         </label>
         <label className="block">
           <span className="text-sm text-ink-2">First message</span>
-          <Input value={greeting} maxLength={300} onChange={(e) => setGreeting(e.target.value)} placeholder="Hi! Ask me anything about…" className="mt-1" />
+          <Input value={greeting} maxLength={300} onChange={(e) => setGreeting(e.target.value)} placeholder="Hi, I’m so glad you’re checking out…" className="mt-1" />
         </label>
         <label className="block">
           <span className="text-sm text-ink-2">Questions to offer, one a line (up to four)</span>

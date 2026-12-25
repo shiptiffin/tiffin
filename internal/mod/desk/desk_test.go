@@ -1,10 +1,13 @@
 package desk
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
@@ -196,6 +199,66 @@ func TestButtonStaysWhileScrolling(t *testing.T) {
 func TestPressingSendKeepsFocus(t *testing.T) {
 	if !strings.Contains(string(widgetJS), "panel.addEventListener('mousedown', e => { if (e.target.closest('button,a')) e.preventDefault() })") {
 		t.Error("pressing a button in the chat takes focus from the text box")
+	}
+}
+
+func TestFace(t *testing.T) {
+	f := setup(t)
+	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"})
+	script := func() string {
+		w := httptest.NewRecorder()
+		f.m.handler().ServeHTTP(w, httptest.NewRequest("GET", home+scriptPath, nil))
+		return w.Body.String()
+	}
+	get := func(name string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		f.m.handler().ServeHTTP(w, httptest.NewRequest("GET", home+facePath+name, nil))
+		return w
+	}
+	set := func(body map[string]any) (int, map[string]any) {
+		return f.call("PATCH", "/v1/projects/crisp/desk", body)
+	}
+
+	if c, d := set(map[string]any{"enabled": true}); c != 200 {
+		t.Fatalf("on: %d %v", c, d)
+	}
+	if js := script(); !strings.Contains(js, `"face":"`+facePath+`man?v=`) || !strings.Contains(js, "so glad you're checking out") {
+		t.Fatalf("the default is the man and a warm hello: %.300s", js)
+	}
+	if w := get("man"); w.Code != 200 || w.Header().Get("Content-Type") != "image/webp" {
+		t.Fatalf("man: %d", w.Code)
+	}
+	if c, _ := set(map[string]any{"avatar": "own"}); c != 422 {
+		t.Fatalf("own without a picture: %d", c)
+	}
+	if w := get("own"); w.Code != 404 {
+		t.Fatalf("no picture yet: %d", w.Code)
+	}
+	if c, _ := set(map[string]any{"picture": []byte("<svg onload=alert(1)>")}); c != 422 {
+		t.Fatalf("not a picture: %d", c)
+	}
+	var pic bytes.Buffer
+	_ = png.Encode(&pic, image.NewGray(image.Rect(0, 0, 300, 500)))
+	c, d := set(map[string]any{"picture": pic.Bytes()})
+	if s, _ := d["settings"].(map[string]any); c != 200 || s["avatar"] != "own" || d["picture"] == nil {
+		t.Fatalf("picture: %d %v", c, d)
+	}
+	w := get("own")
+	cfg, kind, err := image.DecodeConfig(w.Body)
+	if w.Code != 200 || err != nil || kind != "jpeg" || cfg.Width != faceSize || cfg.Height != faceSize {
+		t.Fatalf("own: %d %s %+v %v", w.Code, kind, cfg, err)
+	}
+	// The picture is kept for later while another face is shown.
+	set(map[string]any{"avatar": "woman"})
+	if js := script(); !strings.Contains(js, facePath+"woman?v=") || get("own").Code != 404 {
+		t.Fatal("the woman is chosen, the own picture is still public")
+	}
+	if c, _ := set(map[string]any{"avatar": "own"}); c != 200 || get("own").Code != 200 {
+		t.Fatalf("back to the own picture: %d", c)
+	}
+	set(map[string]any{"avatar": "none"})
+	if js := script(); strings.Contains(js, `"face"`) {
+		t.Fatalf("none: %.300s", js)
 	}
 }
 

@@ -32,6 +32,7 @@ type Desk struct {
 	Knowledge Knowledge `json:"knowledge" doc:"What it read on the site; it reads it again every three days"`
 	Week      Week      `json:"week" doc:"The last seven days"`
 	Waiting   int       `json:"waiting" doc:"Visitors who left an address and have no reply yet"`
+	Picture   []byte    `json:"picture,omitempty" doc:"Your own picture, a JPEG in base64; not in desk status"`
 }
 
 // Week is how much a front desk is used.
@@ -99,6 +100,14 @@ func (m *Module) view(ctx context.Context, project string) (Desk, error) {
 	return d, err
 }
 
+func (m *Module) viewWithPicture(ctx context.Context, project string) (Desk, error) {
+	d, err := m.view(ctx, project)
+	if err == nil && d.Settings.Picture != "" {
+		d.Picture, err = m.picture(ctx, project)
+	}
+	return d, err
+}
+
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // Change changes only what is given.
@@ -108,6 +117,8 @@ type Change struct {
 	Name        *string   `json:"name,omitempty" maxLength:"60" doc:"What the assistant calls itself"`
 	Site        *string   `json:"site,omitempty" maxLength:"80" doc:"The product's name"`
 	Greeting    *string   `json:"greeting,omitempty" maxLength:"300" doc:"First message a visitor sees"`
+	Avatar      *string   `json:"avatar,omitempty" enum:"man,woman,own,none" doc:"The face on the button and beside its messages: a drawn man or woman, own for the picture you sent, or none"`
+	Picture     []byte    `json:"picture,omitempty" doc:"Your own picture for the chat, PNG, JPEG or WebP, base64. It is cut to a square and used at once."`
 	Suggestions *[]string `json:"suggestions,omitempty" maxItems:"4" doc:"Questions to offer as buttons"`
 	Bubble      *string   `json:"bubble,omitempty" maxLength:"90" doc:"A question shown once to each visitor in a bubble by the button; empty for none"`
 	BubbleTest  *bool     `json:"bubbleTest,omitempty" doc:"Show the bubble to half the visitors only; both halves are in the events, as Chat bubble shown and Chat bubble held back"`
@@ -139,6 +150,15 @@ func (c Change) apply(s *Settings) error {
 	set(&s.Name, c.Name)
 	set(&s.Site, c.Site)
 	set(&s.Greeting, c.Greeting)
+	set(&s.Avatar, c.Avatar)
+	if len(c.Picture) > 0 {
+		s.Avatar, s.Picture = faceOwn, fingerprint(c.Picture)
+	}
+	if s.Avatar == faceOwn && s.Picture == "" {
+		pb := api.NewProblem(422, "validation", "there is no picture of yours yet")
+		pb.Hint = "send one: tiffin desk set PROJECT --picture @me.jpg"
+		return pb
+	}
 	set(&s.Notes, c.Notes)
 	set(&s.Bubble, c.Bubble)
 	if c.BubbleTest != nil {
@@ -316,7 +336,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			if err := allow(ctx, tokens.ScopeRead, in.Project); err != nil {
 				return nil, err
 			}
-			d, err := m.view(ctx, in.Project)
+			d, err := m.viewWithPicture(ctx, in.Project)
 			return &struct{ Body Desk }{d}, err
 		}))
 
@@ -336,6 +356,11 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				return nil, err
 			}
 			was, had := s.Enabled, s.model()
+			if len(in.Body.Picture) > 0 {
+				if in.Body.Picture, err = squared(in.Body.Picture); err != nil {
+					return nil, err
+				}
+			}
 			if err := in.Body.apply(&s); err != nil {
 				return nil, err
 			}
@@ -351,6 +376,11 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 					pb := api.NewProblem(409, "precondition", md.Name+" needs an "+pv.Company+" API key, and this box has none for its front desks")
 					pb.Hint = "the box's owner adds it once: tiffin desk key"
 					return nil, pb
+				}
+			}
+			if len(in.Body.Picture) > 0 {
+				if err := p.DB.KVPut(ctx, kvNS, pictureKey(in.Project), in.Body.Picture); err != nil {
+					return nil, err
 				}
 			}
 			b, _ := json.Marshal(s)
@@ -373,7 +403,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 					return nil, err
 				}
 			}
-			d, err := m.view(ctx, in.Project)
+			d, err := m.viewWithPicture(ctx, in.Project)
 			return &struct{ Body Desk }{d}, err
 		}))
 

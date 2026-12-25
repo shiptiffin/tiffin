@@ -9890,6 +9890,8 @@ export interface components {
             knowledge: components["schemas"]["DeskKnowledge"];
             /** @description Visitors see the button: it is on and the box has an API key for its model */
             live: boolean;
+            /** @description Your own picture, a JPEG in base64; not in desk status */
+            picture?: string;
             project: string;
             settings: components["schemas"]["DeskSettings"];
             /** @description The site it answers for */
@@ -9942,6 +9944,11 @@ export interface components {
             topics: components["schemas"]["DeskTopic"][] | null;
         };
         DeskChange: {
+            /**
+             * @description The face on the button and beside its messages: a drawn man or woman, own for the picture you sent, or none
+             * @enum {string}
+             */
+            avatar?: "man" | "woman" | "own" | "none";
             /** @description A question shown once to each visitor in a bubble by the button; empty for none */
             bubble?: string;
             /** @description Show the bubble to half the visitors only; both halves are in the events, as Chat bubble shown and Chat bubble held back */
@@ -9962,6 +9969,8 @@ export interface components {
             notes?: string;
             /** @description Show the button on these paths and nowhere else; empty for every page */
             only?: string[];
+            /** @description Your own picture for the chat, PNG, JPEG or WebP, base64. It is cut to a square and used at once. */
+            picture?: string;
             /** @description Your mailbox, where visitors' answers to your emails arrive; empty for the address the project's email comes from */
             replyTo?: string;
             /** @enum {string} */
@@ -10070,6 +10079,11 @@ export interface components {
             to: string;
         };
         DeskSettings: {
+            /**
+             * @description The face beside its messages and on the button: a drawn man (default) or woman, your own picture, or none
+             * @enum {string}
+             */
+            avatar?: "man" | "woman" | "own" | "none";
             /** @description A question shown once to each visitor in a small bubble by the button, so they learn the chat is there. Empty: no bubble. */
             bubble?: string;
             /** @description Only half the visitors get the bubble, to see whether it helps */
@@ -10090,6 +10104,8 @@ export interface components {
             notes?: string;
             /** @description Show the button on these paths and nowhere else (hide still counts). For sites where some pages belong to your customers and their guests. */
             only?: string[] | null;
+            /** @description Fingerprint of your own picture, when there is one */
+            picture?: string;
             /** @description Where visitors' answers to your emails arrive. Default: the address the project's email comes from, when that is on its own domain. */
             replyTo?: string;
             /**
