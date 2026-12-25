@@ -75,6 +75,8 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
 .panel>form{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
 .note{padding-bottom:max(10px,env(safe-area-inset-bottom))}
 .typing .note{display:none}}
+/* With its bars folded away, Safari on an iPhone keeps taps on the lowest 44px for itself. */
+@supports (-webkit-touch-callout:none){@media ${phone}{:host{bottom:max(48px,env(safe-area-inset-bottom))}}}
 @media print{:host{display:none}}`
 
   const host = d.createElement('div')
@@ -312,31 +314,43 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
       host.style.setProperty('bottom', up + 'px')
     }
   }
-  // On a phone the button steps aside while someone reads down the page or
-  // types, and when it would sit on a button, link or field. It is back as
-  // they scroll up. Keyboards and screen readers reach it all the same.
+  // A phone page that can't scroll gives no way to reach a button or field
+  // under this one, so there it sits higher.
   const control = 'a[href],button,input,select,textarea,summary,label,[role=button],[role=tab],[role=slider],[contenteditable]'
   const covers = () => {
-    const r = box.getBoundingClientRect()
+    const r = open.getBoundingClientRect()
     return [[r.left, r.top], [r.right, r.top], [r.left, r.bottom], [r.right, r.bottom], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]].some(([x, y]) =>
       d.elementsFromPoint(Math.min(Math.max(x, 1), innerWidth - 1), Math.min(y, innerHeight - 1)).find(n => n !== host)?.closest(control))
   }
-  let last = scrollY, down = false
+  const lift = () => {
+    if (box.classList.contains('on') || host.hidden || !small.matches || !touch.matches || page.scrollHeight - innerHeight > 60 || !covers()) return
+    const was = host.style.bottom, from = innerHeight - host.getBoundingClientRect().bottom
+    for (const up of [56, 112, 168]) {
+      host.style.setProperty('bottom', from + up + 'px')
+      if (!covers()) return
+    }
+    host.style.setProperty('bottom', was)
+  }
+  // On a phone the button steps aside only for the keyboard. It never leaves
+  // because of a scroll or what lies under it: a button that goes away as a
+  // finger comes down is a dead one. Screen readers reach it all the same.
   const aside = () => {
     if (box.classList.contains('on')) return
-    const field = /^(INPUT|TEXTAREA|SELECT)$/.test(d.activeElement?.tagName)
-    const phone = small.matches && touch.matches
-    if (bubble.classList.contains('up') && (phone && (field || covers()) || over())) drop()
-    // With its bubble up the button stays while they read on.
-    box.classList.toggle('away', phone && (down && !bubble.classList.contains('up') || field || covers()))
+    const n = d.activeElement
+    const typing = small.matches && touch.matches && (n?.isContentEditable || n?.tagName === 'TEXTAREA'
+      || n?.tagName === 'INPUT' && !/^(button|checkbox|color|file|image|radio|range|reset|submit)$/.test(n.type))
+    // Nor does the bubble leave because of a scroll or while it is pressed.
+    // Someone using what lies under it gets it out of the way.
+    const using = Date.now() - moved > 1000 && !bubble.contains(root.activeElement) && over()
+    if (bubble.classList.contains('up') && (typing || using)) drop()
+    box.classList.toggle('away', !!typing)
   }
 
   // Once per visitor, after a while on a page, a bubble by the button asks a
   // question people have, so they learn that the chat is there. It waits
   // while someone types or scrolls, for a dialog, and for room that covers no
-  // button or field; it stays away from checkouts. On a phone it brings the
-  // button back if that stepped aside for reading. In a test half the visitors don't
-  // get it, and are noted at the same moment as those who do.
+  // button or field; it stays away from checkouts. In a test half the visitors
+  // don't get it, and are noted at the same moment as those who do.
   const bubble = el('div', { className: 'bubble', role: 'group', ariaLabel: 'A question you can ask' })
   const seen = 'tiffin-desk-bubble'
   const drop = () => { bubble.classList.remove('up'); clearTimeout(gone) }
@@ -358,45 +372,36 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     if (d.hidden || host.hidden || /(^|\/)(checkout|cart|pay|payment|buy|order|thanks?|thank-you|success|login|sign-?in|sign-?up|account)(\/|$)/i.test(location.pathname)
       || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(d.activeElement?.tagName) || d.activeElement?.isContentEditable
       || Date.now() - moved < 1500 || d.querySelector('dialog[open],[aria-modal=true]')) return wait()
-    const was = down
-    const back = () => { down = was; aside() }
-    down = false
     aside()
     bubble.classList.add('try')
     const no = box.classList.contains('away') || over()
     bubble.classList.remove('try')
-    if (no) { back(); return wait() }
-    try { localStorage.setItem(seen, '1') } catch { return back() }
-    if (c.bubbleTest && Math.random() < .5) { back(); return track('Chat bubble held back') }
+    if (no) return wait()
+    try { localStorage.setItem(seen, '1') } catch { return }
+    if (c.bubbleTest && Math.random() < .5) return track('Chat bubble held back')
     bubble.classList.add('up')
     track('Chat bubble shown')
-    gone = setTimeout(() => { drop(); aside() }, 15000)
+    gone = setTimeout(drop, 15000)
   }
   if (c.bubble) {
     const q = el('button', { type: 'button', textContent: c.bubble })
     const no = el('button', { className: 'x', type: 'button', ariaLabel: 'Dismiss' }, icon('M6 6l12 12M18 6L6 18'))
     // The question is ready to send, or to change.
     q.addEventListener('click', () => { enter('bubble'); text.textContent = c.bubble; if (!touch.matches) toEnd() })
-    no.addEventListener('click', () => { drop(); aside(); track('Chat bubble dismissed') })
+    no.addEventListener('click', () => { drop(); track('Chat bubble dismissed') })
     // Someone reading it, or on it with the keyboard, keeps it.
     bubble.addEventListener('pointerenter', () => clearTimeout(gone))
+    bubble.addEventListener('pointerleave', () => { clearTimeout(gone); gone = setTimeout(drop, 8000) })
     bubble.addEventListener('focusin', () => clearTimeout(gone))
     bubble.append(q, no)
     box.prepend(bubble)
     setTimeout(offerBubble, 8000)
   }
-  const scrolled = () => {
-    if (Math.abs(scrollY - last) < 12) return
-    const was = down
-    down = scrollY > last && scrollY > 40
-    last = scrollY
-    if (was !== down) aside()
-  }
   let soon
-  const later = () => { clearTimeout(soon); soon = setTimeout(() => { clear(); aside() }, 150) }
+  const later = () => { clearTimeout(soon); soon = setTimeout(() => { clear(); lift(); aside() }, 150) }
   const place = () => { host.hidden = hidden(); later() }
   place()
-  addEventListener('scroll', () => { moved = Date.now(); scrolled(); later() }, { passive: true })
+  addEventListener('scroll', () => { moved = Date.now(); later() }, { passive: true })
   d.addEventListener('focusin', later)
   d.addEventListener('focusout', later)
   addEventListener('resize', later)

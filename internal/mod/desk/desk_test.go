@@ -182,6 +182,15 @@ func TestQuestionBoxIsNoFormField(t *testing.T) {
 	}
 }
 
+// The button used to leave as someone scrolled, often just as a finger came
+// down on it. Only the keyboard moves it aside now.
+func TestButtonStaysWhileScrolling(t *testing.T) {
+	js := string(widgetJS)
+	if n := strings.Count(js, "classList.toggle('away'"); n != 1 || !strings.Contains(js, "classList.toggle('away', !!typing)") {
+		t.Error("something other than typing hides the chat button")
+	}
+}
+
 func TestVisitorConversation(t *testing.T) {
 	f := setup(t)
 	if hosts := f.m.scriptHosts(); hosts != nil {
