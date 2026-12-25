@@ -11,9 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
+
+	"github.com/shiptiffin/tiffin/internal/dnskit/dnstest"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 )
 
@@ -128,5 +133,119 @@ func TestVisitorLeavingHalfway(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Logf("%s", raw)
+	}
+}
+
+// A visitor who cancels a request over HTTP/3 before the app answers, or
+// whose browser closes the connection, is not an app failure either: QUIC
+// ends the requests of a closed connection with its own cause, which Caddy
+// takes for a failing app.
+func TestVisitorLeavesHTTP3(t *testing.T) {
+	isolate(t)
+	arrived := make(chan struct{}, 1)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.URL.Path == "/down" {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		arrived <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	t.Cleanup(app.Close)
+	dns := dnstest.Start(t) // HTTP/3 comes with public certificates only
+	dns.AddZone("box.test")
+	dns.Set("*.box.test", "A", "127.0.0.1")
+	cfg := testConfig(t, addr(upstreamServer(t, "platform")))
+	pb := startPebble(t, dns.Addr(), cfg.HTTPPort, cfg.HTTPSPort, 0)
+	cfg.Domain, cfg.Internal = "box.test", false
+	cfg.ACME = &ACME{CA: pb.dir, TrustedRoots: pb.roots}
+	cfg.Routes = []Route{{Host: "shop.box.test", Upstream: addr(app)}, {Host: "gone.box.test", Upstream: "127.0.0.1:1"}}
+	cfg.AccessLog = filepath.Join(t.TempDir(), "access.log")
+	e, err := Start(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Stop() })
+	for _, host := range []string{"shop.box.test", "gone.box.test"} { // the first visit gets the certificate
+		if _, err := handshake(pb.pool, cfg.HTTPSPort, host); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() *http3.Transport {
+		return &http3.Transport{TLSClientConfig: &tls.Config{RootCAs: pb.pool},
+			Dial: func(ctx context.Context, _ string, tc *tls.Config, qc *quic.Config) (*quic.Conn, error) {
+				return quic.DialAddrEarly(ctx, "127.0.0.1:"+strconv.Itoa(cfg.HTTPSPort), tc, qc)
+			}}
+	}
+	port := ":" + strconv.Itoa(cfg.HTTPSPort)
+	want := map[string]int{}
+	for _, method := range []string{"GET", "POST"} {
+		for _, how := range []string{"cancels", "closes"} {
+			for i := range 5 {
+				path := fmt.Sprintf("/left?%s-%s%d", method, how, i)
+				var body io.Reader
+				if method == "POST" {
+					body = bytes.NewReader([]byte(`{"name":"x"}`))
+				}
+				h3 := open()
+				ctx, cancel := context.WithCancel(t.Context())
+				req, _ := http.NewRequestWithContext(ctx, method, "https://shop.box.test"+port+path, body)
+				left := make(chan struct{})
+				go func() {
+					defer close(left)
+					select {
+					case <-arrived:
+					case <-t.Context().Done():
+						return
+					}
+					if how == "cancels" {
+						cancel()
+					} else {
+						_ = h3.Close()
+					}
+				}()
+				if r, err := h3.RoundTrip(req); err == nil {
+					t.Fatalf("answered %d", r.StatusCode)
+				}
+				<-left
+				cancel()
+				_ = h3.Close()
+				want[path] = 499
+			}
+		}
+	}
+	h3 := open()
+	defer h3.Close()
+	for _, path := range []string{"shop/down", "gone/away"} { // real failures stay failures
+		host, p, _ := strings.Cut(path, "/")
+		req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://"+host+".box.test"+port+"/"+p, nil)
+		r, err := h3.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		r.Body.Close()
+		want["/"+p] = 502
+	}
+	got := map[string]int{}
+	for range 100 {
+		raw, _ := os.ReadFile(cfg.AccessLog)
+		for _, l := range bytes.Split(raw, []byte("\n")) {
+			if e, ok := edgelog.Parse(l); ok {
+				got[e.URI] = e.Status
+			}
+		}
+		if len(got) >= len(want) {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	for path, code := range want {
+		if got[path] != code {
+			t.Errorf("%s: %d, want %d", path, got[path], code)
+		}
 	}
 }

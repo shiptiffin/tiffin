@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -56,7 +57,10 @@ const statusVisitorLeft = 499
 // ServeHTTP bounds the request's body reads and the response's writes. A
 // request that failed because its body never arrived whole is the visitor's
 // leaving, not the app's failure: Caddy says so only when it hears of the
-// closed connection first, and 502 when the read fails first.
+// closed connection first, and 502 when the read fails first. Nor does Caddy
+// know a visitor whose browser closed its HTTP/3 connection: the request's
+// context then ends with QUIC's own cause, which isn't context.Canceled, and
+// Caddy says 502.
 func (g StallGuard) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
 	d := time.Duration(g.Timeout)
 	if d <= 0 {
@@ -69,8 +73,9 @@ func (g StallGuard) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddy
 		r.Body = body
 	}
 	err := next.ServeHTTP(&stallWriter{ResponseWriter: w, rc: rc, d: d}, r)
+	left := body != nil && body.broke.Load() || errors.Is(r.Context().Err(), context.Canceled)
 	var he caddyhttp.HandlerError
-	if body != nil && body.broke.Load() && errors.As(err, &he) && he.StatusCode >= 500 {
+	if left && errors.As(err, &he) && he.StatusCode >= 500 {
 		he.StatusCode = statusVisitorLeft
 		return he
 	}
