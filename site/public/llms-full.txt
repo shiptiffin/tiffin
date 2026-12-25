@@ -6596,7 +6596,7 @@ tiffin desk set shop --name Sam              # a name, if you like
 tiffin desk set shop --tagline "Your hat expert"   # the line under it
 ```
 
-The line under the name is "Your AI concierge" unless you write your own. Whatever it says,
+The line under the name is "Your AI assistant" unless you write your own. Whatever it says,
 the chat tells anyone who asks that it is an AI assistant.
 
 ### So people notice it

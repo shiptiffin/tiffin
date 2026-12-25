@@ -116,7 +116,7 @@ type Change struct {
 	Model       *string   `json:"model,omitempty" doc:"The model that answers, from desk models; empty for the default"`
 	Name        *string   `json:"name,omitempty" maxLength:"60" doc:"What the assistant calls itself"`
 	Site        *string   `json:"site,omitempty" maxLength:"80" doc:"The product's name"`
-	Tagline     *string   `json:"tagline,omitempty" maxLength:"60" doc:"The line under its name; empty is \"Your AI concierge\""`
+	Tagline     *string   `json:"tagline,omitempty" maxLength:"60" doc:"The line under its name; empty is \"Your AI assistant\""`
 	Greeting    *string   `json:"greeting,omitempty" maxLength:"300" doc:"First message a visitor sees"`
 	Avatar      *string   `json:"avatar,omitempty" enum:"man,woman,own,none" doc:"The face at the top of the chat and beside its messages: a drawn man or woman, own for the picture you sent, or none"`
 	Picture     []byte    `json:"picture,omitempty" doc:"Your own picture for the chat, PNG, JPEG or WebP, base64. It is cut to a square and used at once."`

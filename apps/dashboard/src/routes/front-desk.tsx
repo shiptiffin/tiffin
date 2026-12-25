@@ -343,7 +343,7 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
         </label>
         <label className="block">
           <span className="text-sm text-ink-2">Line under the name</span>
-          <Input value={tagline} maxLength={60} onChange={(e) => setTagline(e.target.value)} placeholder="Your AI concierge" className="mt-1" />
+          <Input value={tagline} maxLength={60} onChange={(e) => setTagline(e.target.value)} placeholder="Your AI assistant" className="mt-1" />
         </label>
         <label className="block">
           <span className="text-sm text-ink-2">First message</span>

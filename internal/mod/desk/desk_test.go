@@ -260,7 +260,7 @@ func TestFace(t *testing.T) {
 	if set(map[string]any{"tagline": "Ask me about hats"}); !strings.Contains(script(), `"tagline":"Ask me about hats"`) {
 		t.Fatalf("tagline: %.300s", script())
 	}
-	if set(map[string]any{"tagline": ""}); !strings.Contains(script(), `"tagline":"Your AI concierge"`) {
+	if set(map[string]any{"tagline": ""}); !strings.Contains(script(), `"tagline":"Your AI assistant"`) {
 		t.Fatalf("usual tagline: %.300s", script())
 	}
 	set(map[string]any{"avatar": "none"})
@@ -517,7 +517,7 @@ func TestLimitsAndFailures(t *testing.T) {
 // Visitors are told that an AI answers, not whose model it is.
 func namesModel(js string) bool {
 	js = strings.ToLower(js)
-	return !strings.Contains(js, "your ai concierge") || slices.ContainsFunc([]string{"claude", "anthropic", "haiku", "openai", "gpt"}, func(s string) bool { return strings.Contains(js, s) })
+	return !strings.Contains(js, "your ai assistant") || slices.ContainsFunc([]string{"claude", "anthropic", "haiku", "openai", "gpt"}, func(s string) bool { return strings.Contains(js, s) })
 }
 
 func TestChoosingAModel(t *testing.T) {

@@ -133,7 +133,7 @@ func (m *Module) filled(ctx context.Context, project string, s Settings) Setting
 		s.Name = s.Site + " help"
 	}
 	if s.Tagline == "" {
-		s.Tagline = "Your AI concierge"
+		s.Tagline = "Your AI assistant"
 	}
 	if s.Greeting == "" {
 		s.Greeting = "Hi, I'm so glad you're checking out " + s.Site + "! What can I answer for you?"

@@ -9979,7 +9979,7 @@ export interface components {
             site?: string;
             /** @description Questions to offer as buttons */
             suggestions?: string[];
-            /** @description The line under its name; empty is "Your AI concierge" */
+            /** @description The line under its name; empty is "Your AI assistant" */
             tagline?: string;
         };
         DeskChat: {
@@ -10119,7 +10119,7 @@ export interface components {
             site?: string;
             /** @description Up to 4 questions to offer as buttons */
             suggestions?: string[] | null;
-            /** @description The line under its name. Default: "Your AI concierge". */
+            /** @description The line under its name. Default: "Your AI assistant". */
             tagline?: string;
         };
         DeskStatus: {
