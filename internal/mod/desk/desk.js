@@ -32,11 +32,7 @@ button{cursor:pointer;border:0;background:none;color:inherit}
 .open svg{width:24px;height:24px}
 .open span{display:none}
 .face{object-fit:cover;border-radius:50%;flex:none;display:block}
-.open.has{position:relative;width:56px;height:56px;padding:0}
-.has .face{width:100%;height:100%;border:2px solid #fff}
-.open.has svg{position:absolute;right:-3px;bottom:-3px;width:22px;height:22px;padding:4px;border-radius:50%;background:${color};box-shadow:0 0 0 2px #fff}
-@media(min-width:900px) and (pointer:fine){.open{display:flex;align-items:center;gap:8px;width:auto;height:48px;border-radius:24px;padding:0 18px 0 14px}.open span{display:inline;font-weight:600;white-space:nowrap}
-.open.has{width:auto;height:54px;border-radius:27px;padding:0 20px 0 6px;gap:10px}.has .face{width:42px;height:42px}.open.has svg{display:none}}
+@media(min-width:900px) and (pointer:fine){.open{display:flex;align-items:center;gap:8px;width:auto;height:48px;border-radius:24px;padding:0 18px 0 14px}.open span{display:inline;font-weight:600;white-space:nowrap}}
 .bubble{display:none;position:absolute;bottom:calc(100% + 10px);${side}:0;width:max-content;max-width:min(280px,calc(100vw - 48px));align-items:center;background:#fff;border:1px solid #dfe2e6;border-radius:14px;border-bottom-${side}-radius:4px;box-shadow:0 6px 24px rgb(0 0 0/.18)}
 .bubble.up{display:flex;animation:up .25s ease-out}
 .bubble.try{display:flex;visibility:hidden}
@@ -75,7 +71,6 @@ form{flex:none;display:flex;align-items:flex-end;gap:8px;padding:10px 12px;borde
 button,a,.text,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 @media ${phone}{:host{bottom:max(12px,env(safe-area-inset-bottom));${side}:12px}
 .open{width:44px;height:44px;transition:transform .2s,opacity .2s}.open svg{width:21px;height:21px}
-.open.has{width:52px;height:52px}.open.has svg{width:20px;height:20px}
 .away .open:not(:focus-visible){transform:translateY(72px);opacity:0;pointer-events:none}
 .on{position:fixed;inset:0;background:#fff}.on .panel{width:100%;height:100%;border-radius:0;box-shadow:none}
 .m{font-size:16px}
@@ -114,15 +109,15 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     return s
   }
 
-  // The face on the button and beside what the assistant says. Where it can't
+  // The face at the top of the chat and beside what the assistant says. Where it can't
   // load, all looks as it does without one.
   const face = () => {
     if (!c.face) return []
     const n = el('img', { className: 'face', src: c.face, alt: '', width: 40, height: 40, draggable: false })
-    n.addEventListener('error', () => { n.parentElement?.classList.remove('has', 'pic'); sug?.classList.remove('in'); n.remove() })
+    n.addEventListener('error', () => { n.parentElement?.classList.remove('pic'); sug?.classList.remove('in'); n.remove() })
     return [n]
   }
-  const open = el('button', { className: 'open' + (c.face ? ' has' : ''), type: 'button', ariaLabel: 'Ask a question' }, ...face(), icon('M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z'), el('span', { textContent: 'Ask a question' }))
+  const open = el('button', { className: 'open', type: 'button', ariaLabel: 'Ask a question' }, icon('M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z'), el('span', { textContent: 'Ask a question' }))
   const close = el('button', { className: 'x', type: 'button', ariaLabel: 'Close' }, icon('M6 6l12 12M18 6L6 18'))
   const log = el('div', { className: 'log', role: 'log', tabIndex: 0, ariaLabel: 'Conversation' })
   // Not a textarea: Chrome on an iPhone puts its bar for passwords, cards and
@@ -133,7 +128,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   const go = el('button', { className: 'go', type: 'submit', textContent: 'Send' })
   const form = el('form', {}, text, go)
   const panel = el('div', { className: 'panel', role: 'dialog', ariaLabel: c.name },
-    el('header', {}, ...face(), el('b', {}, c.name, el('small', { textContent: 'AI assistant' })), close), log, form,
+    el('header', {}, ...face(), el('b', {}, c.name, el('small', { textContent: c.tagline })), close), log, form,
     el('p', { className: 'note', textContent: 'Conversations are saved so we can help and improve.' }))
   const box = el('div', {}, panel, open)
   let offered // the form that asks for an email address

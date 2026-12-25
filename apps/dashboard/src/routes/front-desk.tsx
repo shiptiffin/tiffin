@@ -268,7 +268,7 @@ const faces = [
   { value: "none", label: "None" },
 ] as const;
 
-/** The face on the chat button and beside its messages. Every pick is saved at once. */
+/** The face at the top of the chat and beside its messages. Every pick is saved at once. */
 function FaceChoice({ d, editable, busy, onSave }: { d: Desk; editable: boolean; busy: boolean; onSave: (c: DeskChange) => Promise<unknown> }) {
   const file = useRef<HTMLInputElement>(null);
   const now = d.settings.avatar || "man";
@@ -304,7 +304,7 @@ function FaceChoice({ d, editable, busy, onSave }: { d: Desk; editable: boolean;
         if (f) upload.mutate(f);
       }} />
       <p className="mt-2 text-[0.8125rem] text-ink-3">
-        On the button and beside every answer.{" "}
+        At the top of the chat and beside every answer.{" "}
         {editable && own && (
           <button type="button" className="underline underline-offset-2" onClick={() => file.current?.click()}>
             Upload another picture
@@ -319,6 +319,7 @@ function FaceChoice({ d, editable, busy, onSave }: { d: Desk; editable: boolean;
 function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolean; busy: boolean; onSave: (c: DeskChange) => void }) {
   const s = d.settings;
   const [name, setName] = useState(s.name ?? "");
+  const [tagline, setTagline] = useState(s.tagline ?? "");
   const [greeting, setGreeting] = useState(s.greeting ?? "");
   const [suggestions, setSuggestions] = useState((s.suggestions ?? []).join("\n"));
   const [bubble, setBubble] = useState(s.bubble ?? "");
@@ -332,13 +333,17 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
       className="space-y-4 border-t border-rule pt-4"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ name, greeting, bubble, bubbleTest, notes, replyTo, suggestions: lines(suggestions).slice(0, 4), hide: lines(hide), only: lines(only) });
+        onSave({ name, tagline, greeting, bubble, bubbleTest, notes, replyTo, suggestions: lines(suggestions).slice(0, 4), hide: lines(hide), only: lines(only) });
       }}
     >
       <fieldset disabled={!editable} className="space-y-4">
         <label className="block">
           <span className="text-sm text-ink-2">Name</span>
           <Input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="The site’s name and “help”, or a person’s: Sam" className="mt-1" />
+        </label>
+        <label className="block">
+          <span className="text-sm text-ink-2">Line under the name</span>
+          <Input value={tagline} maxLength={60} onChange={(e) => setTagline(e.target.value)} placeholder="Your AI concierge" className="mt-1" />
         </label>
         <label className="block">
           <span className="text-sm text-ink-2">First message</span>

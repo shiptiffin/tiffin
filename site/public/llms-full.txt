@@ -6565,9 +6565,9 @@ tiffin desk set shop --set-model claude-sonnet-5-6
 | `claude-opus-5-6`, `gpt-6.3-astra` | The hardest questions, 40 to 80 times the price |
 
 The OpenAI models need an [OpenAI API key](https://platform.openai.com/api-keys), once for the
-box: `tiffin desk key --key "$OPENAI_API_KEY"`. The box tells whose key it is. The chat
-calls itself an AI assistant and doesn't name the model or its maker; say who that is in your
-privacy policy. New models come with Tiffin updates; when a model is withdrawn, its front
+box: `tiffin desk key --key "$OPENAI_API_KEY"`. The box tells whose key it is. Asked
+who it is, the chat says it is an AI assistant, without the model or its maker; say who that
+is in your privacy policy. New models come with Tiffin updates; when a model is withdrawn, its front
 desks go back to the default.
 
 ## Making it yours
@@ -6586,21 +6586,22 @@ and everything below, are on the project's **Front Desk** page in the dashboard.
 
 ### A face
 
-The chat has a friendly drawn face on its button and beside every answer: a man unless you
-choose otherwise.
+Open the chat and a friendly drawn face is at the top and beside every answer: a man unless
+you choose otherwise.
 
 ```sh
 tiffin desk set shop --avatar woman          # man, woman, own or none
 tiffin desk set shop --picture @me.jpg       # your own picture: PNG, JPEG or WebP, cut to a square
-tiffin desk set shop --name Sam              # and a name, if you like
+tiffin desk set shop --name Sam              # a name, if you like
+tiffin desk set shop --tagline "Your hat expert"   # the line under it
 ```
 
-Whatever the face and the name, the chat still says "AI assistant" under them, so nobody
-takes it for a person.
+The line under the name is "Your AI concierge" unless you write your own. Whatever it says,
+the chat tells anyone who asks that it is an AI assistant.
 
 ### So people notice it
 
-On a computer the button says "Ask a question" beside the face; on a phone it is the face alone.
+On a computer the button says "Ask a question"; on a phone it is an icon.
 
 ```sh
 tiffin desk set shop --bubble "Do you ship abroad?"

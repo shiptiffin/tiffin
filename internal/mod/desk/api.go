@@ -116,8 +116,9 @@ type Change struct {
 	Model       *string   `json:"model,omitempty" doc:"The model that answers, from desk models; empty for the default"`
 	Name        *string   `json:"name,omitempty" maxLength:"60" doc:"What the assistant calls itself"`
 	Site        *string   `json:"site,omitempty" maxLength:"80" doc:"The product's name"`
+	Tagline     *string   `json:"tagline,omitempty" maxLength:"60" doc:"The line under its name; empty is \"Your AI concierge\""`
 	Greeting    *string   `json:"greeting,omitempty" maxLength:"300" doc:"First message a visitor sees"`
-	Avatar      *string   `json:"avatar,omitempty" enum:"man,woman,own,none" doc:"The face on the button and beside its messages: a drawn man or woman, own for the picture you sent, or none"`
+	Avatar      *string   `json:"avatar,omitempty" enum:"man,woman,own,none" doc:"The face at the top of the chat and beside its messages: a drawn man or woman, own for the picture you sent, or none"`
 	Picture     []byte    `json:"picture,omitempty" doc:"Your own picture for the chat, PNG, JPEG or WebP, base64. It is cut to a square and used at once."`
 	Suggestions *[]string `json:"suggestions,omitempty" maxItems:"4" doc:"Questions to offer as buttons"`
 	Bubble      *string   `json:"bubble,omitempty" maxLength:"90" doc:"A question shown once to each visitor in a bubble by the button; empty for none"`
@@ -149,6 +150,7 @@ func (c Change) apply(s *Settings) error {
 	}
 	set(&s.Name, c.Name)
 	set(&s.Site, c.Site)
+	set(&s.Tagline, c.Tagline)
 	set(&s.Greeting, c.Greeting)
 	set(&s.Avatar, c.Avatar)
 	if len(c.Picture) > 0 {

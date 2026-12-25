@@ -9945,7 +9945,7 @@ export interface components {
         };
         DeskChange: {
             /**
-             * @description The face on the button and beside its messages: a drawn man or woman, own for the picture you sent, or none
+             * @description The face at the top of the chat and beside its messages: a drawn man or woman, own for the picture you sent, or none
              * @enum {string}
              */
             avatar?: "man" | "woman" | "own" | "none";
@@ -9979,6 +9979,8 @@ export interface components {
             site?: string;
             /** @description Questions to offer as buttons */
             suggestions?: string[];
+            /** @description The line under its name; empty is "Your AI concierge" */
+            tagline?: string;
         };
         DeskChat: {
             /** @description Where the visitor's answer to a reply arrives (one conversation only). Empty: set it before replying, with desk set --reply-to. */
@@ -10080,7 +10082,7 @@ export interface components {
         };
         DeskSettings: {
             /**
-             * @description The face beside its messages and on the button: a drawn man (default) or woman, your own picture, or none
+             * @description The face at the top of the chat and beside its messages: a drawn man (default) or woman, your own picture, or none
              * @enum {string}
              */
             avatar?: "man" | "woman" | "own" | "none";
@@ -10117,6 +10119,8 @@ export interface components {
             site?: string;
             /** @description Up to 4 questions to offer as buttons */
             suggestions?: string[] | null;
+            /** @description The line under its name. Default: "Your AI concierge". */
+            tagline?: string;
         };
         DeskStatus: {
             /** Format: int64 */

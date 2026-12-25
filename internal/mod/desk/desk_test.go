@@ -256,6 +256,13 @@ func TestFace(t *testing.T) {
 	if c, _ := set(map[string]any{"avatar": "own"}); c != 200 || get("own").Code != 200 {
 		t.Fatalf("back to the own picture: %d", c)
 	}
+	// The line under the name can be the owner's, and goes back to the usual one.
+	if set(map[string]any{"tagline": "Ask me about hats"}); !strings.Contains(script(), `"tagline":"Ask me about hats"`) {
+		t.Fatalf("tagline: %.300s", script())
+	}
+	if set(map[string]any{"tagline": ""}); !strings.Contains(script(), `"tagline":"Your AI concierge"`) {
+		t.Fatalf("usual tagline: %.300s", script())
+	}
 	set(map[string]any{"avatar": "none"})
 	if js := script(); strings.Contains(js, `"face"`) {
 		t.Fatalf("none: %.300s", js)
@@ -507,10 +514,10 @@ func TestLimitsAndFailures(t *testing.T) {
 	}
 }
 
-// Visitors are told that an AI assistant answers, not whose model it is.
+// Visitors are told that an AI answers, not whose model it is.
 func namesModel(js string) bool {
 	js = strings.ToLower(js)
-	return !strings.Contains(js, "ai assistant") || slices.ContainsFunc([]string{"claude", "anthropic", "haiku", "openai", "gpt"}, func(s string) bool { return strings.Contains(js, s) })
+	return !strings.Contains(js, "your ai concierge") || slices.ContainsFunc([]string{"claude", "anthropic", "haiku", "openai", "gpt"}, func(s string) bool { return strings.Contains(js, s) })
 }
 
 func TestChoosingAModel(t *testing.T) {
