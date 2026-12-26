@@ -107,14 +107,15 @@
     message = String(message || '').slice(0, 300)
     const own = !file || file.startsWith(loc.origin) || !/^https?:/.test(file)
     if (!message || message === 'Script error.' || !own || said.has(message) || errors > 4 ||
-        /ResizeObserver loop|extension:\/\//.test(message + stack)) return
+        /ResizeObserver loop|extension:\/\/|iabjs:\/\//.test(message + stack + file)) return
     said.add(message)
     errors++
     send('$error', { message, stack: String(stack || '').slice(0, 2000), file: String(file || '').split('?')[0] })
   }
   w.addEventListener('error', e => {
     if (e.message) error(e.message, e.error?.stack, e.filename)
-    else if (/^(SCRIPT|LINK)$/.test(e.target?.tagName)) {
+    // A preload is only a hint, often dropped when someone moves on. If the file is needed, its own tag reports it.
+    else if (e.target?.tagName === 'SCRIPT' || (e.target?.tagName === 'LINK' && e.target.rel === 'stylesheet')) {
       const u = e.target.src || e.target.href
       if (u?.startsWith(loc.origin)) error('Could not load ' + u.split('?')[0].slice(loc.origin.length), '', u)
     }

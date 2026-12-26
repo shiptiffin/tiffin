@@ -66,6 +66,15 @@ for (const path of ['../src/journey.js', '../../../internal/mod/analytics/journe
     fire('unhandledrejection', { reason: { name: 'AbortError', message: 'left' } })
     expect(events.map(x => [x.n, x.p.message, x.p.file])).toEqual([['$error', 'TypeError: x is undefined', 'https://shop.test/a.js']])
   })
+  test(path + ": an in-app browser's own script and a dropped preload are not our errors; a missing script or stylesheet is", () => {
+    const { events, fire } = setup(code)
+    fire('error', { message: 'Uncaught Error: Java object is gone', filename: 'iabjs://navigation_performance_logger_android' })
+    fire('unhandledrejection', { reason: { message: 'gone', stack: 'at send (iabjs://logger:1:2)' } })
+    fire('error', { target: { tagName: 'LINK', rel: 'preload', href: 'https://shop.test/a.webp' } })
+    fire('error', { target: { tagName: 'LINK', rel: 'stylesheet', href: 'https://shop.test/a.css' } })
+    fire('error', { target: { tagName: 'SCRIPT', src: 'https://shop.test/a.js' } })
+    expect(events.map(x => x.p.message)).toEqual(['Could not load /a.css', 'Could not load /a.js'])
+  })
   test(path + ': Do Not Track turns it off', () => {
     const { events, fire } = setup(code, { dnt: '1' })
     fire('click', { target: button('Buy') })
