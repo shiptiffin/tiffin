@@ -30,7 +30,6 @@ export default function SizingGuide() {
     <>
       <GuideLd guide={SIZING_GUIDE} />
       <PageHead
-        kicker="Field guide"
         title={SIZING_GUIDE.title}
         crumbs={[["Guides", "/guides"], ["Sizing an 8 GB VPS", path]]}
         updated={SIZING_GUIDE.updated}

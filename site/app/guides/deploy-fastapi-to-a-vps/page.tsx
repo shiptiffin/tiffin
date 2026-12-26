@@ -31,7 +31,7 @@ const STEPS: [string, string][] = [
   ["postgres", "5. Use the database"],
   ["observe", "6. Logs, traces and memory"],
   ["domain", "7. Use your own domain"],
-  ["faq", "Questions"],
+  ["faq", "Questions about deploying FastAPI"],
 ];
 
 const CONFIG = `import { defineConfig } from "@shiptiffin/sdk";
@@ -119,7 +119,6 @@ export default function DeployFastapi() {
     <>
       <GuideLd guide={GUIDE} />
       <PageHead
-        kicker="Guide"
         title="Deploy a FastAPI app to your own VPS"
         crumbs={[
           ["Guides", "/guides"],
@@ -134,7 +133,7 @@ export default function DeployFastapi() {
       </PageHead>
 
       <div className="wrap guide-intro">
-        <Answer>
+        <Answer label="">
           <p>
             Put Tiffin on an Ubuntu server, or on your Mac with <code>tiffin try</code>. In your FastAPI folder run{" "}
             <code>tiffin init</code>, <code>tiffin plan</code>, <code>tiffin apply</code> and <code>tiffin deploy</code>.
@@ -309,7 +308,7 @@ export default function DeployFastapi() {
               <OwnDomain project="notes" app="api" />
             </Step>
 
-            <Step id="faq" title="Questions">
+            <Step id="faq" title="Questions about deploying FastAPI">
               <Faq items={FAQ} />
             </Step>
           </article>

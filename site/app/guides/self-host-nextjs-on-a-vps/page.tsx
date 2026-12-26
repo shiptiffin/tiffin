@@ -42,7 +42,7 @@ const STEPS: [string, string][] = [
   ["postgres", "5. Use the database"],
   ["domain", "6. Use your own domain"],
   ["mac", "Start on your Mac, move later"],
-  ["faq", "Questions"],
+  ["faq", "Questions about self-hosting Next.js"],
 ];
 
 const DO_PRICE = "https://www.digitalocean.com/pricing/droplets";
@@ -126,7 +126,6 @@ export default function SelfHostNextOnVps() {
     <>
       <GuideLd guide={GUIDE} />
       <PageHead
-        kicker="Guide"
         title="Self-host Next.js on any VPS"
         crumbs={[
           ["Guides", "/guides"],
@@ -142,7 +141,7 @@ export default function SelfHostNextOnVps() {
       </PageHead>
 
       <div className="wrap guide-intro">
-        <Answer>
+        <Answer label="">
           <p>
             Create an Ubuntu 26.04 or 24.04 server with a public IPv4 address and ports 80 and 443 open. Put Tiffin on
             it with one command: <code>tiffin go-live</code> for a managed box at $19 a month, or{" "}
@@ -402,7 +401,7 @@ export default function SelfHostNextOnVps() {
               <MoveFromMac project="hello" />
             </Step>
 
-            <Step id="faq" title="Questions">
+            <Step id="faq" title="Questions about self-hosting Next.js">
               <Faq items={FAQ} />
             </Step>
           </article>

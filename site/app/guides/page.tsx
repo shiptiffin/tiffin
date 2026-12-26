@@ -17,7 +17,7 @@ export const metadata = pageMeta({
 export default function Guides() {
   return (
     <>
-      <PageHead kicker="Guides" title="Guides" crumbs={[["Guides", "/guides"]]} updated={guidesUpdated}>
+      <PageHead title="Guides" crumbs={[["Guides", "/guides"]]} updated={guidesUpdated}>
         <p>
           Deploy your framework to a server at the provider you choose, size that server from measurements, or move an app
           over from Vercel. For every option and limit, see the{" "}

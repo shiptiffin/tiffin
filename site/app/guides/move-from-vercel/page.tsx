@@ -42,7 +42,6 @@ export default function MoveFromVercel() {
     <>
       <GuideLd guide={MIGRATION_GUIDE} />
       <PageHead
-        kicker="Guide"
         title="Moving your apps off Vercel"
         crumbs={[
           ["Guides", "/guides"],
@@ -58,7 +57,7 @@ export default function MoveFromVercel() {
       </PageHead>
 
       <div className="wrap guide-intro">
-        <Answer>
+        <Answer label="">
           <p>
             Most Next.js apps move from Vercel to a Tiffin box with no code changes. The box reads{" "}
             <code>vercel.json</code> at every deploy (build commands, crons, headers, redirects), installs monorepos the

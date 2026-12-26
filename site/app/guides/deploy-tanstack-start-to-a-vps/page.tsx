@@ -31,7 +31,7 @@ const STEPS: [string, string][] = [
   ["start", "5. How the box runs it"],
   ["postgres", "6. Use the database"],
   ["domain", "7. Use your own domain"],
-  ["faq", "Questions"],
+  ["faq", "Questions about deploying TanStack Start"],
 ];
 
 const VITE = `// vite.config.ts
@@ -116,7 +116,6 @@ export default function DeployTanstackStart() {
     <>
       <GuideLd guide={GUIDE} />
       <PageHead
-        kicker="Guide"
         title="Deploy a TanStack Start app to your own VPS"
         crumbs={[
           ["Guides", "/guides"],
@@ -131,7 +130,7 @@ export default function DeployTanstackStart() {
       </PageHead>
 
       <div className="wrap guide-intro">
-        <Answer>
+        <Answer label="">
           <p>
             Add Nitro to your <code>vite.config</code>, so <code>vite build</code> writes a server to{" "}
             <code>.output/server/index.mjs</code>. Put Tiffin on an Ubuntu server, or on your Mac with{" "}
@@ -258,7 +257,7 @@ export default function DeployTanstackStart() {
               <OwnDomain project="start-notes" app="web" />
             </Step>
 
-            <Step id="faq" title="Questions">
+            <Step id="faq" title="Questions about deploying TanStack Start">
               <Faq items={FAQ} />
             </Step>
           </article>

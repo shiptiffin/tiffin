@@ -32,7 +32,7 @@ const STEPS: [string, string][] = [
   ["postgres", "6. Use the database"],
   ["domain", "7. Use your own domain"],
   ["limits", "What does not work yet"],
-  ["faq", "Questions"],
+  ["faq", "Questions about deploying Nuxt"],
 ];
 
 const CONFIG = `import { defineConfig } from "@shiptiffin/sdk";
@@ -99,7 +99,6 @@ export default function DeployNuxt() {
     <>
       <GuideLd guide={GUIDE} />
       <PageHead
-        kicker="Guide"
         title="Deploy a Nuxt app to your own VPS"
         crumbs={[
           ["Guides", "/guides"],
@@ -114,7 +113,7 @@ export default function DeployNuxt() {
       </PageHead>
 
       <div className="wrap guide-intro">
-        <Answer>
+        <Answer label="">
           <p>
             Put Tiffin on an Ubuntu server, or on your Mac with <code>tiffin try</code>. In your Nuxt folder run{" "}
             <code>tiffin init</code>, <code>tiffin plan</code>, <code>tiffin apply</code> and <code>tiffin deploy</code>.
@@ -275,7 +274,7 @@ export default function DeployNuxt() {
               </p>
             </Step>
 
-            <Step id="faq" title="Questions">
+            <Step id="faq" title="Questions about deploying Nuxt">
               <Faq items={FAQ} />
             </Step>
           </article>

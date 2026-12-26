@@ -31,7 +31,7 @@ const STEPS: [string, string][] = [
   ["ssr", "4. Add server rendering"],
   ["integration", "5. The @shiptiffin/astro integration"],
   ["domain", "6. Use your own domain"],
-  ["faq", "Questions"],
+  ["faq", "Questions about self-hosting Astro"],
 ];
 
 const CONFIG = `import { defineConfig } from "@shiptiffin/sdk";
@@ -105,7 +105,6 @@ export default function SelfHostAstro() {
     <>
       <GuideLd guide={GUIDE} />
       <PageHead
-        kicker="Guide"
         title="Self-host an Astro site on your own VPS"
         crumbs={[
           ["Guides", "/guides"],
@@ -120,7 +119,7 @@ export default function SelfHostAstro() {
       </PageHead>
 
       <div className="wrap guide-intro">
-        <Answer>
+        <Answer label="">
           <p>
             Put Tiffin on an Ubuntu server, or on your Mac with <code>tiffin try</code>. In your Astro folder run{" "}
             <code>tiffin init</code>, <code>tiffin plan</code>, <code>tiffin apply</code> and <code>tiffin deploy</code>.
@@ -301,7 +300,7 @@ export default function SelfHostAstro() {
               </p>
             </Step>
 
-            <Step id="faq" title="Questions">
+            <Step id="faq" title="Questions about self-hosting Astro">
               <Faq items={FAQ} />
             </Step>
           </article>

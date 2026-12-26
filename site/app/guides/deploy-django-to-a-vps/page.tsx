@@ -32,7 +32,7 @@ const STEPS: [string, string][] = [
   ["postgres", "5. The database and migrations"],
   ["domain", "6. Use your own domain"],
   ["limits", "What the box does not do for Django"],
-  ["faq", "Questions"],
+  ["faq", "Questions about deploying Django"],
 ];
 
 const CONFIG = `import { defineConfig } from "@shiptiffin/sdk";
@@ -122,7 +122,6 @@ export default function DeployDjango() {
     <>
       <GuideLd guide={GUIDE} />
       <PageHead
-        kicker="Guide"
         title="Deploy a Django app to your own VPS"
         crumbs={[
           ["Guides", "/guides"],
@@ -138,7 +137,7 @@ export default function DeployDjango() {
       </PageHead>
 
       <div className="wrap guide-intro">
-        <Answer>
+        <Answer label="">
           <p>
             Put Tiffin on an Ubuntu server, or on your Mac with <code>tiffin try</code>. In your Django folder run{" "}
             <code>tiffin init --framework python</code>, set <code>command</code> to Gunicorn on{" "}
@@ -321,7 +320,7 @@ export default function DeployDjango() {
               </p>
             </Step>
 
-            <Step id="faq" title="Questions">
+            <Step id="faq" title="Questions about deploying Django">
               <Faq items={FAQ} />
             </Step>
           </article>
