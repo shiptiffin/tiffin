@@ -3,5 +3,5 @@
   "private": true,
   "type": "module",
   "scripts": { "start": "bun index.ts" },
-  "dependencies": { "@upstash/ratelimit": "2.2.3", "@upstash/redis": "1.41.1" }
+  "dependencies": { "@upstash/ratelimit": "2.2.4", "@upstash/redis": "1.41.1" }
 }
