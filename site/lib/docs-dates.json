@@ -24,16 +24,16 @@
     "updated": "2026-12-12"
   },
   "limits": {
-    "sha": "1dfc98c0992a3f5e",
-    "updated": "2026-12-24"
+    "sha": "bf4e69a60dee2580",
+    "updated": "2026-12-27"
   },
   "security": {
     "sha": "1d7dabe3ea26eb3c",
     "updated": "2026-12-12"
   },
   "apps": {
-    "sha": "042a551cdb50d667",
-    "updated": "2026-12-24"
+    "sha": "d6fae76215600840",
+    "updated": "2026-12-27"
   },
   "data": {
     "sha": "422c553929da7c38",
@@ -84,8 +84,8 @@
     "updated": "2026-12-24"
   },
   "protection": {
-    "sha": "2aea4db4b540e2fe",
-    "updated": "2026-12-12"
+    "sha": "10390478c65fa0e2",
+    "updated": "2026-12-27"
   },
   "moving": {
     "sha": "0ff52d0026ca60cb",

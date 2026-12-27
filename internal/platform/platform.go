@@ -347,6 +347,8 @@ type EdgeController interface {
 	Busy(names []string) (int64, error)
 	// Activity is when each app environment last had a request.
 	Activity() (map[string]time.Time, error)
+	// Crowds is what each app's limit on requests at once saw.
+	Crowds() ([]switchboard.Crowd, error)
 }
 
 // Platform is what modules get to work with on the box.

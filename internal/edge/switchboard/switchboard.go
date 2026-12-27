@@ -73,6 +73,9 @@ type Env struct {
 	Assets string `json:"assets,omitempty"`
 	// Timeout is how long one request may take (the app's timeoutSeconds).
 	Timeout time.Duration `json:"timeout"`
+	// Concurrency is how many page requests one instance works on at once
+	// (the app's concurrency); 0 is DefaultConcurrency. See crowd.go.
+	Concurrency int `json:"concurrency,omitempty"`
 	// Cgroup is the cgroup directory whose processes may answer the
 	// instances' ports: the project's slice. Every connection to an
 	// instance is checked against it (internal/peer), so an app of another
@@ -104,6 +107,9 @@ type Table struct {
 	// Gone are deploy addresses whose version was cleaned up, each with
 	// the app's live address: they answer a small page that links to it.
 	Gone map[string]string `json:"gone,omitempty"`
+	// Busy is what happens to more requests at once than an app takes:
+	// ModeOff, ModeCount ("" too) or ModeOn.
+	Busy string `json:"busy,omitempty"`
 }
 
 // Control is what the switchboard needs the control plane for.
@@ -135,9 +141,9 @@ type Board struct {
 	mu       sync.RWMutex
 	t        Table
 	inflight map[string]*atomic.Int64 // instance name → requests in flight
-	rr       atomic.Uint64            // rotates ties between instances
-	proxy    *http.Transport
-	fresh    *http.Transport // no keep-alive (Instance.FreshConns)
+	crowdState
+	proxy *http.Transport
+	fresh *http.Transport // no keep-alive (Instance.FreshConns)
 
 	seenMu sync.Mutex
 	seen   map[string]time.Time // env → last request
@@ -159,7 +165,7 @@ func New(ctl Control, log *slog.Logger) *Board {
 		log = slog.Default()
 	}
 	b := &Board{ctl: ctl, log: log, inflight: map[string]*atomic.Int64{}, seen: map[string]time.Time{}, metas: map[string]releaseMeta{},
-		streams: map[io.Closer]struct{}{}}
+		streams: map[io.Closer]struct{}{}, crowdState: crowdState{crowds: map[string]*crowd{}, lineWait: lineWait}}
 	// Each request names its app's cgroup (serveApp); the dialer checks
 	// every new connection against it.
 	d := &peer.Dialer{Dialer: net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}}
@@ -176,7 +182,7 @@ func New(ctl Control, log *slog.Logger) *Board {
 	return b
 }
 
-// Set switches to a new table. Selection and counting (acquire) happen
+// Set switches to a new table. Selection and counting (admit) happen
 // under the same lock, so once Set returns no new request lands on an
 // instance the table no longer has. Counters of instances still busy are
 // kept until they drain.
@@ -223,6 +229,7 @@ func (b *Board) Set(t Table) {
 			delete(b.inflight, name)
 		}
 	}
+	b.tableChanged()
 	b.mu.Unlock()
 	b.seenMu.Lock()
 	for k := range b.seen {
@@ -299,30 +306,6 @@ func (b *Board) lookup(host, p string) (env, prefix string, ok bool) {
 	return "", "", false
 }
 
-// acquire counts a request in on the least busy instance of an
-// environment, and returns the environment as the table had it then.
-func (b *Board) acquire(key string) (*Env, Instance, func(), bool) {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	st := b.t.Envs[key]
-	if st == nil || st.Stopped || st.Sleeping || len(st.Instances) == 0 {
-		return nil, Instance{}, nil, false
-	}
-	best, bestN := -1, int64(0)
-	start := int(b.rr.Add(1) % uint64(len(st.Instances)))
-	for i := range st.Instances {
-		j := (start + i) % len(st.Instances)
-		n := b.inflight[st.Instances[j].Name].Load()
-		if best < 0 || n < bestN {
-			best, bestN = j, n
-		}
-	}
-	in := st.Instances[best]
-	cnt := b.inflight[in.Name]
-	cnt.Add(1)
-	return st, in, func() { cnt.Add(-1) }, true
-}
-
 // ServeHTTP is the switchboard's front door: it finds the app environment a
 // request belongs to (by host and path, as the edge routed it), wakes it if
 // it sleeps, and proxies to the least busy instance. Only requests that
@@ -371,7 +354,13 @@ func (b *Board) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if st != nil && !st.Stopped && (st.Sleeping || (st.Preview != "" && len(st.Instances) == 0)) {
+		started, ok := b.startWaking(key, isWork(req.URL.Path, prefix))
+		if !ok {
+			serveBusy(w, req, host)
+			return
+		}
 		woke, err := b.ctl.Wake(req.Context(), key)
+		started()
 		if err != nil {
 			w.Header().Set("Retry-After", "5")
 			w.Header().Set(boxError, "cannot-start")
@@ -380,14 +369,14 @@ func (b *Board) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		if woke {
 			fb := &firstByte{ResponseWriter: w}
-			b.serveApp(fb, req, key)
+			b.serveApp(fb, req, key, prefix, host)
 			if !fb.at.IsZero() {
 				b.ctl.WokeFirstByte(key, math.Round(fb.at.Sub(began).Seconds()*1000)/1000)
 			}
 			return
 		}
 	}
-	b.serveApp(w, req, key)
+	b.serveApp(w, req, key, prefix, host)
 }
 
 // serveGone answers a deploy address whose version was cleaned up.
@@ -433,14 +422,22 @@ var errTooLong = errors.New("the request reached its time limit")
 // serveApp proxies one request to an instance of the app environment. A
 // request that reaches the app's time limit is answered 504, or cut if the
 // response has begun (the client sees the stream end early).
-func (b *Board) serveApp(w http.ResponseWriter, req *http.Request, key string) {
-	st, in, done, ok := b.acquire(key)
-	if !ok {
+func (b *Board) serveApp(w http.ResponseWriter, req *http.Request, key, prefix, host string) {
+	place := b.admit(req.Context(), key, isWork(req.URL.Path, prefix))
+	switch place.verdict {
+	case tooBusy:
+		serveBusy(w, req, host)
+		return
+	case visitorLeft:
+		w.WriteHeader(statusVisitorLeft)
+		return
+	case noInstances:
 		w.Header().Set(boxError, "no-instances")
 		http.Error(w, "this app has no running instances right now", http.StatusServiceUnavailable)
 		return
 	}
-	defer done()
+	st, in := place.st, place.in
+	defer place.done()
 	b.touch(key)
 	defer b.touch(key) // a long request keeps it awake until it ends
 	var limit time.Duration
@@ -486,6 +483,9 @@ func (b *Board) serveApp(w http.ResponseWriter, req *http.Request, key string) {
 
 		FlushInterval: -1,
 		ModifyResponse: func(res *http.Response) error {
+			if worksNoMore(res) {
+				place.leave()
+			}
 			if res.StatusCode == http.StatusSwitchingProtocols {
 				if c, ok := res.Body.(io.ReadWriteCloser); ok {
 					res.Body = b.stream(c)

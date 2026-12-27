@@ -251,6 +251,7 @@ func (c *Client) sendLocked(ctx context.Context, r *rendered) error {
 		if cur != nil {
 			t.AppsDomain, t.Aliases = cur.cfg.appsDomain(), cur.cfg.Aliases
 		}
+		t.Busy = busyMode()
 		snap.Table = &t
 	}
 	if snap.Caddy == nil && snap.Table == nil {
@@ -363,6 +364,13 @@ func (c *Client) Activity() (map[string]time.Time, error) {
 	var m map[string]time.Time
 	err := c.get(context.Background(), c.hc, "/v1/activity", &m)
 	return m, err
+}
+
+// Crowds is what each app's limit on requests at once saw since the edge started.
+func (c *Client) Crowds() ([]switchboard.Crowd, error) {
+	var out []switchboard.Crowd
+	err := c.get(context.Background(), c.hc, "/v1/crowds", &out)
+	return out, err
 }
 
 // certStatus asks the edge for a host's certificate.

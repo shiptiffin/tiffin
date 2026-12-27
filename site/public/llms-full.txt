@@ -1831,6 +1831,7 @@ including memory use, build times and when to give an app its own box.
 | SQL console results (`tiffin sql`, the data browser) | values cut at 100,000 characters; at most 32 MiB of rows per request (more are counted, not returned); a single row over 64 MiB fails | `limit`, or select fewer columns |
 | Image transforms (`files.<domain>?w=`) | 3840 px wide and 40 megapixels out, 50 MiB in, 2 GiB of memory, 30 s; half the CPUs (at least 2) at once, a project half of those; a failed transform answers 422 for 10 minutes without running again (a new version of the file is tried at once) | |
 | Request time | 15 minutes, up to 24 hours | `timeoutSeconds` |
+| Page requests at once | 20 for each copy of an app, and 20 more wait up to a second; files don't count, so a crowd that asks only for files an app serves itself is not held back. Only counted until the box holds it (`busy`, see [Protection](https://shiptiffin.com/docs/protection.md#when-a-crowd-arrives)) | `concurrency` |
 | Queue job attempt | 60 s without a response or heartbeat (5 to 3600); heartbeats extend it up to 24 hours | `leaseSeconds` |
 | Cron call | 60 s (5 to 3600) | `timeoutSeconds` on the cron |
 | Calls to web addresses (`url` crons and queues) | 600 a minute per project | `TIFFIN_QUEUE_URL_RATE` on the box |
@@ -3008,6 +3009,7 @@ apps: {
     packages: ["ffmpeg", "chromium"],             // Debian packages in the app's image
     disk: { data: "5GB", ".renders": "20GB" },    // folders kept across deploys, with sizes
     timeoutSeconds: 3600,                         // one request may take an hour (default 15 min)
+    concurrency: 40,                              // page requests one copy works on at once (default 20)
   },
 }
 ```
@@ -3064,6 +3066,11 @@ apps: {
   Lift them in the app: `export default { port, fetch, idleTimeout: 0,
   maxRequestBodySize: 4 * 1024 ** 3 }` (or `server.timeout(req, 0)` for one route).
   Next.js has neither.
+- **Requests at once:** one copy of an app works on up to `concurrency` page requests at
+  once, 20 by default. When a crowd arrives, 20 more wait in line for up to a second and
+  the rest get a busy page, so the app stays up. Raise it (up to 1000) for an app that
+  mostly waits on other services, such as an AI model; lower it for one whose pages are
+  heavy. See [When a crowd arrives](https://shiptiffin.com/docs/protection.md#when-a-crowd-arrives).
 - **Uploads:** no size limit on request bodies; they stream to the app as they arrive.
   With the WAF on (see [Protection](https://shiptiffin.com/docs/protection.md)), it inspects the first 12.5 MB of a body and passes
   the rest through, and its rules refuse some content types (a raw
@@ -7709,6 +7716,36 @@ On by default:
   for as long as it likes within it.
 - **Firewall:** only SSH and the edge ports are open (plus UDP 443 for HTTP/3 on a
   server); everything else the box runs is private.
+
+## When a crowd arrives
+
+Per-address limits don't see a crowd that comes from thousands of addresses, whether bots
+or a link that got popular. An app that takes on every request then runs out of memory and
+goes down for everyone. So each copy of an app works on up to 20 page requests at once
+(`concurrency` in `tiffin.config.ts`, 1-1000). 20 more wait in line, first come first
+served, for up to a second. The rest get a busy page at once (`503` with `Retry-After`),
+which the app never sees and which asks people to try again in a few seconds. Someone who
+sent a form is told that it didn't go through. Programs get JSON with `"code": "busy"`.
+
+- **What counts:** pages, API calls and form posts, until the app has finished them.
+- **What doesn't:** files, by their name (`/logo.png`), image resizing routes such as
+  `/_next/image`, and live connections (WebSockets, server-sent events) and downloads
+  once they have begun. Cron calls, queue jobs and [webhooks the box receives](https://shiptiffin.com/docs/hooks.md)
+  reach the app another way and never wait.
+- **An app that calls its own public address** while it answers a request takes two
+  places. Call the code itself instead.
+
+A new box only counts: nothing is held back, and `tiffin protect crowds` shows for each app
+the most requests it had at once, and how many would have waited or got the busy page.
+Turn the limit on, or off again, for the whole box with `PUT /v1/protect`. It takes effect
+at once, with no deploy.
+
+```json
+{"busy":"on"}
+```
+
+`on` holds the limit, `count` only counts and `off` does neither. While visitors are being
+turned away, the app has one open [issue](https://shiptiffin.com/docs/observe.md#errors) with a count.
 
 ## When traffic rises
 

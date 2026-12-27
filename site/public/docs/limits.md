@@ -500,6 +500,7 @@ including memory use, build times and when to give an app its own box.
 | SQL console results (`tiffin sql`, the data browser) | values cut at 100,000 characters; at most 32 MiB of rows per request (more are counted, not returned); a single row over 64 MiB fails | `limit`, or select fewer columns |
 | Image transforms (`files.<domain>?w=`) | 3840 px wide and 40 megapixels out, 50 MiB in, 2 GiB of memory, 30 s; half the CPUs (at least 2) at once, a project half of those; a failed transform answers 422 for 10 minutes without running again (a new version of the file is tried at once) | |
 | Request time | 15 minutes, up to 24 hours | `timeoutSeconds` |
+| Page requests at once | 20 for each copy of an app, and 20 more wait up to a second; files don't count, so a crowd that asks only for files an app serves itself is not held back. Only counted until the box holds it (`busy`, see [Protection](https://shiptiffin.com/docs/protection.md#when-a-crowd-arrives)) | `concurrency` |
 | Queue job attempt | 60 s without a response or heartbeat (5 to 3600); heartbeats extend it up to 24 hours | `leaseSeconds` |
 | Cron call | 60 s (5 to 3600) | `timeoutSeconds` on the cron |
 | Calls to web addresses (`url` crons and queues) | 600 a minute per project | `TIFFIN_QUEUE_URL_RATE` on the box |

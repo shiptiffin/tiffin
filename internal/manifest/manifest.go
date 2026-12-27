@@ -248,6 +248,10 @@ type App struct {
 	// seconds, 1-86400 (24 hours). Default 0: 900 (15 minutes). Past it the
 	// box answers 504, or cuts a response it is streaming.
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// Concurrency is the most page requests one running copy of the app
+	// works on at once; a few more wait in line and the rest get a busy page
+	// (see internal/edge/switchboard/crowd.go). 0 is the default, 20.
+	Concurrency int `json:"concurrency,omitempty"`
 	// Env holds app-specific plain environment variables (merged over Manifest.Env).
 	Env map[string]string `json:"env,omitempty"`
 	// Git connects the app to a GitHub repository (through the box's GitHub

@@ -28,6 +28,36 @@ On by default:
 - **Firewall:** only SSH and the edge ports are open (plus UDP 443 for HTTP/3 on a
   server); everything else the box runs is private.
 
+## When a crowd arrives
+
+Per-address limits don't see a crowd that comes from thousands of addresses, whether bots
+or a link that got popular. An app that takes on every request then runs out of memory and
+goes down for everyone. So each copy of an app works on up to 20 page requests at once
+(`concurrency` in `tiffin.config.ts`, 1-1000). 20 more wait in line, first come first
+served, for up to a second. The rest get a busy page at once (`503` with `Retry-After`),
+which the app never sees and which asks people to try again in a few seconds. Someone who
+sent a form is told that it didn't go through. Programs get JSON with `"code": "busy"`.
+
+- **What counts:** pages, API calls and form posts, until the app has finished them.
+- **What doesn't:** files, by their name (`/logo.png`), image resizing routes such as
+  `/_next/image`, and live connections (WebSockets, server-sent events) and downloads
+  once they have begun. Cron calls, queue jobs and [webhooks the box receives](hooks.md)
+  reach the app another way and never wait.
+- **An app that calls its own public address** while it answers a request takes two
+  places. Call the code itself instead.
+
+A new box only counts: nothing is held back, and `tiffin protect crowds` shows for each app
+the most requests it had at once, and how many would have waited or got the busy page.
+Turn the limit on, or off again, for the whole box with `PUT /v1/protect`. It takes effect
+at once, with no deploy.
+
+```json
+{"busy":"on"}
+```
+
+`on` holds the limit, `count` only counts and `off` does neither. While visitors are being
+turned away, the app has one open [issue](observe.md#errors) with a count.
+
 ## When traffic rises
 
 Use **Protection › Recent app traffic** or `GET /v1/protect/traffic` to see the ten
