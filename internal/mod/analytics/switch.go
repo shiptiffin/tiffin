@@ -114,6 +114,7 @@ func (m *Module) open(ctx context.Context, root string, db *platdb.DB) (st Store
 		}
 	case <-time.After(postgresWait):
 		if !done && !fresh {
+			//lint:ignore ST1005 Postgres is a name
 			err = errors.New("Postgres did not start")
 		}
 	}

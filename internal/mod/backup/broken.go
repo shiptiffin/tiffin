@@ -28,6 +28,7 @@ const brokenKeep = 7 * 24 * time.Hour
 
 const brokenMark = ".broken-"
 
+//lint:ignore ST1005 Postgres is a name
 var errOnlyPostgres = errors.New("Postgres is not answering, so no safety backup can be taken: restore Postgres alone first (`--targets postgres`), and the rest once it is back")
 
 // checkDown refuses targets that need a safety backup while there can be none.

@@ -74,11 +74,11 @@ func nextEventIDs(n int) int64 {
 
 // columns collects a batch's values by column, for unnest.
 type columns struct {
-	id, visit, visitor                                          []int64
-	at                                                          []time.Time
-	kind, name, host, path, source, refHost, uSource, uMedium   []string
-	uCampaign, props, sentBy, app, cookie, country, browser, os []string
-	device                                                      []string
+	id, visit, visitor                                        []int64
+	at                                                        []time.Time
+	kind, name, host, path, source, refHost, uSource, uMedium []string
+	uCampaign, props, sentBy, app, country, browser, os       []string
+	device                                                    []string
 }
 
 func (s *pgStore) Insert(ctx context.Context, evs []Event) error {

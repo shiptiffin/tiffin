@@ -40,6 +40,8 @@ func Subscribe(name string, fn func(context.Context, Event) error) {
 }
 
 // Skip: the event is not for this consumer.
+//
+//lint:ignore ST1012 it is an answer, not a failure
 var Skip = errors.New("not for this consumer")
 
 type giveUp struct{ error }
