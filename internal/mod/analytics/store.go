@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,9 +19,9 @@ import (
 	_ "github.com/ncruces/go-sqlite3/driver"
 )
 
-// Store is where events and rollups live. The SQLite implementation below
-// is what boxes use today; the interface is small so a Postgres
-// implementation (partitioned events, COPY ingest) can replace it.
+// Store is where events and rollups live. The SQLite implementation below is
+// what boxes use today; pgStore is its successor in the platform database,
+// checked against it (rehearsal.go) before it takes over.
 type Store interface {
 	Insert(ctx context.Context, evs []Event) error
 	Rollup(ctx context.Context, project, app, day string) error
@@ -34,6 +35,14 @@ type Store interface {
 	CustomEvents(ctx context.Context, q Query, limit int) ([]EventSummary, error)
 	Next(ctx context.Context, q Query, view *NextView, now time.Time) error
 	Funnel(ctx context.Context, q Query, names []string) ([]FunnelStep, error)
+	EachVisit(ctx context.Context, q Query, goal string, fn func(*Visit)) error
+	// People are the visits of everyone who has the first-visit cookie, and
+	// Named the visits that sent one of the events match picks.
+	People(ctx context.Context, project string) ([]PersonVisit, error)
+	Named(ctx context.Context, project string, match func(string) bool) (map[int64]bool, error)
+	// ForgetPeople unlinks a project's visits from people: one person's, or
+	// with an empty id everyone's from before a time (zero: all).
+	ForgetPeople(ctx context.Context, project, id string, before time.Time) error
 	Recent(ctx context.Context, since time.Time) ([]Event, error)
 	Apps(ctx context.Context, project string) ([]string, error)
 	Purge(ctx context.Context, project string, before time.Time) (int64, error)
@@ -76,6 +85,29 @@ type Event struct {
 	Session   int64
 	Props     string // JSON object, custom events only
 	Src       string // edge | script | server
+	// Person is the first-visit cookie's id, on page views of visitors who
+	// have one: what makes a later visit the same person's.
+	Person string
+	// Given is what the visitor got in running experiments.
+	Given []Given
+	id    int64 // pgStore's
+}
+
+// Given is the version of one experiment's round a visitor was given.
+type Given struct {
+	Round   int64
+	Version string
+}
+
+// given reads the access log's "12:b,15:a".
+func given(s string) (out []Given) {
+	for _, p := range strings.Split(s, ",") {
+		r, v, ok := strings.Cut(p, ":")
+		if id, err := strconv.ParseInt(r, 10, 64); ok && err == nil && v != "" && len(out) < 20 {
+			out = append(out, Given{id, v})
+		}
+	}
+	return out
 }
 
 // Query selects events: one project, optionally one app, a time range and
@@ -105,6 +137,7 @@ type Filters struct {
 	Browser     string `json:"browser,omitempty"`
 	OS          string `json:"os,omitempty"`
 	Device      string `json:"device,omitempty"`
+	Version     string `json:"version,omitempty"` // of an experiment: price:b
 }
 
 // Any reports whether a filter is set.
@@ -175,7 +208,7 @@ var sqliteSchema = []string{
 		host TEXT NOT NULL, path TEXT NOT NULL, ref_source TEXT NOT NULL, ref_host TEXT NOT NULL,
 		utm_source TEXT NOT NULL, utm_medium TEXT NOT NULL, utm_campaign TEXT NOT NULL,
 		country TEXT NOT NULL, browser TEXT NOT NULL, os TEXT NOT NULL, device TEXT NOT NULL,
-		visitor INTEGER NOT NULL, session INTEGER NOT NULL, props TEXT NOT NULL, src TEXT NOT NULL)`,
+		visitor INTEGER NOT NULL, session INTEGER NOT NULL, props TEXT NOT NULL, src TEXT NOT NULL, person TEXT NOT NULL DEFAULT '')`,
 	`CREATE INDEX IF NOT EXISTS events_pa_ts ON events(project, app, ts)`,
 	`CREATE INDEX IF NOT EXISTS events_ts ON events(ts)`,
 	`CREATE TABLE IF NOT EXISTS daily (
@@ -213,6 +246,10 @@ func OpenSQLite(path string) (Store, error) {
 			return nil, fmt.Errorf("analytics db: %w", err)
 		}
 	}
+	if err := upgradeEvents(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("analytics db: %w", err)
+	}
 	if path != ":memory:" {
 		_ = os.Chmod(path, 0o600)
 	}
@@ -235,15 +272,15 @@ func (s *sqliteStore) Insert(ctx context.Context, evs []Event) error {
 	}
 	defer tx.Rollback()
 	st, err := tx.PrepareContext(ctx, `INSERT INTO events(ts, day, project, app, kind, name, host, path, ref_source, ref_host,
-		utm_source, utm_medium, utm_campaign, country, browser, os, device, visitor, session, props, src)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		utm_source, utm_medium, utm_campaign, country, browser, os, device, visitor, session, props, src, person)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 	for _, e := range evs {
 		if _, err := st.ExecContext(ctx, e.TS.UnixMilli(), dayOf(e.TS), e.Project, e.App, e.Kind, e.Name, e.Host, e.Path, e.RefSource, e.RefHost,
-			e.UTMSource, e.UTMMedium, e.UTMCamp, e.Country, e.Browser, e.OS, e.Device, e.Visitor, e.Session, e.Props, e.Src); err != nil {
+			e.UTMSource, e.UTMMedium, e.UTMCamp, e.Country, e.Browser, e.OS, e.Device, e.Visitor, e.Session, e.Props, e.Src, e.Person); err != nil {
 			return err
 		}
 	}
@@ -569,9 +606,9 @@ func (s *sqliteStore) CustomEvents(ctx context.Context, q Query, limit int) ([]E
 		if err != nil {
 			return nil, err
 		}
-		pr, err := s.db.QueryContext(ctx, `SELECT j.key, CAST(j.value AS TEXT), COUNT(*) FROM events, json_each(events.props) AS j
+		pr, err := s.db.QueryContext(ctx, `SELECT j.key, CASE WHEN j.type IN ('true', 'false') THEN j.type ELSE CAST(j.value AS TEXT) END, COUNT(*) FROM events, json_each(events.props) AS j
 			WHERE `+where+` AND kind = 'event' AND name = ? AND props != ''
-			GROUP BY 1, 2 ORDER BY 1, 3 DESC`, append(args, out[i].Name)...)
+			GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2`, append(args, out[i].Name)...)
 		if err != nil {
 			return nil, err
 		}
@@ -592,8 +629,8 @@ func (s *sqliteStore) CustomEvents(ctx context.Context, q Query, limit int) ([]E
 }
 
 func (s *sqliteStore) Recent(ctx context.Context, since time.Time) ([]Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT ts, project, app, kind, name, path, ref_source, country, visitor, session
-		FROM events WHERE ts >= ? ORDER BY ts`, since.UnixMilli())
+	rows, err := s.db.QueryContext(ctx, `SELECT ts, project, app, kind, name, path, ref_source, ref_host, utm_source, utm_medium, utm_campaign, country, visitor, session
+		FROM events WHERE ts >= ? AND kind != 'auto' ORDER BY ts, id`, since.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -602,7 +639,7 @@ func (s *sqliteStore) Recent(ctx context.Context, since time.Time) ([]Event, err
 	for rows.Next() {
 		var e Event
 		var ts int64
-		if err := rows.Scan(&ts, &e.Project, &e.App, &e.Kind, &e.Name, &e.Path, &e.RefSource, &e.Country, &e.Visitor, &e.Session); err != nil {
+		if err := rows.Scan(&ts, &e.Project, &e.App, &e.Kind, &e.Name, &e.Path, &e.RefSource, &e.RefHost, &e.UTMSource, &e.UTMMedium, &e.UTMCamp, &e.Country, &e.Visitor, &e.Session); err != nil {
 			return nil, err
 		}
 		e.TS = time.UnixMilli(ts).UTC()

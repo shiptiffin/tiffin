@@ -63,6 +63,12 @@ type Config struct {
 	// FirstVisit is which hosts set the first-visit cookie. Nil: the one
 	// registered with SetFirstVisitSource, if any.
 	FirstVisit *FirstVisit
+	// PageScripts are the scripts the edge adds to each host's pages. Nil:
+	// the ones registered with SetPageScriptsSource.
+	PageScripts map[string][]string
+	// Experiments are the ones each host's pages take part in. Nil: the ones
+	// registered with SetExperimentsSource.
+	Experiments map[string][]Experiment
 
 	paths []Route // routes without a host (see Route.Host), split out by normalized
 }
@@ -606,6 +612,9 @@ func routeFor(c Config, r Route, portSuffix string) obj {
 	if mode := c.FirstVisit.mode(c.hostsFor(r.Host)); r.Host != "" && mode != "" && r.RedirectTo == "" && r.Body == "" {
 		handle = append(handle, obj{"handler": "tiffin_first_visit", "mode": mode, "geo": c.FirstVisit.GeoPath})
 	}
+	if e := c.experiments(r); len(e) > 0 { // after the first-visit cookie, which says who is asking
+		handle = append(handle, obj{"handler": "tiffin_experiments", "experiments": e})
+	}
 	if r.Gate && r.RedirectTo == "" {
 		if c.Gate == nil {
 			// Never open: without the secret nobody could sign in anyway.
@@ -660,6 +669,9 @@ func routeFor(c Config, r Route, portSuffix string) obj {
 		handle = append(handle, r.Rules.headerHandlers()...)
 		handle = append(handle, r.Rules.redirectHandlers(false, "")...)
 		handle = append(handle, proxyMany(r.upstreams()))
+	}
+	if s := c.pageScripts(r); len(s) > 0 {
+		handle = append([]obj{{"handler": "tiffin_page_scripts", "scripts": s}}, handle...)
 	}
 	if r.RedirectTo == "" && !r.NoCompress {
 		handle = append([]obj{compress()}, handle...)

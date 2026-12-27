@@ -5,7 +5,7 @@ import { Readout } from "@/components/charts/time-series";
 import { cn } from "@/lib/cn";
 
 /**
- * The Observability page's charts: the dashboard's TimeSeries look (ink
+ * The Monitoring pages's charts: the dashboard's TimeSeries look (ink
  * hairlines on paper, gridlines on the axis's own ticks, a readout card) plus
  * what a page of charts needs: one crosshair shared by every chart in a
  * <Crosshair> (hover one, read the same moment on all), bands stacked by

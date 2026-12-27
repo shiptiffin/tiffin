@@ -55,6 +55,10 @@ type Config struct {
 	// PublicURL is the box's public base (webhook URLs), e.g. https://dashboard.tiffin.localhost.
 	PublicURL string
 	Log       *slog.Logger
+	// GaveUp is told about a job no attempt will be made for again, and
+	// Recovered about a cron that ran. Nil: nobody.
+	GaveUp    func(ctx context.Context, project, app, name, where, reason string)
+	Recovered func(ctx context.Context, project, app, name string)
 	// Workers is River's delivery pool size (default 200).
 	Workers int
 	// ProjectConcurrency caps one project's deliveries in flight, across

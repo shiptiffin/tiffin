@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -38,7 +39,7 @@ func filterFixture(t *testing.T) (*Module, *platform.Platform, string, time.Time
 	p := &platform.Platform{DB: db, Tokens: tm, Engine: change.NewEngine(db), Home: root, DataRoot: root, Domain: "box.test",
 		PublicURL: "https://dashboard.box.test:8443", Log: slog.Default()}
 	applyManifest(t, db, `{"project":"shop","apps":{"web":{"routes":["shop"]}},"services":{"analytics":{}}}`)
-	st, err := OpenSQLite(filepath.Join(root, "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(root, "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,15 +256,14 @@ func TestPrivacyGuards(t *testing.T) {
 		t.Fatalf("pages %+v", pages)
 	}
 	// Salts of days without traffic go too.
-	if _, err := m.store.Salt(ctx, "2026-01-01"); err != nil {
+	old, err := m.store.Salt(ctx, "2026-01-01")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := m.store.ForgetSalts(ctx, time.Now().Add(-48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	var n int
-	_ = m.store.(*sqliteStore).db.QueryRow(`SELECT COUNT(*) FROM salts WHERE day = '2026-01-01'`).Scan(&n)
-	if n != 0 {
+	if again, _ := m.store.Salt(ctx, "2026-01-01"); bytes.Equal(old, again) {
 		t.Fatal("an old salt survived")
 	}
 }

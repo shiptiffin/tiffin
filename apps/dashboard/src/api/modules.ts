@@ -107,6 +107,18 @@ export type AnalyticsVitals = S["AnalyticsVitalsView"];
 export type AnalyticsPrivacy = S["AnalyticsPrivacyView"];
 export type StripeStatus = S["AnalyticsStripeStatus"];
 export type StripeProducts = S["AnalyticsStripeProducts"];
+export type AnalyticsPaths = S["AnalyticsPaths"];
+export type Visit = S["AnalyticsVisit"];
+export type VisitStep = S["AnalyticsStep"];
+export type BoxJourneys = S["AnalyticsRollup"];
+export type JourneysQuery = { period?: Period; outcome?: string; who?: string; source?: string; utmCampaign?: string; entry?: string; exit?: string; page?: string; version?: string };
+export type Desk = S["Desk"];
+export type Experiment = S["ExperimentsExperiment"];
+export type ExperimentRound = S["ExperimentsRound"];
+export type DeskChange = S["DeskChange"];
+export type DeskChat = S["DeskChat"];
+export type DeskTopic = S["DeskTopic"];
+export type DeskModel = S["DeskModelChoice"];
 export type RevenueReport = S["AnalyticsRevenueReport"];
 export type RevenueTotals = S["AnalyticsRevenueTotals"];
 export type RevenueCount = S["AnalyticsRevenueCount"];
@@ -353,6 +365,38 @@ export const mod2 = {
   next: (p: string, q: AnalyticsQuery, after: string, events?: string, signal?: AbortSignal) =>
     request<AnalyticsNext>("GET", `/v1/analytics/next${qs({ project: p, ...q, interval: undefined, page: undefined, after, events })}`, undefined, signal),
   funnel: (p: string, q: AnalyticsQuery, steps: string) => request<AnalyticsFunnel>("GET", `/v1/analytics/funnel${qs({ project: p, ...q, interval: undefined, steps })}`),
+  /** Where visits begin, move and end, and what they click. */
+  paths: (p: string, period: Period) => request<AnalyticsPaths>("GET", `/v1/analytics/paths${qs({ project: p, period })}`),
+  /** Single visits, step by step, latest first, a page at a time. */
+  journeys: (p: string, q: JourneysQuery, cursor?: string, signal?: AbortSignal) =>
+    request<S["AnalyticsJourneys"]>("GET", `/v1/analytics/journeys${qs({ project: p, ...q, limit: 30, cursor })}`, undefined, signal).then((r) => ({ items: r.visits ?? [], nextCursor: r.nextCursor, total: r.total })),
+  /** One visit; null once it is no longer kept. */
+  visit: (p: string, id: string) => request<S["AnalyticsJourneys"]>("GET", `/v1/analytics/journeys${qs({ project: p, visit: id })}`).then((r) => r.visits?.[0] ?? null),
+  personVisits: (p: string, person: string) => request<S["AnalyticsJourneys"]>("GET", `/v1/analytics/journeys${qs({ project: p, person, limit: 20 })}`),
+  /** What became of every project's visits. */
+  boxJourneys: (period: "24h" | "7d" | "30d") => request<BoxJourneys>("GET", `/v1/analytics/box/journeys${qs({ period })}`),
+  // experiments
+  experiments: (p: string) => request<S["Experiments-listResponse"]>("GET", `${P(p)}/experiments`).then((r) => r.experiments ?? []),
+  experiment: (p: string, key: string) => request<Experiment>("GET", `${P(p)}/experiments/${e(key)}`),
+  startExperiment: (p: string, key: string) => request<Experiment>("POST", `${P(p)}/experiments/${e(key)}/start`, {}),
+  stopExperiment: (p: string, key: string, why: string) => request<Experiment>("POST", `${P(p)}/experiments/${e(key)}/stop`, { why }),
+  finishExperiment: (p: string, key: string, lesson: string) => request<Experiment>("POST", `${P(p)}/experiments/${e(key)}/finish`, { lesson }),
+  deleteExperiment: (p: string, key: string) => request<unknown>("DELETE", `${P(p)}/experiments/${e(key)}`),
+  // front desk
+  desk: (p: string) => request<Desk>("GET", `${P(p)}/desk`),
+  setDesk: (p: string, c: DeskChange) => request<Desk>("PATCH", `${P(p)}/desk`, c),
+  deskModels: (p: string) => request<S["Desk-modelsResponse"]>("GET", `/v1/desk/models${qs({ project: p })}`).then((r) => r.models ?? []),
+  setDeskKey: (key: string) => request<unknown>("PUT", "/v1/desk/key", { key }),
+  deskLearn: (p: string) => request<S["DeskKnowledge"]>("POST", `${P(p)}/desk/learn`, {}),
+  deskTopics: (p: string) => request<S["Desk-topicsResponse"]>("GET", `/v1/desk/topics${qs({ project: p })}`).then((r) => r.topics ?? []),
+  deskStatus: () => request<S["DeskStatus"]>("GET", "/v1/desk"),
+  /** One page of conversations, the latest activity first, searched and filtered on the box. Without a project: every site's. */
+  deskChats: (o: { project?: string; search?: string; show?: string; kind?: string; cursor?: string }, signal?: AbortSignal) =>
+    request<S["PageDeskChat"]>("GET", `/v1/desk/chats${qs({ project: o.project, search: o.search || undefined, show: o.show, kind: o.kind, cursor: o.cursor, limit: 40 })}`, undefined, signal),
+  deskChat: (id: string) => request<DeskChat>("GET", `/v1/desk/chats/${e(id)}`),
+  setDeskChat: (id: string, waiting: boolean) => request<DeskChat>("PATCH", `/v1/desk/chats/${e(id)}`, { waiting }),
+  deleteDeskChat: (id: string) => request<unknown>("DELETE", `/v1/desk/chats/${e(id)}`),
+  deskReply: (id: string, text: string, subject: string) => request<DeskChat>("POST", `/v1/desk/chats/${e(id)}/replies`, { text, ...(subject ? { subject } : {}) }),
   vitals: (p: string, q: AnalyticsQuery) => request<AnalyticsVitals>("GET", `/v1/analytics/vitals${qs({ project: p, period: q.period, from: q.from, to: q.to, app: q.app, page: q.page, limit: 8 })}`),
   analyticsSetup: (p: string) => request<AnalyticsSetup>("GET", `/v1/analytics/setup${qs({ project: p })}`),
   /** The privacy policy text for the project's analytics settings, its version and a hash that changes with it. */
@@ -473,6 +517,10 @@ export const mq = {
   rules: queryOptions({ queryKey: ["rules"], queryFn: mod.rules }),
   monitor: queryOptions({ queryKey: ["monitor"], queryFn: mod.monitor, refetchInterval: 30_000 }),
   // Polled by the shell for the alarm state; stops when the box has no protection module.
+  experiments: (p: string) => queryOptions({ queryKey: ["experiments", p], queryFn: () => mod2.experiments(p), staleTime: 60_000 }),
+  experiment: (p: string, key: string) => queryOptions({ queryKey: ["experiments", p, key], queryFn: () => mod2.experiment(p, key), staleTime: 60_000 }),
+  /** Every Front Desk on the box: who is waiting for a reply (the sidebar's badge), and the sites to filter by. */
+  deskStatus: queryOptions({ queryKey: ["desk", "status"], queryFn: () => mod2.deskStatus(), staleTime: 60_000, retry: false, refetchInterval: (q) => (q.state.error ? false : 120_000) }),
   protect: queryOptions({ queryKey: ["protect"], queryFn: mod2.protect, retry: false, refetchInterval: (q) => (q.state.error ? false : 20_000) }),
   wfApprovals: (p: string) => queryOptions({ queryKey: ["wf-approvals", p], queryFn: () => mod2.wfApprovals(p), refetchInterval: 15_000 }),
   run: (p: string, id: string) => queryOptions({ queryKey: ["run", p, id], queryFn: () => mod2.run(p, id), refetchInterval: 5_000 }),

@@ -3,8 +3,11 @@
 // page load. Add data-initial when the page isn't served by the box.
 ;((w, d, loc, browser, history) => {
   const s = d.currentScript
-  if (!s) return
-  const endpoint = s.dataset.api || new URL(s.src).origin + '/e'
+  // The box adds this script to pages it serves; a page may have its own tag too.
+  if (!s || w.__tiffin) return
+  w.__tiffin = 1
+  const src = new URL(s.src)
+  const endpoint = s.dataset.api || src.origin + (src.pathname.startsWith('/_tiffin/') ? '/_tiffin/e' : '/e')
   let last = loc.pathname
   // Browsers driven by test and scraping tools are not visitors.
   const bot = browser.webdriver || w._phantom || w.callPhantom || w.__nightmare || w.Cypress ||

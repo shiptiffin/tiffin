@@ -299,8 +299,8 @@ replaces the earlier delete's saved data. Deleting the project removes everythin
 ## Backups
 
 A daily full backup and an incremental one every 6 hours of Postgres (pgBackRest),
-Valkey, files, email, analytics and the box's own state; the last 7 fulls are kept, with
-their incrementals. They stay on the box, and are copied off it when you set a destination
+Valkey, files, email and the box's own state; analytics, sales, front desk conversations
+and search history are in Postgres and so in its backups. The last 7 fulls are kept, with their incrementals. They stay on the box, and are copied off it when you set a destination
 (below). Postgres also archives its log of changes (WAL) continuously, so between backups
 it can go back to any moment, not just to a backup.
 
@@ -313,7 +313,9 @@ tiffin restore latest --time "2026-10-07 14:32"   # Postgres to that moment (UTC
 tiffin backups schedule --incremental-every-hours 1 --retain-full 14
 ```
 
-Restoring on a box with projects takes a safety backup first. The default targets
+Restoring on a box with projects takes a safety backup first. If Postgres won't start,
+none can be taken: the restore then keeps its data folder beside the new one for 7 days
+(and puts it back if the restore fails), and does Postgres alone. The default targets
 are `postgres` and `valkey`. A list passed to `--targets` replaces those defaults.
 Use `--targets files` for buckets, mail and app disk folders alone, or
 `--targets postgres,valkey,files` for all three. Point-in-time restore requires
@@ -399,7 +401,7 @@ What is copied, and how:
   than the rest of its set (it is taken when the copy runs), so only sets from the last 6
   hours are copied, and never the safety backup of a restore.
 - **Everything else** in the set (the Valkey snapshot, the platform state and box key, and
-  registered files: buckets, mail, analytics, issues, apps' disk folders) goes to
+  registered files: buckets, mail, issues, apps' disk folders) goes to
   `<prefix>/tiffin/` as compressed, encrypted chunks of up to 4 MiB, named by a keyed
   hash of their content. A chunk the bucket already has is not sent again, so a copy
   sends only what changed since the last one. Every file is read each time (a file's

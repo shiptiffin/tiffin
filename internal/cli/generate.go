@@ -100,6 +100,7 @@ var groupShort = map[string]string{
 	"errors":        "Errors reported by your apps",
 	"alerts":        "Alert rules and history",
 	"analytics":     "Visitors, pageviews and events",
+	"experiments":   "Try versions of something on visitors and see which does better",
 	"auth":          "Your apps' users, sessions and organizations",
 	"protect":       "Rate limits, bans, the bot challenge and under-attack mode",
 	"git":           "The box's git remote for push-to-deploy",
@@ -171,8 +172,23 @@ var trailingArg = map[string]string{"sql": "sql", "sql-write": "sql", "kv-get": 
 // examples replace a generated command's example where a sample reads
 // better than the bare command (a JSON body, say).
 var examples = map[string]string{
-	"analytics-next":   "  tiffin analytics next --project shop --app web --after page:/pricing --period 7d",
-	"analytics-funnel": "  tiffin analytics funnel --project shop --steps page:/,page:/pricing,Signup --period 7d",
+	"analytics-next":         "  tiffin analytics next --project shop --app web --after page:/pricing --period 7d",
+	"analytics-journeys":     "  tiffin analytics journeys --project shop --period 24h --outcome bounced",
+	"analytics-box-journeys": "  tiffin analytics box-journeys --period 7d",
+	"analytics-paths":        "  tiffin analytics paths --project shop --period 7d --device mobile",
+	"desk-set":               "  tiffin desk set shop --enabled --notes \"Refunds within 30 days.\"\n  tiffin desk set shop --hide /app/*,/checkout\n  tiffin desk set shop --set-model claude-sonnet-5-6",
+	"desk-models":            "  tiffin desk models --project shop",
+	"desk-ask":               "  tiffin desk ask shop --question \"How much does it cost?\"",
+	"desk-key":               "  tiffin desk key --key \"$ANTHROPIC_API_KEY\"\n  tiffin desk key --from shop\n  tiffin desk key --from shop --provider openai",
+	"desk-limits":            "  tiffin desk limits --daily-dollars 5",
+	"desk-chats":             "  tiffin desk chats --project shop --show unanswered",
+	"experiments-list":       "  tiffin experiments list shop",
+	"experiments-show":       "  tiffin experiments show shop price-on-home",
+	"experiments-draft":      "  tiffin experiments draft shop --key price-on-home --question \"Does showing the price send more people on?\" --versions \"No price\" --versions \"Price under the button\" --pages / --goal page:/start --guard outcome:bought",
+	"experiments-start":      "  tiffin experiments start shop price-on-home",
+	"experiments-stop":       "  tiffin experiments stop shop price-on-home --why \"The page was down for a day.\"",
+	"experiments-finish":     "  tiffin experiments finish shop price-on-home --lesson \"People go on when they know what it costs.\"",
+	"analytics-funnel":       "  tiffin analytics funnel --project shop --steps page:/,page:/pricing,Signup --period 7d",
 	"dns-records-delete": "  tiffin dns records delete --records '[{\"type\":\"A\",\"name\":\"old.example.com\"}]'\n" +
 		"  tiffin dns records delete --records '[{\"type\":\"TXT\",\"name\":\"example.com\",\"value\":\"google-site-verification=abc\"}]'",
 }

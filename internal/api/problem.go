@@ -164,6 +164,10 @@ func toProblem(err error) error {
 		out.Plan = de.Plan
 		out.Hint = keyHint
 		return out
+	case errors.Is(err, platform.ErrDatabaseStarting):
+		out := problem(503, "precondition", platform.ErrDatabaseStarting.Error())
+		out.Hint = "right after an update it may still be moving data in: try again in a few minutes; tiffin doctor says whether Postgres is up"
+		return out
 	case errors.Is(err, change.ErrConflict):
 		out := problem(409, "conflict", err.Error())
 		out.Hint = "plan again and confirm the new hash"
@@ -186,7 +190,7 @@ func toProblem(err error) error {
 		return out
 	case errors.Is(err, tokens.ErrAttributionByKey):
 		out := problem(403, "forbidden", err.Error())
-		out.Hint = "a person turns it on in the dashboard (the project's Analytics page, Attribution), or with the owner token; an API key can still plan it, and turn it off"
+		out.Hint = "a person turns it on in the dashboard (the project's Settings, Tracking & privacy), or with the owner token; an API key can still plan it, and turn it off"
 		return out
 	case errors.Is(err, tokens.ErrEmailByKey):
 		out := problem(403, "forbidden", err.Error())

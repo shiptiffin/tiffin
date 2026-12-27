@@ -44,7 +44,7 @@ const STEPS: [string, string][] = [
   ["domain", "6. Use your own domain"],
   ["cost", "What it costs"],
   ["mac", "Start on your Mac, move later"],
-  ["faq", "Questions"],
+  ["faq", "Questions about Next.js on DigitalOcean"],
 ];
 
 const DO_PRICE = "https://www.digitalocean.com/pricing/droplets";
@@ -127,7 +127,6 @@ export default function DeployNextToDigitalOcean() {
     <>
       <GuideLd guide={GUIDE} />
       <PageHead
-        kicker="Guide"
         title="Deploy Next.js to a DigitalOcean Droplet"
         crumbs={[
           ["Guides", "/guides"],
@@ -142,7 +141,7 @@ export default function DeployNextToDigitalOcean() {
       </PageHead>
 
       <div className="wrap guide-intro">
-        <Answer>
+        <Answer label="">
           <p>
             Create a Droplet with Ubuntu 26.04 and your SSH key. Put Tiffin on it with one command:{" "}
             <code>tiffin go-live root@IP</code> for a managed box at $19 a month, or{" "}
@@ -318,7 +317,7 @@ export default function DeployNextToDigitalOcean() {
               <MoveFromMac project="hello" />
             </Step>
 
-            <Step id="faq" title="Questions">
+            <Step id="faq" title="Questions about Next.js on DigitalOcean">
               <Faq items={FAQ} />
             </Step>
           </article>

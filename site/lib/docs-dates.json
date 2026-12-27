@@ -24,20 +24,20 @@
     "updated": "2026-12-12"
   },
   "limits": {
-    "sha": "fdf77517c60246b9",
-    "updated": "2026-12-12"
+    "sha": "bf4e69a60dee2580",
+    "updated": "2026-12-27"
   },
   "security": {
     "sha": "1d7dabe3ea26eb3c",
     "updated": "2026-12-12"
   },
   "apps": {
-    "sha": "465dd8f6e7bd27a6",
-    "updated": "2026-12-12"
+    "sha": "d6fae76215600840",
+    "updated": "2026-12-27"
   },
   "data": {
-    "sha": "104dc59e5887029c",
-    "updated": "2026-12-12"
+    "sha": "422c553929da7c38",
+    "updated": "2026-12-24"
   },
   "storage": {
     "sha": "13c32d98ffc59263",
@@ -64,24 +64,32 @@
     "updated": "2026-10-25"
   },
   "search": {
-    "sha": "75e8a008195b102e",
-    "updated": "2026-12-12"
+    "sha": "04e648642c52833b",
+    "updated": "2026-12-24"
+  },
+  "front-desk": {
+    "sha": "e90e0e3fa588ca65",
+    "updated": "2026-12-25"
+  },
+  "experiments": {
+    "sha": "455c49b3057ac56b",
+    "updated": "2026-12-24"
   },
   "observe": {
-    "sha": "db19d13fcc3995c5",
-    "updated": "2026-12-12"
+    "sha": "7cfa759238c4acec",
+    "updated": "2026-12-23"
   },
   "analytics": {
-    "sha": "f5251e6994451bba",
-    "updated": "2026-12-14"
+    "sha": "0a5c3fce9d4797e6",
+    "updated": "2026-12-24"
   },
   "protection": {
-    "sha": "2aea4db4b540e2fe",
-    "updated": "2026-12-12"
+    "sha": "10390478c65fa0e2",
+    "updated": "2026-12-27"
   },
   "moving": {
-    "sha": "ba396521dcaab8f3",
-    "updated": "2026-12-12"
+    "sha": "0ff52d0026ca60cb",
+    "updated": "2026-12-24"
   },
   "always-on-agents": {
     "sha": "783932336f454cc5",

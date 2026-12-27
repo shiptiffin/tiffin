@@ -111,26 +111,6 @@ func (s *attrStore) putDiscount(ctx context.Context, project, id string, factor 
 	return err
 }
 
-// discounts are a project's subscriptions' discounts in force at now: the
-// share of the list price each pays.
-func (s *attrStore) discounts(ctx context.Context, project string, now time.Time) (map[string]float64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, factor FROM subscription_discounts WHERE project = ? AND (ends = 0 OR ends > ?)`, project, now.UnixMilli())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]float64{}
-	for rows.Next() {
-		var id string
-		var f float64
-		if err := rows.Scan(&id, &f); err != nil {
-			return nil, err
-		}
-		out[id] = f
-	}
-	return out, rows.Err()
-}
-
 // refreshSubscriptions records the account's active and past-due
 // subscriptions again.
 func (m *Module) refreshSubscriptions(ctx context.Context, project, source string, sa *stripeAPI) error {

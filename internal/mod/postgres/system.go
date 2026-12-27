@@ -13,6 +13,27 @@ import (
 
 const nsSystem = "postgres.system" // name → role password (age-encrypted)
 
+// DropSystemDatabase drops a platform-owned database and its role, for one
+// that was only wanted for a while.
+func (*Module) DropSystemDatabase(ctx context.Context, p *platform.Platform, name string) error {
+	if !systemName.MatchString(name) {
+		return fmt.Errorf("not a system database: %q", name)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	admin, err := Admin(ctx, "postgres")
+	if err != nil {
+		return fmt.Errorf("connect to postgres: %w", err)
+	}
+	defer admin.Close(ctx)
+	for _, q := range []string{"DROP DATABASE IF EXISTS " + quoteIdent(name) + " WITH (FORCE)", "DROP ROLE IF EXISTS " + quoteIdent(name)} {
+		if _, err := admin.Exec(ctx, q); err != nil {
+			return err
+		}
+	}
+	return p.DB.KVDelete(ctx, nsSystem, name)
+}
+
 var systemName = regexp.MustCompile(`^tiffin_[a-z0-9_]{1,40}$`)
 
 // SystemDatabase returns the DSN of a platform-owned database (for example

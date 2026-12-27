@@ -9,8 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/cli"
@@ -36,6 +39,11 @@ func TestAllModulesRegister(t *testing.T) {
 			t.Errorf("CLI path %q used by %s and %s", cli, prev, o.OperationID)
 		}
 		seen[cli] = o.OperationID
+		// An unexported embedded struct silently loses its parameters.
+		if strings.HasPrefix(o.OperationID, "analytics-") && strings.Contains(o.Path, "/v1/analytics/") && o.Method == "GET" &&
+			!strings.Contains(o.Path, "{project}") && !slices.ContainsFunc(o.Parameters, func(p *huma.Param) bool { return p.Name == "project" }) && !strings.Contains(o.OperationID, "box") {
+			t.Errorf("%s: can't be asked for one project", o.OperationID)
+		}
 		if o.Summary == "" || o.Description == "" {
 			t.Errorf("%s: missing summary/description", o.OperationID)
 		}
@@ -44,7 +52,7 @@ func TestAllModulesRegister(t *testing.T) {
 		t.Fatalf("%d tools for %d operations", len(tools), len(a.Operations()))
 	}
 	// Adding or removing an operation is a deliberate API change: update this.
-	const wantOps = 368
+	const wantOps = 395
 	if n := len(a.Operations()); n != wantOps {
 		t.Errorf("%d operations, want %d", n, wantOps)
 	}
@@ -77,7 +85,7 @@ func TestUntrustedOutputs(t *testing.T) {
 	for _, id := range []string{"sql", "sql-write", "app-logs", "logs-query", "email-messages-list", "email-message-get", "email-suppressions-list",
 		"auth-users-list", "auth-user-get", "auth-orgs-list", "auth-org-get", "storage-objects-list", "storage-object-get", "storage-audit",
 		"kv-get", "kv-keys", "db-tables", "db-table", "db-rows", "db-edits", "db-queries", "queue-jobs-list", "queue-job-get", "workflow-runs-list", "workflow-run-get", "workflow-approvals-list",
-		"analytics-overview", "analytics-box", "analytics-events", "analytics-funnel", "analytics-next", "analytics-vitals", "issues-list", "issue-get", "traces-list", "trace-get", "deploy-build-log", "changes-list", "audit-list"} {
+		"analytics-overview", "analytics-box", "analytics-box-journeys", "analytics-journeys", "analytics-paths", "analytics-events", "analytics-funnel", "analytics-next", "analytics-vitals", "issues-list", "issue-get", "traces-list", "trace-get", "deploy-build-log", "changes-list", "audit-list"} {
 		if !byID[id] {
 			t.Errorf("%s: output is not marked untrusted", id)
 		}

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -204,7 +203,12 @@ func (r *rt) runJob(j *ghJob) {
 	// A push that waited (behind a build, or in GitHub's delivery queue)
 	// may no longer be the branch's head: never deploy it over a newer one.
 	if j.Trigger == "push" || j.Resuming {
-		newer, err := r.superseded(ctx, c, j.Installation, j.Repo, j.SHA, j.Branch)
+		spec, err := r.appSpec(ctx, j.Project, j.App)
+		if err != nil {
+			r.failNow(ctx, d, err)
+			return
+		}
+		newer, err := r.superseded(ctx, c, j.Installation, j.Repo, j.SHA, j.Branch, spec.Watch)
 		if err != nil {
 			r.failNow(ctx, d, err)
 			return
@@ -306,8 +310,11 @@ func (r *rt) cloneGitHub(ctx context.Context, c *ghConn, d *Deploy, j *ghJob, lo
 	return src, nil
 }
 
-// Only an exact match counts, including a force push.
-func (r *rt) superseded(ctx context.Context, c *ghConn, installation int64, repo, sha, branch string) (string, error) {
+// superseded says why a push's commit must not deploy an app any more: the
+// branch has moved on ("" while it still may). Commits on top of it that
+// change nothing under the app's watch paths don't count, as they never
+// deploy the app themselves; a rewritten branch always does.
+func (r *rt) superseded(ctx context.Context, c *ghConn, installation int64, repo, sha, branch string, watch []string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	head, err := c.App.Commit(cctx, installation, repo, branch)
@@ -315,6 +322,15 @@ func (r *rt) superseded(ctx context.Context, c *ghConn, installation int64, repo
 		return "", err
 	}
 	if head.SHA != sha {
+		if len(watch) > 0 {
+			on, err := c.App.Compare(cctx, installation, repo, sha, head.SHA)
+			if err != nil {
+				return "", err
+			}
+			if on == "ahead" && !r.changedFiles(cctx, c, installation, repo, sha, head.SHA).touches(watch) {
+				return "", nil
+			}
+		}
 		return fmt.Sprintf("%s is no longer the head of %s on GitHub (a newer push deploys instead)", short(sha), branch), nil
 	}
 	return "", nil
@@ -776,18 +792,8 @@ func (r *rt) onPush(ctx context.Context, c *ghConn, item *inboxItem) (int, strin
 		r.logEvent(ctx, GitHubEvent{Event: "push", Repo: repo, Summary: fmt.Sprintf("Push to %s (%s) asked to skip deploys", branch, short(ev.After)), OK: true})
 		return http.StatusAccepted, "skipped: the commit message asks to skip deploys"
 	}
-	why := ""
-	if slices.ContainsFunc(apps, func(a connectedApp) bool { return a.Git.Branch == branch }) {
-		why, err = r.superseded(ctx, c, ev.Installation.ID, repo, ev.After, branch)
-		if err != nil {
-			return http.StatusServiceUnavailable, "could not confirm branch head"
-		}
-	}
-	if why != "" {
-		r.logEvent(ctx, GitHubEvent{Event: "push", Repo: repo, Summary: fmt.Sprintf("Push to %s (%s) not deployed: %s", branch, short(ev.After), why), OK: true})
-		return http.StatusAccepted, "skipped: " + why
-	}
-	var started, names, unchanged []string
+	late := ""
+	var started, names, unchanged, passed []string
 	changed := r.changedFiles(ctx, c, ev.Installation.ID, repo, ev.Before, ev.After)
 	for _, a := range apps {
 		if a.Git.Branch != branch {
@@ -795,6 +801,14 @@ func (r *rt) onPush(ctx context.Context, c *ghConn, item *inboxItem) (int, strin
 		}
 		if !changed.touches(a.Watch) {
 			unchanged = append(unchanged, a.Project+"/"+a.App)
+			continue
+		}
+		why, err := r.superseded(ctx, c, ev.Installation.ID, repo, ev.After, branch, a.Watch)
+		if err != nil {
+			return http.StatusServiceUnavailable, "could not confirm branch head"
+		}
+		if why != "" {
+			late, passed = why, append(passed, a.Project+"/"+a.App)
 			continue
 		}
 		deployID, err := r.enqueueDelivery(ctx, item, &ghJob{Project: a.Project, App: a.App, Repo: repo, SHA: ev.After, Branch: branch, Message: msg, Author: author,
@@ -809,7 +823,13 @@ func (r *rt) onPush(ctx context.Context, c *ghConn, item *inboxItem) (int, strin
 	if len(unchanged) > 0 {
 		r.logEvent(ctx, GitHubEvent{Event: "push", Repo: repo, Summary: fmt.Sprintf("Push to %s (%s): nothing under the watch paths of %s changed, so it was not deployed", branch, short(ev.After), andList(unchanged)), OK: true})
 	}
+	if len(passed) > 0 {
+		r.logEvent(ctx, GitHubEvent{Event: "push", Repo: repo, Summary: fmt.Sprintf("Push to %s (%s) not deployed to %s: %s", branch, short(ev.After), andList(passed), late), OK: true})
+	}
 	if len(started) == 0 {
+		if late != "" {
+			return http.StatusAccepted, "skipped: " + late
+		}
 		if len(unchanged) > 0 {
 			return http.StatusAccepted, "skipped: nothing under the watch paths of " + strings.Join(unchanged, ", ") + " changed"
 		}

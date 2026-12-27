@@ -99,7 +99,7 @@ func TestFixtureTrafficExactCounts(t *testing.T) {
 			m = am
 		}
 	}
-	st, err := OpenSQLite(filepath.Join(root, "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(root, "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,24 +250,34 @@ func TestFixtureTrafficExactCounts(t *testing.T) {
 	// A restart rebuilds realtime from the store.
 	m2 := &Module{}
 	m2.setup(p, st, geo)
-	if err := m2.pipe.Restore(ctx); err != nil {
+	if err := m2.pipe.Restore(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if v := m2.rt.View("shop", "", time.Now()); v.Pageviews30m != 10 || v.VisitorsNow != 5 {
 		t.Fatalf("restored realtime %+v", v)
 	}
-	// Removing the service deletes the data.
+	// Removing the service keeps the data and takes no more; deleting is its
+	// own step.
 	if err := m.Reconcile(ctx, p, "shop", "service/analytics", nil); err != nil {
 		t.Fatal(err)
 	}
+	if v, pv, e, _ := st.Counts(ctx, Query{Project: "shop", From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}); pv != 10 {
+		t.Fatalf("turning it off lost data: %d visitors, %d views, %d events", v, pv, e)
+	}
+	if ok, _ := m.pipe.Add(ctx, serverHit("shop", time.Now(), "/late")); ok {
+		t.Fatal("a hit was counted with analytics off")
+	}
+	if err := m.deleteData(ctx, "shop", deleteAll); err != nil {
+		t.Fatal(err)
+	}
 	if v, pv, e, _ := st.Counts(ctx, Query{Project: "shop", From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}); v+pv+e != 0 {
-		t.Fatal("data left after the service was removed")
+		t.Fatal("data left after it was deleted")
 	}
 }
 
 func TestTrackerScript(t *testing.T) {
-	if len(trackerJS) > 1600 {
-		t.Fatalf("tracker is %d bytes; keep it under 1.6 KB", len(trackerJS))
+	if len(trackerJS) > 1700 {
+		t.Fatalf("tracker is %d bytes; keep it under 1.7 KB", len(trackerJS))
 	}
 	for _, s := range []string{"sendBeacon", "pushState", "replaceState", "popstate", "data-initial", "data-tiffin-event", "Outbound Link: Click", "File Download"} {
 		if !bytes.Contains(trackerJS, []byte(s)) {

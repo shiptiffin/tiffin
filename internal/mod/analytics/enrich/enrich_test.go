@@ -116,8 +116,12 @@ func TestPageAndReferrer(t *testing.T) {
 			t.Errorf("%s → %q, want %q", ref, s, want)
 		}
 	}
-	if s, _ := Referrer("", "a.com", map[string]string{"utm_source": "launch"}); s != "launch" {
-		t.Fatal(s)
+	// A tagged link has the name its referrer would have; other tags stay.
+	for tag, want := range map[string]string{"launch": "launch", "Spring-Mail": "Spring-Mail", "google": "Google", "GOOGLE": "Google", "reddit": "Reddit",
+		"chatgpt.com": "ChatGPT", "www.google.com": "Google", "twitter": "X (Twitter)", "partner.example": "partner.example"} {
+		if s, _ := Referrer("", "a.com", map[string]string{"utm_source": tag}); s != want {
+			t.Errorf("utm_source=%s → %q, want %q", tag, s, want)
+		}
 	}
 	for in, want := range map[string]string{
 		"/confirm/ada@example.com":        "/confirm/[email]",

@@ -25,6 +25,7 @@ let handle: (r: Request) => Promise<Response>;
 let idp: ReturnType<typeof Bun.serve>;
 let issuer: string;
 const realFetch = globalThis.fetch;
+let tokenError: Record<string, string> = { error: "invalid_grant" };
 let codes = new Map<string, { email: string; name: string }>();
 
 const b64url = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -43,7 +44,7 @@ beforeAll(async () => {
         const form = new URLSearchParams(await req.text());
         const who = codes.get(form.get("code") ?? "");
         if (!who || ![`${PROXY}/api/auth/callback/oidc`, `${OWN_SIGNIN}/api/auth/callback/oidc`].includes(form.get("redirect_uri") ?? "")) {
-          return Response.json({ error: "invalid_grant" }, { status: 400 });
+          return Response.json(tokenError, { status: 400 });
         }
         return Response.json({ access_token: `at-${form.get("code")}`, token_type: "Bearer", expires_in: 3600 });
       }
@@ -220,6 +221,46 @@ describe("the one callback URL", () => {
     const err = await atProxy("/api/auth/error?error=<script>alert(1)</script>");
     expect(err.headers.get("content-type")).toContain("text/plain");
     expect(await err.text()).not.toContain("<");
+  });
+
+  test("a sign-in that fails is reported for the project it started on, with the cause and no secrets", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const say = console.error;
+    console.error = (l: unknown) => void (typeof l === "string" && l.startsWith("{") && lines.push(JSON.parse(l))); // not the library's own
+    try {
+      const c = new Client(handle);
+      const back = async (q: string, start_ = true) => {
+        lines.length = 0;
+        const state = start_ ? (await start(c, "oidc")).searchParams.get("state")! : "forged";
+        return atProxy(`/api/auth/callback/oidc?${q}&state=${encodeURIComponent(state)}`);
+      };
+      // The keys are refused: every visitor's problem.
+      tokenError = { error: "invalid_client", error_description: "wrong secret for ada@example.com 0123456789abcdef0123456789abcdef" };
+      const r = await back("code=nope");
+      expect(r.headers.get("location")).toContain("error=invalid_code");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ level: "error", project: "shop", problem: "oidc:invalid_code", host: HOST });
+      expect(lines[0]!.detail).toContain("invalid_client");
+      expect(lines[0]!.detail).not.toContain("ada@");
+      expect(lines[0]!.detail).not.toContain("0123456789abcdef");
+      // A code used twice is one visitor's.
+      tokenError = { error: "invalid_grant" };
+      await back("code=nope");
+      expect(lines).toMatchObject([{ level: "warn", project: "shop", problem: "oidc:code_spent" }]);
+      // Pressing Cancel, and anything that never was a sign-in, is no failure.
+      await back("error=access_denied");
+      expect(lines).toEqual([]);
+      await back("code=x", false);
+      expect(lines).toEqual([]);
+      // A profile brought to another browser fails on the app's own host.
+      codes.set("code-eve", { email: "eve@example.com", name: "Eve" });
+      const ok = await back("code=code-eve");
+      lines.length = 0;
+      await new Client(handle).raw(new URL(ok.headers.get("location")!).href);
+      expect(lines).toMatchObject([{ level: "warn", project: "shop", problem: "oidc:state_mismatch" }]);
+    } finally {
+      console.error = say;
+    }
   });
 
   test("redirects only to app hosts of projects on the box-wide keys for that provider", () => {

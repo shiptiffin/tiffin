@@ -22,8 +22,11 @@ func (m *Module) Committed(context.Context, *platform.Platform, *change.Change) 
 // that asks for its snippet, and a failed delete must not leave data
 // behind once the project is gone.
 func (m *Module) ProjectDeleted(ctx context.Context, _ *platform.Platform, project string) error {
-	if m.store == nil {
+	if m.p == nil && !m.started.Load() {
 		return nil
+	}
+	if err := m.wait(ctx); err != nil {
+		return err
 	}
 	if m.sites != nil {
 		m.sites.Invalidate()

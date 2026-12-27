@@ -35,6 +35,15 @@ type StripeStatus struct {
 	Hint            string        `json:"hint,omitempty"`
 }
 
+func liveKey(key string) bool { return strings.Contains(key, "_live_") }
+
+// stripeLive says whether a project's Stripe key is to real money; without a
+// key, that it was.
+func (m *Module) stripeLive(ctx context.Context, project string) bool {
+	key, _, ok := stripeKeyOf(ctx, project)
+	return !ok || liveKey(key)
+}
+
 func (m *Module) stripeStatus(ctx context.Context, project string) StripeStatus {
 	out := StripeStatus{Project: project, Permissions: hooks.StripePermissions, Warnings: []string{}}
 	if src, ok := hasStripe(ctx, project); ok {
@@ -43,7 +52,7 @@ func (m *Module) stripeStatus(ctx context.Context, project string) StripeStatus 
 	key, src, keyed := stripeKeyOf(ctx, project)
 	if keyed {
 		out.Source, out.Key, out.Mode = src, stripeapi.KeyHint(key), "test"
-		if strings.Contains(key, "_live_") {
+		if liveKey(key) {
 			out.Mode = "live"
 		}
 	}
@@ -85,13 +94,11 @@ func (m *Module) stripeStatus(ctx context.Context, project string) StripeStatus 
 	if out.Backfill.State == "failed" {
 		out.Warnings = append(out.Warnings, "importing past payments failed ("+out.Backfill.Error+"): check the source key's permissions, then run stripe connect again")
 	}
-	var last time.Time
-	out.EventsReceived, out.EventsWaiting, out.EventsFailed, last = m.attr.eventStats(ctx, project)
-	if !last.IsZero() {
-		out.LastEventAt = &last
-	}
-	if out.EventsWaiting > 0 {
-		m.kickStripe() // after a restart, the worker starts with the first look
+	if ev, err := hooks.ProgressOf(ctx, "analytics", project); err == nil {
+		out.EventsReceived, out.EventsWaiting, out.EventsFailed = ev.Received, ev.Waiting, ev.Failed
+		if !ev.Last.IsZero() {
+			out.LastEventAt = &ev.Last
+		}
 	}
 	return out
 }
@@ -105,7 +112,7 @@ type RevenueTotals struct {
 	Gross             int64   `json:"gross" doc:"Payments before refunds"`
 	Refunded          int64   `json:"refunded" doc:"Refunds, as a positive amount"`
 	Payments          int64   `json:"payments" doc:"Payments, renewals included"`
-	Renewals          int64   `json:"renewals" doc:"Payments by customers who had paid before (subscription renewals, repeat purchases)"`
+	Renewals          int64   `json:"renewals" doc:"Of those, payments that continue a subscription. Buying again is a new payment."`
 	Refunds           int64   `json:"refunds"`
 	Customers         int64   `json:"customers" doc:"Customers who paid"`
 	NewCustomers      int64   `json:"newCustomers" doc:"Customers whose first payment was in the range"`
@@ -217,8 +224,7 @@ func (m *Module) Revenue(ctx context.Context, in revenueQuery, now time.Time) (*
 		r.Provider = providerApp
 	}
 	span := to.Sub(from)
-	rows, err := m.attr.paymentsWhere(ctx, `project = ? AND provider = ? AND at >= ? AND at < ? AND status NOT IN ('failed', 'canceled') ORDER BY at`,
-		in.Project, r.Provider, from.Add(-span).UnixMilli(), to.UnixMilli())
+	rows, err := m.attr.payments(ctx, in.Project, payQuery{Provider: r.Provider, From: from.Add(-span), To: to, Refunds: true})
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +409,7 @@ func (m *Module) Revenue(ctx context.Context, in revenueQuery, now time.Time) (*
 	if pf.on {
 		unLimit = 500 // then the choice narrows it
 	}
-	un, err := m.attr.paymentsWhere(ctx, `project = ? AND provider = ? AND kind != 'refund' AND matched_by = '' ORDER BY at DESC LIMIT ?`, in.Project, r.Provider, unLimit)
+	un, err := m.attr.payments(ctx, in.Project, payQuery{Provider: r.Provider, Unmatched: true, Newest: unLimit})
 	if err != nil {
 		return nil, err
 	}
@@ -437,11 +443,7 @@ func reportCurrency(conn *stripeConn, rows []*payment) string {
 // mrr sums the subscriptions in force per month in currency: a
 // subscription in another currency converts at its latest payment's rate.
 func (m *Module) mrr(ctx context.Context, project, currency string, pf *productFilter) (int64, []CurrencyAmount, error) {
-	subs, rates, err := m.attr.activeSubscriptions(ctx, project)
-	if err != nil {
-		return 0, nil, err
-	}
-	disc, err := m.attr.discounts(ctx, project, time.Now())
+	subs, rates, err := m.attr.activeSubscriptions(ctx, project, time.Now())
 	if err != nil {
 		return 0, nil, err
 	}
@@ -451,11 +453,8 @@ func (m *Module) mrr(ctx context.Context, project, currency string, pf *productF
 		if !pf.keepSub(s.ID) {
 			continue
 		}
-		if f, ok := disc[s.ID]; ok {
-			s.Monthly = int64(math.Round(float64(s.Monthly) * f))
-			if s.Monthly == 0 {
-				continue
-			}
+		if s.Monthly = int64(math.Round(float64(s.Monthly) * s.Share)); s.Monthly == 0 {
+			continue
 		}
 		if s.Currency == currency || currency == "" {
 			total += float64(s.Monthly)
@@ -491,7 +490,7 @@ type MatchResult struct {
 // 500), as sign-ups and sign-in users may have come since.
 func (m *Module) matchAgain(ctx context.Context, project string) (MatchResult, error) {
 	var res MatchResult
-	rows, err := m.attr.paymentsWhere(ctx, `project = ? AND kind != 'refund' AND matched_by = '' ORDER BY at DESC LIMIT 500`, project)
+	rows, err := m.attr.payments(ctx, project, payQuery{Unmatched: true, Newest: 500})
 	if err != nil {
 		return res, err
 	}
@@ -546,7 +545,7 @@ func (m *Module) matchAgain(ctx context.Context, project string) (MatchResult, e
 func (m *Module) attributionOn(ctx context.Context, project string) error {
 	if !m.Settings(ctx, project).Attribution {
 		p := api.NewProblem(409, "precondition", "revenue needs marketing attribution, which is off for project "+project)
-		p.Hint = "a person turns it on in the dashboard (the project's Analytics page, Attribution); then connect Stripe or call revenue()"
+		p.Hint = "a person turns it on in the dashboard (the project's Settings, Tracking & privacy); then connect Stripe or call revenue()"
 		return p
 	}
 	return nil
@@ -609,10 +608,11 @@ func (m *Module) registerRevenueAPI(a huma.API) {
 		return &struct{ Body StripeStatus }{m.stripeStatus(ctx, project)}, nil
 	}))
 
-	dc := api.Op("analytics-stripe-disconnect", http.MethodDelete, "/v1/analytics/stripe", "analytics stripe disconnect", api.RiskDestructive,
-		"Disconnect Stripe and delete its revenue",
-		"Deletes every payment, refund and subscription imported from Stripe for the project (and the webhook endpoint of a connection from before hooks, best effort: a warning says if it could not). "+
-			"The project's Stripe hook stays: its events no longer count as revenue. revenue() calls count again afterwards. Connecting again imports the last 12 months anew.", "analytics")
+	dc := api.Op("analytics-stripe-disconnect", http.MethodDelete, "/v1/analytics/stripe", "analytics stripe disconnect", api.RiskWrite,
+		"Stop counting revenue from Stripe",
+		"The project's Stripe events no longer count as revenue; its hook stays. The payments counted so far stay too: analytics delete --what sales removes them. "+
+			"revenue() calls count again afterwards. Connecting again imports the last 12 months anew. "+
+			"(The webhook endpoint of a connection from before hooks is deleted from Stripe, best effort: a warning says if it could not.)", "analytics")
 	dc.Errors = append(dc.Errors, 404)
 	huma.Register(a, dc, api.Wrap(func(ctx context.Context, in *projectIn) (*struct {
 		Body struct {
@@ -623,7 +623,7 @@ func (m *Module) registerRevenueAPI(a huma.API) {
 		if err := m.ready(ctx, in.Project); err != nil {
 			return nil, err
 		}
-		if err := api.PrincipalFrom(ctx).Require(tokens.ScopeApplyIrreversible, in.Project); err != nil {
+		if err := api.PrincipalFrom(ctx).Require(tokens.ScopeApplyReversible, in.Project); err != nil {
 			return nil, err
 		}
 		warn, err := m.disconnectStripe(ctx, in.Project)

@@ -88,7 +88,6 @@ export default function DeployNextToHetzner() {
     <>
       <GuideLd guide={DEPLOY_GUIDE} />
       <PageHead
-        kicker="Guide"
         title="Deploy a Next.js app to a Hetzner server"
         crumbs={[
           ["Guides", "/guides"],
@@ -104,7 +103,7 @@ export default function DeployNextToHetzner() {
       </PageHead>
 
       <div className="wrap guide-intro">
-        <Answer>
+        <Answer label="">
           <p>
             Put Tiffin on a Hetzner Cloud server: managed through{" "}
             <Link href="/start">shiptiffin.com/start</Link> ($19 a month plus the server), or free with the open-source

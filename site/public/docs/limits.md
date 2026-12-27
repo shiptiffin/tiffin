@@ -500,6 +500,7 @@ including memory use, build times and when to give an app its own box.
 | SQL console results (`tiffin sql`, the data browser) | values cut at 100,000 characters; at most 32 MiB of rows per request (more are counted, not returned); a single row over 64 MiB fails | `limit`, or select fewer columns |
 | Image transforms (`files.<domain>?w=`) | 3840 px wide and 40 megapixels out, 50 MiB in, 2 GiB of memory, 30 s; half the CPUs (at least 2) at once, a project half of those; a failed transform answers 422 for 10 minutes without running again (a new version of the file is tried at once) | |
 | Request time | 15 minutes, up to 24 hours | `timeoutSeconds` |
+| Page requests at once | 20 for each copy of an app, and 20 more wait up to a second; files don't count, so a crowd that asks only for files an app serves itself is not held back. Only counted until the box holds it (`busy`, see [Protection](https://shiptiffin.com/docs/protection.md#when-a-crowd-arrives)) | `concurrency` |
 | Queue job attempt | 60 s without a response or heartbeat (5 to 3600); heartbeats extend it up to 24 hours | `leaseSeconds` |
 | Cron call | 60 s (5 to 3600) | `timeoutSeconds` on the cron |
 | Calls to web addresses (`url` crons and queues) | 600 a minute per project | `TIFFIN_QUEUE_URL_RATE` on the box |
@@ -507,6 +508,7 @@ including memory use, build times and when to give an app its own box.
 | A delivery the SDK reads | 2 MB for a job or cron call; 64 MB for a workflow turn, which carries the run's whole history (each step's result up to 1 MB); more answers 413 and retries | `maxBytes` on `defineHandler`, `workflow.handler()` or `verifyRequest` |
 | `sendTx` outbox rows | payload 1 MB, options 16 KB; a larger row goes to the dead-letter queue without its payload | |
 | Live progress streams | 200 open per project | |
+| Front desk | $2 a day for all of them; 6 messages a minute and 40 a day per visitor, 400 a day per project, 30 per conversation | `tiffin desk limits` (the dollars) |
 | Email | 300 messages an hour | `tiffin email rate-limit set` |
 | Rollbacks and version addresses | the last 3 production deploys, 0 to 20 per project (at most 1 while the data disk is past the disk guard's warning level); previews keep none | `keepVersions` in `tiffin.config.ts`, or Settings › General |
 | Earlier versions awake at their own addresses | 2 per project; each sleeps after 5 idle minutes | |
@@ -561,7 +563,7 @@ the box unless you [copy them off it](https://shiptiffin.com/docs/data.md#copies
 ## Backups
 
 - **Point-in-time restore is for Postgres only.** Valkey (KV), files (buckets, mail,
-  analytics, app disk folders) and the platform state keep no log between backups, so a
+  app disk folders) and the platform state keep no log between backups, so a
   restore to a moment puts them back to the newest backup set at or before it: up to 6
   hours earlier with the default schedule (more often: `tiffin backups schedule
   --incremental-every-hours 1`).
@@ -688,7 +690,7 @@ Router, TanStack Start) cover the files the build wrote, as they are:
 
 ## Analytics
 
-Not yet: funnels and retention, goals, share links, excluding your own visits, and
+Not yet: retention, goals, share links, excluding your own visits, and
 automatic events from deploys.
 
 - **Sign-ups join a visit by browser and network.** The sign-in engine reports the
@@ -746,7 +748,7 @@ automatic events from deploys.
 
 Not yet: Bing Webmaster Tools data (IndexNow covers Bing's indexing), Google's AI
 Overviews and AI Mode report and Bing's AI Performance report (no API, and no CSV import
-yet), and Analytics › Search filtered by country, device or search type.
+yet), and Search filtered by country, device or search type.
 
 - Google Search Console (Settings › Search engines › Connect with Google) goes through
   ShipTiffin's Google app on a managed box, which then needs shiptiffin.com to renew its

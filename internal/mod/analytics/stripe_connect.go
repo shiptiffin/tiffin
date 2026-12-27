@@ -213,8 +213,8 @@ func (m *Module) deleteLegacyEndpoint(ctx context.Context, c *stripeConn) string
 	return ""
 }
 
-// disconnectStripe forgets the connection and deletes the project's
-// Stripe revenue. warn says what could not be done.
+// disconnectStripe forgets the connection; the payments it brought stay.
+// warn says what could not be done.
 func (m *Module) disconnectStripe(ctx context.Context, project string) (warn string, err error) {
 	c, ok := m.stripeConn(ctx, project)
 	if !ok {
@@ -224,15 +224,15 @@ func (m *Module) disconnectStripe(ctx context.Context, project string) (warn str
 	if err := m.p.DB.KVDelete(ctx, stripeNS, project); err != nil {
 		return warn, err
 	}
-	return warn, m.attr.deleteRevenue(ctx, project, providerStripe)
+	return warn, nil
 }
 
 // forgetStripe drops a connection whose project is gone or has attribution
-// off: the revenue rows, and an endpoint from before hooks.
+// off, and an endpoint from before hooks. The payments it brought stay
+// (deleteData removes them; a deleted project's go with it).
 func (m *Module) forgetStripe(ctx context.Context, c *stripeConn) {
 	m.deleteLegacyEndpoint(ctx, c)
 	_ = m.p.DB.KVDelete(ctx, stripeNS, c.Project)
-	_ = m.attr.deleteRevenue(ctx, c.Project, providerStripe)
 }
 
 // sweepStripe checks every connection: a project that is gone or turned
@@ -296,12 +296,22 @@ func (m *Module) maybeSweep() {
 // ---- back-fill ----
 
 func (m *Module) startBackfill(project, source string, sa *stripeAPI) {
+	run := m.newBackfill(project, source, sa)
+	if stripeInline {
+		run()
+		return
+	}
+	go run()
+}
+
+// newBackfill marks a back-fill as running; run it.
+func (m *Module) newBackfill(project, source string, sa *stripeAPI) (run func()) {
 	st := m.rev()
 	prog := &BackfillState{State: "running", Started: time.Now().UTC()}
 	st.mu.Lock()
 	st.backfills[project] = prog
 	st.mu.Unlock()
-	run := func() {
+	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 		defer cancel()
 		err := m.backfill(ctx, project, source, sa, prog)
@@ -320,11 +330,55 @@ func (m *Module) startBackfill(project, source string, sa *stripeAPI) {
 			return true
 		})
 	}
-	if stripeInline {
-		run()
+}
+
+// importAgain imports each connected project's last 12 months once after the
+// move to Postgres, which keeps more of a sale than the old files did: what
+// was bought, disputes, how subscriptions changed. One project at a time; a
+// restart goes on with those still to do.
+func (m *Module) importAgain(ctx context.Context, moved bool) {
+	const todo = "import/"
+	all, err := m.p.DB.KVList(ctx, stripeNS)
+	if err != nil {
+		m.p.Log.Error("analytics: importing sales after the move", "err", err)
 		return
 	}
-	go run()
+	if moved {
+		for project := range all {
+			if err := m.p.DB.KVPut(ctx, switchNS, todo+project, []byte("{}")); err != nil {
+				m.p.Log.Error("analytics: importing sales after the move", "project", project, "err", err)
+			}
+		}
+	}
+	left, err := m.p.DB.KVList(ctx, switchNS)
+	if err != nil {
+		m.p.Log.Error("analytics: importing sales after the move", "err", err)
+		return
+	}
+	for k := range left {
+		project, ok := strings.CutPrefix(k, todo)
+		if !ok {
+			continue
+		}
+		if c, on := m.stripeConn(ctx, project); on && !c.legacy() && m.Settings(ctx, project).Attribution {
+			sa, err := m.stripeClient(ctx, c)
+			if err == nil {
+				m.newBackfill(project, c.Source, sa)()
+				if c, _ := m.stripeConn(ctx, project); c != nil && c.Backfill.State == "failed" {
+					err = errors.New(c.Backfill.Error)
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil { // the project's sales page says so too, and stripe connect tries again
+				m.p.Log.Error("analytics: importing sales after the move", "project", project, "err", err)
+			}
+		}
+		if err := m.p.DB.KVDelete(ctx, switchNS, k); err != nil {
+			m.p.Log.Error("analytics: importing sales after the move", "project", project, "err", err)
+		}
+	}
 }
 
 // interrupted: the stored back-fill says running, but none runs (the box
@@ -361,25 +415,26 @@ func (m *Module) backfill(ctx context.Context, project, source string, sa *strip
 		f()
 		st.mu.Unlock()
 	}
-	for _, status := range []string{"active", "past_due"} {
-		err := sa.list(ctx, "/v1/subscriptions", url.Values{"status": {status}, "expand[]": {"data.discounts", "data.latest_invoice"}}, func(raw json.RawMessage) error {
-			if mine, err := m.owns(ctx, project, source, "customer.subscription.updated", raw); err != nil || !mine {
-				return err
-			}
-			var s stSubscription
-			if err := json.Unmarshal(raw, &s); err != nil {
-				return err
-			}
-			count(func() { prog.Subscriptions++ })
-			return m.recordSubscription(ctx, project, sa, &s, time.Now(), false)
-		})
-		if err != nil {
-			return fmt.Errorf("subscriptions: %w", err)
+	// Every subscription, ended ones too: how long people stay is history.
+	err := sa.list(ctx, "/v1/subscriptions", url.Values{"status": {"all"}, "expand[]": {"data.discounts", "data.latest_invoice"}}, func(raw json.RawMessage) error {
+		if mine, err := m.owns(ctx, project, source, "customer.subscription.updated", raw); err != nil || !mine {
+			return err
 		}
+		var s stSubscription
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return err
+		}
+		if s.Status == "active" || s.Status == "past_due" {
+			count(func() { prog.Subscriptions++ })
+		}
+		return m.recordSubscription(ctx, project, sa, &s, time.Now(), false)
+	})
+	if err != nil {
+		return fmt.Errorf("subscriptions: %w", err)
 	}
 	byPI := map[string]hints{}      // payment intent → checkout and invoice links
 	byInvoice := map[string]hints{} // invoice → its subscription, reason, checkout
-	err := sa.list(ctx, "/v1/checkout/sessions", mergeQ(since(from), url.Values{"status": {"complete"}, "expand[]": {"data.line_items"}}), func(raw json.RawMessage) error {
+	err = sa.list(ctx, "/v1/checkout/sessions", mergeQ(since(from), url.Values{"status": {"complete"}, "expand[]": {"data.line_items"}}), func(raw json.RawMessage) error {
 		if mine, err := m.owns(ctx, project, source, "checkout.session.completed", raw); err != nil || !mine {
 			return err
 		}
@@ -387,14 +442,17 @@ func (m *Module) backfill(ctx context.Context, project, source string, sa *strip
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return err
 		}
+		h := sessionHints(&s)
 		if s.LineItems != nil && !s.LineItems.HasMore {
+			h.Lines = payLines(s.LineItems.Data)
 			if err := m.recordLineItems(ctx, project, itemCheckout, s.ID, s.LineItems.Data); err != nil {
 				return err
 			}
-		} else if err := m.sessionItems(ctx, project, sa, s.ID); err != nil && m.p.Log != nil {
+		} else if lines, err := m.sessionItems(ctx, project, sa, s.ID); err == nil {
+			h.Lines = lines
+		} else if m.p.Log != nil {
 			m.p.Log.Warn("analytics: a Checkout Session's products", "project", project, "session", s.ID, "err", err)
 		}
-		h := sessionHints(&s)
 		if s.PaymentIntent.ID != "" {
 			byPI[s.PaymentIntent.ID] = h
 		}
@@ -446,6 +504,10 @@ func (m *Module) backfill(ctx context.Context, project, source string, sa *strip
 		}
 		if ch := ip.Payment.Charge.ID; ch != "" {
 			byCharge[ch] = h
+		}
+		if ok { // paid in parts: the first carries what it was for
+			h.Lines = nil
+			byInvoice[ip.Invoice.ID] = h
 		}
 		return nil
 	})
@@ -527,5 +589,8 @@ func mergeHints(a, b hints) hints {
 	fill(&a.RefUser, b.RefUser)
 	fill(&a.Email, b.Email)
 	fill(&a.BillingReason, b.BillingReason)
+	if len(a.Lines) == 0 {
+		a.Lines = b.Lines
+	}
 	return a
 }

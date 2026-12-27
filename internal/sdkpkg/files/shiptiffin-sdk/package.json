@@ -1,6 +1,6 @@
 {
   "name": "@shiptiffin/sdk",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "The SDK for apps on a ShipTiffin box: config, KV (Valkey), file storage, queues, durable workflows, auth, email, analytics and Next.js and Astro helpers, with nothing to set up.",
   "license": "Apache-2.0",
   "author": "ShipTiffin <hello@shiptiffin.com> (https://shiptiffin.com)",
@@ -66,6 +66,10 @@
     "./vitals": {
       "types": "./dist/vitals.d.ts",
       "default": "./dist/vitals.js"
+    },
+    "./experiments": {
+      "types": "./dist/experiments.d.ts",
+      "default": "./dist/experiments.js"
     },
     "./storage": {
       "types": "./dist/storage.d.ts",

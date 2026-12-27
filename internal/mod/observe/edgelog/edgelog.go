@@ -37,7 +37,17 @@ type Entry struct {
 	// FirstVisit is the visitor's first-visit cookie id, when the edge set
 	// or saw one (marketing attribution's first-visit cookie).
 	FirstVisit string
+	// Experiments is the versions the visitor was given in running
+	// experiments: "12:b,15:a", round and version.
+	Experiments string
+	// BoxError is set when the box answered for the app (BoxErrorHeader).
+	BoxError string
 }
+
+// BoxErrorHeader is on the answers the box gives when an app can't: its
+// value says why (no-answer, no-instances, cannot-start, time-limit,
+// overloaded).
+const BoxErrorHeader = "X-Tiffin-Error"
 
 // Header returns the first value of a request header.
 func (e *Entry) Header(name string) string {
@@ -60,11 +70,13 @@ type rawEntry struct {
 		Headers  map[string][]string `json:"headers"`
 		TLS      json.RawMessage     `json:"tls"`
 	} `json:"request"`
-	Duration   float64 `json:"duration"`
-	Size       int64   `json:"size"`
-	Status     int     `json:"status"`
-	RequestID  string  `json:"request_id"`
-	FirstVisit string  `json:"first_visit"`
+	Duration    float64             `json:"duration"`
+	Size        int64               `json:"size"`
+	Status      int                 `json:"status"`
+	RequestID   string              `json:"request_id"`
+	FirstVisit  string              `json:"first_visit"`
+	Experiments string              `json:"experiments"`
+	RespHeaders map[string][]string `json:"resp_headers"`
 }
 
 // Parse decodes one Caddy JSON access log line. ok is false for lines that
@@ -88,7 +100,10 @@ func Parse(line []byte) (Entry, bool) {
 		Size:       r.Size,
 		Headers:    r.Request.Headers,
 		RequestID:  r.RequestID,
-		FirstVisit: r.FirstVisit,
+		FirstVisit: r.FirstVisit, Experiments: r.Experiments,
+	}
+	if v := r.RespHeaders[BoxErrorHeader]; len(v) > 0 {
+		e.BoxError = v[0]
 	}
 	if e.ClientIP == "" {
 		e.ClientIP = r.Request.RemoteIP

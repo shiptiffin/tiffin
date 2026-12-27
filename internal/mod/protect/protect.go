@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/edge"
+	"github.com/shiptiffin/tiffin/internal/edge/switchboard"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
@@ -99,6 +100,7 @@ type Settings struct {
 	Challenge   ChallengeSettings `json:"challenge"`
 	UnderAttack AttackSettings    `json:"underAttack"`
 	WAF         bool              `json:"waf" doc:"Coraza web application firewall with the OWASP core rule set on every app host. Off by default: it can block unusual but legitimate requests."`
+	Busy        string            `json:"busy" enum:"off,count,on" doc:"What happens when an app gets more page requests at once than it takes (its concurrency, 20 by default). on: a few wait in line, the rest get a busy page. count: nothing is held back, and protect crowds shows what would have been. off: neither."`
 }
 
 // DefaultSettings are what a new box starts with.
@@ -109,6 +111,7 @@ func DefaultSettings() Settings {
 		Auth:      Limit{Requests: 10, WindowSeconds: 60},
 		Dashboard: Limit{Requests: 1200, WindowSeconds: 10},
 	}
+	s.Busy = switchboard.ModeCount
 	s.Challenge.Hosts = []string{}
 	s.Challenge.ExemptPaths = []string{}
 	s.Challenge.Difficulty = 16
@@ -334,6 +337,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 		return err
 	}
 	edge.SetProtectionSource(func() *edge.Protection { return m.protection(p) })
+	edge.SetBusyModeSource(func() string { s, _ := m.snapshot(); return s.Busy })
 	m.mu.Lock()
 	m.runCtx = ctx
 	m.mu.Unlock()

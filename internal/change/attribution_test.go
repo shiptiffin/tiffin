@@ -33,9 +33,9 @@ func TestAttributionTurnedOn(t *testing.T) {
 		{analyticsOp(Update, on, cookie), "the first-visit cookie", TierReversible},
 		{analyticsOp(Update, cookie, ask), "the first-visit cookie", TierReversible},
 		{analyticsOp(Update, ask, cookie), "", TierReversible},
-		{analyticsOp(Update, on, off), "", TierIrreversible},
+		{analyticsOp(Update, on, off), "", TierReversible},
 		{analyticsOp(Update, off, `{"retentionDays":90}`), "", TierIrreversible}, // shorter retention
-		{analyticsOp(Delete, on, ""), "", TierIrreversible},
+		{analyticsOp(Delete, on, ""), "", TierReversible},
 	}
 	for i, c := range cases {
 		if got := AttributionTurnedOn(&Plan{Ops: []Op{c.op}}); got != c.want {

@@ -10,10 +10,11 @@ import { Calm, Group, Segmented, StateLine } from "@/components/health-kit";
 import { historyQuery, useWindowTotals, type WindowTotals } from "@/components/observe-data";
 import { IssueRows, TraceRows } from "@/components/observe-lists";
 import { TopPaths } from "@/components/observe-paths";
-import type { ObserveSearch, ObserveTab } from "@/components/observe-search";
+import type { ObserveSearch } from "@/components/observe-search";
 import { ShowMore } from "@/components/more";
-import { Crumbs, Empty, Page, PageHeader, Skeleton } from "@/components/page";
+import { Empty, Page, Skeleton } from "@/components/page";
 import { ProblemNote } from "@/components/problem";
+import { MonitoringHeader } from "@/components/section-header";
 import { Segmented as RangePicker } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/choice";
@@ -27,30 +28,28 @@ import { relative } from "@/lib/time";
 import { memWords, usageQuery } from "@/lib/usage";
 import { ResourcesView } from "@/routes/project-usage";
 
-const tabs: Array<{ v: ObserveTab; label: string }> = [
-  { v: "overview", label: "Overview" },
-  { v: "resources", label: "Resources" },
-  { v: "errors", label: "Errors" },
-  { v: "requests", label: "Requests" },
-];
+const VIEWS = {
+  health: { to: "/projects/$project/monitoring", title: "Monitoring" },
+  errors: { to: "/projects/$project/monitoring/errors", title: "Errors" },
+  requests: { to: "/projects/$project/monitoring/requests", title: "Requests" },
+  resources: { to: "/projects/$project/monitoring/resources", title: "Resources" },
+} as const;
 
 /**
- * Observability for one project, as a hosting dashboard has it: its traffic
- * at a glance (Overview: totals, requests by status, response time, routes,
- * each app), what it uses of the box and its limit (Resources), what went
- * wrong (Errors) and its traced requests (Requests). One time range and app
- * filter serve the charts on both of the first two; every chart shares a
- * crosshair and marks deploys. The tab is in the address (?tab=errors).
+ * Monitoring for one project: its traffic at a glance (Health: totals,
+ * requests by status, response time, routes, each app), what went wrong
+ * (Errors), its traced requests (Requests) and what it uses of the box and
+ * its limit (Resources). Logs and Page speed are pages beside these. One
+ * time range and app filter serve the charts on Health and Resources; every
+ * chart shares a crosshair and marks deploys.
  */
-export function ObservabilityPage({ project, search }: { project: string; search: ObserveSearch }) {
-  useTitle(`${project} · Observability`);
+export function MonitoringPage({ project, view, search }: { project: string; view: keyof typeof VIEWS; search: ObserveSearch }) {
+  useTitle(`${project} · ${VIEWS[view].title}`);
   useEffect(() => rememberProject(project), [project]);
   const navigate = useNavigate();
-  const tab: ObserveTab = search.tab ?? "overview";
   const range: Range = search.range ?? "24h";
   const app = search.app;
-  const to = (next: ObserveSearch) => void navigate({ to: "/projects/$project/observability", params: { project }, search: next, replace: true });
-  const go = (t: ObserveTab) => void navigate({ to: "/projects/$project/observability", params: { project }, search: { ...search, tab: t === "overview" ? undefined : t } });
+  const to = (next: ObserveSearch) => void navigate({ to: VIEWS[view].to, params: { project }, search: next, replace: true, resetScroll: false });
   const setRange = (r: Range) => to({ ...search, range: r === "24h" ? undefined : (r as ObserveSearch["range"]) });
   const setApp = (a: string | undefined) => to({ ...search, app: a });
   const [tables, setTables] = useState(false);
@@ -59,31 +58,12 @@ export function ObservabilityPage({ project, search }: { project: string; search
   const apps = Object.keys(m.data?.manifest.apps ?? {}).sort();
   // Undefined until the config is read, so an empty state doesn't flash before the apps arrive.
   const hasApps = m.data ? apps.length > 0 : undefined;
-  const open = useQuery({ ...mq.issues(project, "unresolved"), retry: false });
-  const openCount = open.data?.length ?? 0;
-  const charted = tab === "overview" || tab === "resources";
+  const charted = view === "health" || view === "resources";
   const one = app && apps.includes(app) ? app : undefined;
 
   return (
     <Page wide>
-      <PageHeader eyebrow={<Crumbs items={[{ label: project, to: "/projects/$project", params: { project } }, { label: "Observability" }]} />} title="Observability" />
-      <nav className="mt-6 -mb-px flex gap-1 overflow-x-auto border-b border-rule [scrollbar-width:none]" aria-label="Observability">
-        {tabs.map((t) => (
-          <button
-            key={t.v}
-            type="button"
-            onClick={() => go(t.v)}
-            aria-current={tab === t.v ? "page" : undefined}
-            className={cn(
-              "relative flex h-10 shrink-0 items-center gap-2 px-3 text-[0.875rem] transition-colors first:pl-0 first:after:left-0 hover:text-ink after:absolute after:inset-x-2 after:-bottom-px after:h-[2px] after:rounded-full",
-              tab === t.v ? "font-[550] text-ink after:bg-ink" : "text-ink-3 after:bg-transparent",
-            )}
-          >
-            {t.label}
-            {t.v === "errors" && openCount > 0 && <span className="text-xs font-normal text-ink-3 tnum">{openCount}</span>}
-          </button>
-        ))}
-      </nav>
+      <MonitoringHeader project={project} />
 
       {charted && hasApps !== false && (
         <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -104,10 +84,10 @@ export function ObservabilityPage({ project, search }: { project: string; search
         </div>
       )}
 
-      {tab === "overview" && <Overview project={project} apps={apps} app={one} hasApps={hasApps} range={range} tables={tables} onTab={go} />}
-      {tab === "resources" && <ResourcesView project={project} range={range} app={one} tables={tables} />}
-      {tab === "errors" && <Errors project={project} hasApps={hasApps} />}
-      {tab === "requests" && <Requests project={project} hasApps={hasApps} />}
+      {view === "health" && <Health project={project} apps={apps} app={one} hasApps={hasApps} range={range} tables={tables} />}
+      {view === "resources" && <ResourcesView project={project} range={range} app={one} tables={tables} />}
+      {view === "errors" && <Errors project={project} hasApps={hasApps} />}
+      {view === "requests" && <Requests project={project} hasApps={hasApps} />}
     </Page>
   );
 }
@@ -129,10 +109,10 @@ function NoApps({ project, what }: { project: string; what: string }) {
 const lastWords = (r: Range) => (r === "1h" ? "the last hour" : `the last ${ranges.find((x) => x.value === r)!.label}`);
 const MINUTES: Record<Range, number> = { "1h": 60, "24h": 1440, "7d": 10080, "30d": 43200 };
 
-// ------------------------------------------------------------------ overview
+// ------------------------------------------------------------------ health
 
 /** Totals, requests by status and response time over time, routes, each app, and what needs a look. */
-function Overview({ project, apps, app, hasApps, range, tables, onTab }: { project: string; apps: string[]; app?: string; hasApps?: boolean; range: Range; tables: boolean; onTab: (t: ObserveTab) => void }) {
+function Health({ project, apps, app, hasApps, range, tables }: { project: string; apps: string[]; app?: string; hasApps?: boolean; range: Range; tables: boolean }) {
   const totals = useWindowTotals(project, range, app, !!hasApps);
   const history = useQuery({ ...historyQuery(project, range, app), enabled: !!hasApps });
   const traffic = useQuery({
@@ -214,9 +194,9 @@ function Overview({ project, apps, app, hasApps, range, tables, onTab }: { proje
           flush
           label="Open errors"
           aside={
-            <button type="button" onClick={() => onTab("errors")} className="text-ink-2 underline-offset-4 hover:text-ink hover:underline">
+            <Link to="/projects/$project/monitoring/errors" params={{ project }} className="text-ink-2 underline-offset-4 hover:text-ink hover:underline">
               All errors
-            </button>
+            </Link>
           }
         >
           {issues.isPending ? (
@@ -233,9 +213,9 @@ function Overview({ project, apps, app, hasApps, range, tables, onTab }: { proje
           flush
           label="Slowest requests, last 24 hours"
           aside={
-            <button type="button" onClick={() => onTab("requests")} className="text-ink-2 underline-offset-4 hover:text-ink hover:underline">
+            <Link to="/projects/$project/monitoring/requests" params={{ project }} className="text-ink-2 underline-offset-4 hover:text-ink hover:underline">
               All requests
-            </button>
+            </Link>
           }
         >
           {slow.isPending ? (

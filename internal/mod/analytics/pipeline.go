@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/mod/analytics/enrich"
+	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
 // Hit is one raw observation before enrichment. IP and UA are used to
@@ -37,6 +40,8 @@ type Hit struct {
 	Lang bool
 	// FirstVisit is the first-visit cookie's id the edge named, if any.
 	FirstVisit string
+	// Experiments is the versions the edge gave the visitor (edgelog.Entry).
+	Experiments string
 	// NotBrowser is why the edge saw that the request did not come from a
 	// browser (edge hits only; see edgeNotBrowser), or "".
 	NotBrowser string
@@ -54,6 +59,20 @@ type sess struct {
 	id    int64
 	last  time.Time
 	touch Touch
+	// The last page view: one page reported twice, by the edge and by the
+	// script, is one view.
+	page, pageSrc string
+	pageAt        time.Time
+}
+
+// again reports whether a page view is the last one told by the other
+// source. A script that changes the address and then loads the page after
+// all (Astro's router, when it can't swap it in) makes both speak.
+func (s *sess) again(ev *Event) bool {
+	d := ev.TS.Sub(s.pageAt).Abs()
+	was := s.page == ev.Path && s.pageSrc != ev.Src && d <= 2*time.Second
+	s.page, s.pageSrc, s.pageAt = ev.Path, ev.Src, ev.TS
+	return was
 }
 
 // visKey is a visitor of a project, on any of its apps.
@@ -66,6 +85,7 @@ type visKey struct {
 // and page. Attribution saves it with an account that signs up during the
 // visit.
 type Touch struct {
+	ID          int64     `json:"-"` // its row in people.touches, once it has one
 	Session     int64     `json:"session,omitempty"`
 	At          time.Time `json:"at"`
 	Source      string    `json:"source"`
@@ -102,7 +122,7 @@ const (
 // size approximates an event's memory.
 func (e *Event) size() int {
 	return 160 + len(e.Project) + len(e.App) + len(e.Name) + len(e.Host) + len(e.Path) + len(e.RefSource) + len(e.RefHost) +
-		len(e.UTMSource) + len(e.UTMMedium) + len(e.UTMCamp) + len(e.Props)
+		len(e.UTMSource) + len(e.UTMMedium) + len(e.UTMCamp) + len(e.Props) + len(e.Person)
 }
 
 // Pipeline enriches hits, assigns visitors and sessions, buffers events and
@@ -131,6 +151,7 @@ type Pipeline struct {
 	mu       sync.Mutex
 	buf      []Event
 	bufBytes int
+	away     bool // the last flush failed because the database is down
 	sessions map[sessKey]*sess
 	latest   map[visKey]*sess   // each visitor's latest visit on any app of the project
 	dirty    map[[3]string]bool // project, app, day with stored events needing a rollup
@@ -259,14 +280,9 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 	}
 	ev := Event{TS: h.At, Project: h.Project, App: h.App, Kind: h.Kind, Name: h.Name, Host: page.Host, Path: page.Path,
 		RefSource: src, RefHost: refHost, UTMSource: page.UTM["utm_source"], UTMMedium: page.UTM["utm_medium"], UTMCamp: page.UTM["utm_campaign"],
-		Country: pl.Geo.Country(h.IP), Browser: ag.Browser, OS: ag.OS, Device: ag.Device, Visitor: vis, Src: h.Src}
+		Country: pl.Geo.Country(h.IP), Browser: ag.Browser, OS: ag.OS, Device: ag.Device, Visitor: vis, Src: h.Src, Given: given(h.Experiments)}
 	if ev.Kind == "pageview" {
 		ev.Name = "pageview"
-	}
-	if u, ok := h.Props["url"].(string); ok && (h.Name == "Outbound Link: Click" || h.Name == "File Download") {
-		// The script's own events keep where a link went, not its query
-		// string or fragment (they can hold tokens).
-		h.Props["url"] = enrich.StripQuery(u)
 	}
 	if len(h.Props) > 0 {
 		clean := map[string]any{}
@@ -276,6 +292,12 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 			}
 			switch x := v.(type) {
 			case string:
+				// Addresses lose what a page's own address loses.
+				if strings.HasPrefix(x, "/") || h.Name == "$click" && k == "to" {
+					x = enrich.RedactPath(x)
+				} else if strings.HasPrefix(x, "https://") || strings.HasPrefix(x, "http://") {
+					x = enrich.StripQuery(x)
+				}
 				if len(x) > 500 {
 					x = x[:500]
 				}
@@ -297,6 +319,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 		pl.mu.Unlock()
 		return false, "the store is behind; try again shortly"
 	}
+	twice := false
 	if vis == 0 {
 		// No IP and no user agent (a server event): nothing links it to
 		// other hits, so it is a visitor and a visit of its own.
@@ -332,6 +355,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 			s.last = h.At
 		}
 		ev.Session = s.id
+		twice = ev.Kind == "pageview" && s.again(&ev)
 		if pl.latest == nil {
 			pl.latest = map[visKey]*sess{}
 		}
@@ -343,6 +367,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 		if s := pl.latest[visKey{h.Project, vis}]; s != nil {
 			firstID, first = h.FirstVisit, s.touch
 			first.Session = 0
+			ev.Person = h.FirstVisit
 		}
 	}
 	checkout := ""
@@ -354,9 +379,11 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 			}
 		}
 	}
-	pl.buf = append(pl.buf, ev)
-	pl.bufBytes += ev.size()
-	pl.stats.Accepted++
+	if !twice {
+		pl.buf = append(pl.buf, ev)
+		pl.bufBytes += ev.size()
+		pl.stats.Accepted++
+	}
 	full := len(pl.buf) >= 1000
 	pl.mu.Unlock()
 	if checkout != "" {
@@ -365,7 +392,7 @@ func (pl *Pipeline) Add(ctx context.Context, h Hit) (bool, string) {
 	if firstID != "" {
 		pl.FirstVisit(h.Project, firstID, first)
 	}
-	if pl.RT != nil {
+	if pl.RT != nil && ev.Kind != kindAuto && !twice {
 		pl.RT.Add(ev)
 	}
 	// One early flush at a time: a flood must not stack up goroutines
@@ -413,6 +440,7 @@ func (pl *Pipeline) flush(ctx context.Context) error {
 	}
 	if err := pl.Store.Insert(ctx, batch); err != nil {
 		pl.mu.Lock()
+		pl.away = errors.Is(err, platform.ErrDatabaseStarting)
 		if len(pl.buf)+len(batch) <= maxBufferedEvents && pl.bufBytes+bytes <= maxBufferedBytes {
 			pl.buf = append(batch, pl.buf...)
 			pl.bufBytes += bytes
@@ -425,6 +453,7 @@ func (pl *Pipeline) flush(ctx context.Context) error {
 	// The days are dirty once their events are stored: marked earlier, a
 	// rollup could run before the event it was for is in the store.
 	pl.mu.Lock()
+	pl.away = false
 	if pl.dirty == nil {
 		pl.dirty = map[[3]string]bool{}
 	}
@@ -433,6 +462,14 @@ func (pl *Pipeline) flush(ctx context.Context) error {
 	}
 	pl.mu.Unlock()
 	return nil
+}
+
+// Away says that what is buffered can't be stored for now: the database is
+// down. Who can wait before adding more, does.
+func (pl *Pipeline) Away() bool {
+	pl.mu.Lock()
+	defer pl.mu.Unlock()
+	return pl.away && len(pl.buf) > 0
 }
 
 // Forget drops everything pending for project (buffered events, days to
@@ -519,12 +556,13 @@ func (pl *Pipeline) RollupDirty(ctx context.Context) error {
 }
 
 // Restore rebuilds sessions and the realtime view from recent events after
-// a restart.
-func (pl *Pipeline) Restore(ctx context.Context) error {
+// a restart. What came in since is known already.
+func (pl *Pipeline) Restore(ctx context.Context, restart time.Time) error {
 	evs, err := pl.Store.Recent(ctx, pl.now().Add(-time.Hour))
 	if err != nil {
 		return err
 	}
+	evs = slices.DeleteFunc(evs, func(e Event) bool { return e.TS.After(restart) })
 	pl.mu.Lock()
 	if pl.sessions == nil {
 		pl.sessions = map[sessKey]*sess{}
@@ -538,6 +576,9 @@ func (pl *Pipeline) Restore(ctx context.Context) error {
 		}
 		k := sessKey{e.Project, e.App, e.Visitor}
 		s := pl.sessions[k]
+		if s != nil && s.last.After(e.TS) {
+			continue // seen since: a restore that had to wait for the database
+		}
 		if s == nil || s.id != e.Session {
 			s = &sess{id: e.Session, touch: touchOf(&e)}
 			pl.sessions[k] = s
@@ -577,13 +618,20 @@ func (pl *Pipeline) Prune() {
 // any app of project, and where it came from. Sign-ups join it this way:
 // the account gets the visit's source.
 func (pl *Pipeline) Visit(ctx context.Context, project, ip, ua string, at time.Time) (Touch, bool) {
+	_, t, ok := pl.going(ctx, project, ip, ua, at)
+	return t, ok
+}
+
+// going is the visit going on now for the person behind ip and ua: its id,
+// and where it came from.
+func (pl *Pipeline) going(ctx context.Context, project, ip, ua string, at time.Time) (int64, Touch, bool) {
 	if at.IsZero() {
 		at = pl.now()
 	}
 	at = at.UTC()
 	vis := pl.visitor(ctx, dayOf(at), project, ip, ua)
 	if vis == 0 {
-		return Touch{}, false
+		return 0, Touch{}, false
 	}
 	keys := []visKey{{project, vis}}
 	if at.Sub(at.Truncate(24*time.Hour)) < SessionIdle {
@@ -595,10 +643,10 @@ func (pl *Pipeline) Visit(ctx context.Context, project, ip, ua string, at time.T
 	defer pl.mu.Unlock()
 	for _, k := range keys {
 		if s := pl.latest[k]; s != nil && at.Sub(s.last) <= SessionIdle {
-			return s.touch, true
+			return s.id, s.touch, true
 		}
 	}
-	return Touch{}, false
+	return 0, Touch{}, false
 }
 
 // Run flushes every second, rolls up every 10 seconds and prunes sessions.

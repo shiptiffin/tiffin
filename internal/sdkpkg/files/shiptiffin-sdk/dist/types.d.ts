@@ -141,6 +141,15 @@ export interface AppConfig {
      * response it is streaming. Not for static apps.
      */
     timeoutSeconds?: number;
+    /**
+     * The most page requests one running copy of the app works on at once,
+     * 1-1000. Default 20. 20 more wait in line for up to a second and the rest
+     * get a busy page, so a crowd can't take the app down. Files (images,
+     * scripts), live connections and downloads under way don't count. Raise it
+     * for an app that mostly waits on other services, lower it for one whose
+     * pages are heavy. Not for static apps or workers.
+     */
+    concurrency?: number;
     /** App-specific plain environment variables (merged over the top-level `env`). */
     env?: Record<string, string>;
     /**

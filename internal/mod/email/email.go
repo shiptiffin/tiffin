@@ -325,8 +325,17 @@ func (m *Module) willSend(ctx context.Context, p *platform.Platform, project str
 	return d == DeliveryRelay, err
 }
 
-// accept takes a finished raw message from the API or SMTP and routes it.
+// accept takes a finished raw message from the API or SMTP and routes it. A
+// production message it can't take is reported as the project's problem.
 func (m *Module) accept(ctx context.Context, p *platform.Platform, project, preview, source, id, mailFrom string, rcpt []string, raw []byte) (*Result, error) {
+	res, err := m.take(ctx, p, project, preview, source, id, mailFrom, rcpt, raw)
+	if err != nil && preview == "" {
+		m.reportRefused(ctx, p, project, err)
+	}
+	return res, err
+}
+
+func (m *Module) take(ctx context.Context, p *platform.Platform, project, preview, source, id, mailFrom string, rcpt []string, raw []byte) (*Result, error) {
 	if err := ensureSchema(ctx, p.DB.SQL()); err != nil {
 		return nil, err
 	}
@@ -442,6 +451,30 @@ func Send(ctx context.Context, p *platform.Platform, project string, msg Message
 	return mod.send(ctx, p, project, "api", msg)
 }
 
+// Sender is the address a project's mail comes from ("" without email).
+func Sender(ctx context.Context, p *platform.Platform, project string) (string, error) {
+	s, err := mod.settings(ctx, p, project)
+	if err != nil || s == nil {
+		return "", err
+	}
+	return s.From, nil
+}
+
+// Leaves reports whether a project's mail goes out of the box, rather than
+// into its dev inbox.
+func Leaves(ctx context.Context, p *platform.Platform, project string) (bool, error) {
+	return mod.willSend(ctx, p, project)
+}
+
+// StatusOf is how far a message got ("" when it is no longer kept).
+func StatusOf(ctx context.Context, p *platform.Platform, project, id string) string {
+	r, err := getRecord(ctx, p.DB.SQL(), project, id)
+	if err != nil {
+		return ""
+	}
+	return r.Status
+}
+
 func (m *Module) send(ctx context.Context, p *platform.Platform, project, source string, msg Message) (*Result, error) {
 	s, err := m.settings(ctx, p, project)
 	if err != nil {
@@ -554,6 +587,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 		defer t.Stop()
 		for {
 			m.housekeep(ctx, p)
+			m.checkSenders(ctx, p)
 			select {
 			case <-ctx.Done():
 				return

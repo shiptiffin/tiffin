@@ -40,7 +40,7 @@ func Classify(op Op) (Tier, string) {
 			case "auth":
 				return TierIrreversible, "deletes every user account, session and organization of the project"
 			case "analytics":
-				return TierIrreversible, "deletes all collected analytics events"
+				return TierReversible, "stops collecting analytics; what was collected stays for its retention (tiffin analytics delete removes it)"
 			case "email":
 				return TierReversible, "removes the email service; undo restores it"
 			}

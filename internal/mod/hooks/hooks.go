@@ -48,11 +48,6 @@ const dataDir = "/var/lib/tiffin/hooks"
 
 var mod = &Module{}
 
-var (
-	consumersMu sync.Mutex
-	consumers   []consumer
-)
-
 func init() {
 	platform.Register(mod)
 	backup.Include("hooks", dataDir)
@@ -64,6 +59,7 @@ type Module struct {
 	st      *store
 	now     func() time.Time
 	wake    chan struct{}
+	taking  chan struct{} // wakes the consumers' worker
 	inline  bool          // tests: route and deliver in the request
 	deliver hookDeliverer // tests: a fake queue
 
@@ -103,6 +99,7 @@ func (m *Module) Start(ctx context.Context, p *platform.Platform) error {
 		go func() { <-ctx.Done(); _ = srv.Close() }()
 	}
 	go m.loop(ctx)
+	go m.takeLoop(ctx)
 	return nil
 }
 
@@ -111,7 +108,7 @@ func (m *Module) setup(p *platform.Platform, st *store) {
 	if m.now == nil {
 		m.now = time.Now
 	}
-	m.wake = make(chan struct{}, 1)
+	m.wake, m.taking = make(chan struct{}, 1), make(chan struct{}, 1)
 	m.forgetClaims()
 }
 

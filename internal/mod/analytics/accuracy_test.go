@@ -29,7 +29,7 @@ func accuracyFixture(t *testing.T) *Module {
 	p := &platform.Platform{DB: db, Engine: change.NewEngine(db), Home: root, DataRoot: root, Domain: "box.test", Log: slog.Default()}
 	applyManifest(t, db, `{"project":"shop","apps":{"web":{"routes":["shop"]},"docs":{"routes":["docs-shop"]}},"services":{"analytics":{}}}`)
 	applyManifest(t, db, `{"project":"blog","apps":{"site":{"routes":["blog"]}},"services":{"analytics":{}}}`)
-	st, err := OpenSQLite(filepath.Join(root, "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(root, "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestProjectVisitorsAndSelfReferrals(t *testing.T) {
 // visitor hash; a gap of more than 30 minutes still starts a new one.
 func TestSessionsBridgeMidnight(t *testing.T) {
 	ctx := context.Background()
-	st, err := OpenSQLite(filepath.Join(t.TempDir(), "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(t.TempDir(), "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

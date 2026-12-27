@@ -86,6 +86,7 @@ type FilterQuery struct {
 	Browser     string `query:"browser" maxLength:"100" doc:"Only visitors on this browser, as listed in browsers (Chrome, Mobile Safari)"`
 	OS          string `query:"os" maxLength:"100" doc:"Only visitors on this system, as listed in os (Mac OS X, Android)"`
 	Device      string `query:"device" enum:"desktop,mobile,tablet" doc:"Only visitors on this kind of device"`
+	Version     string `query:"version" pattern:"^[a-z][a-z0-9-]{0,39}:[a-z]$" doc:"Only visits that were given this version in an experiment's latest round: price:b"`
 }
 
 func (f FilterQuery) filters() Filters { return Filters(f) }
@@ -142,10 +143,8 @@ func resolve(period, fromDay, toDay string, now time.Time) (from, to time.Time, 
 }
 
 func (m *Module) ready(ctx context.Context, project string) error {
-	if m.store == nil {
-		p := api.NewProblem(409, "precondition", "analytics runs on a Tiffin box; this server was started without --box")
-		p.Hint = "use a box: tiffin up"
-		return p
+	if err := m.running(); err != nil {
+		return err
 	}
 	if err := api.PrincipalFrom(ctx).Require(tokens.ScopeRead, project); err != nil {
 		return err
@@ -349,8 +348,11 @@ type Setup struct {
 func (m *Module) RegisterAPI(a huma.API, _ *platform.Platform) {
 	m.registerPrivacyAPI(a)
 	m.registerRevenueAPI(a)
+	m.registerDelete(a)
 	m.registerBoxAPI(a)
 	m.registerFunnelAPI(a)
+	m.registerJourneyAPI(a)
+	m.registerRollupAPI(a)
 	m.registerNextAPI(a)
 	huma.Register(a, api.Untrusted(api.Op("analytics-overview", http.MethodGet, "/v1/analytics/overview", "analytics overview", api.RiskRead,
 		"Show web analytics",

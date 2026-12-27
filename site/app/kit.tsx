@@ -113,7 +113,7 @@ export function Section({
 export function Answer({ children, label = "In short" }: { children: ReactNode; label?: string }) {
   return (
     <div className="kit-answer">
-      <p className="kit-answer-label">{label}</p>
+      {label ? <p className="kit-answer-label">{label}</p> : null}
       <div className="kit-answer-body">{children}</div>
     </div>
   );

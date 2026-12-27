@@ -81,8 +81,9 @@ func (r *rt) table() switchboard.Table {
 		t.Envs[k] = &e
 	}
 	for _, st := range states {
+		lim := r.requestLimits(r.ctx, st.Project, st.App)
 		e := &switchboard.Env{Project: st.Project, App: st.App, Preview: st.Preview, Live: st.Live, Stopped: st.Stopped, Sleeping: st.Sleeping,
-			Assets: r.assetsDir(st.Project, st.App, st.Preview), Timeout: r.requestTimeout(r.ctx, st.Project, st.App), Cgroup: r.peerDir(st.Project)}
+			Assets: r.assetsDir(st.Project, st.App, st.Preview), Timeout: lim.timeout, Concurrency: lim.concurrency, Cgroup: r.peerDir(st.Project)}
 		for _, in := range st.Instances {
 			e.Instances = append(e.Instances, switchboard.Instance{Name: in.Name, Port: in.Port, FreshConns: in.FreshConns})
 		}
@@ -207,33 +208,43 @@ func (r *rt) refreshIfNeeded(ctx context.Context) error {
 	return r.p.RefreshRoutes(ctx)
 }
 
-func (r *rt) setTimeout(project, app string, d time.Duration) {
+// requestLimits is what an app's requests are held to.
+type requestLimits struct {
+	timeout     time.Duration // how long one may take (timeoutSeconds)
+	concurrency int           // how many one instance works on at once; 0 is the default
+}
+
+func limitsOf(a *manifest.App) requestLimits {
+	return requestLimits{timeout: a.Timeout(), concurrency: a.Concurrency}
+}
+
+func (r *rt) setLimits(project, app string, l requestLimits) {
 	r.mu.Lock()
-	old, had := r.timeouts[project+"/"+app]
-	r.timeouts[project+"/"+app] = d
+	old, had := r.limits[project+"/"+app]
+	r.limits[project+"/"+app] = l
 	r.mu.Unlock()
-	if had && old != d {
-		_ = r.syncEdge() // the next request gets the new limit
+	if had && old != l {
+		_ = r.syncEdge() // the next request gets the new limits
 	}
 }
 
-// requestTimeout is how long one request to the app may take: its
-// timeoutSeconds, read once and then kept current by Reconcile.
-func (r *rt) requestTimeout(ctx context.Context, project, app string) time.Duration {
+// requestLimits are the app's, read once and then kept current by Reconcile.
+func (r *rt) requestLimits(ctx context.Context, project, app string) requestLimits {
 	r.mu.Lock()
-	d, ok := r.timeouts[project+"/"+app]
+	l, ok := r.limits[project+"/"+app]
 	r.mu.Unlock()
 	if ok {
-		return d
+		return l
 	}
 	spec, err := r.appSpec(ctx, project, app)
 	if err != nil {
-		return manifest.DefaultTimeout
+		return requestLimits{timeout: manifest.DefaultTimeout}
 	}
+	l = limitsOf(spec)
 	r.mu.Lock()
-	r.timeouts[project+"/"+app] = spec.Timeout()
+	r.limits[project+"/"+app] = l
 	r.mu.Unlock()
-	return spec.Timeout()
+	return l
 }
 
 // Wake starts a sleeping app environment for the switchboard ("project/app"

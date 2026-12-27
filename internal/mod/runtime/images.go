@@ -470,9 +470,9 @@ func (r *rt) forget(ctx context.Context, project, app string) error {
 	r.forgetFiles(project, app, "", true)
 	r.trashDisks(project, app)
 	r.mu.Lock()
-	for k := range r.timeouts {
+	for k := range r.limits {
 		if p, a, _ := strings.Cut(k, "/"); p == project && (app == "" || a == app) {
-			delete(r.timeouts, k)
+			delete(r.limits, k)
 		}
 	}
 	r.mu.Unlock()

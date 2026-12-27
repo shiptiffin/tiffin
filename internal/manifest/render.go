@@ -311,6 +311,9 @@ func appNode(name string, a App, implied string) *node {
 	if a.TimeoutSeconds != 0 {
 		n.set("timeoutSeconds", num(a.TimeoutSeconds))
 	}
+	if a.Concurrency != 0 {
+		n.set("concurrency", num(a.Concurrency))
+	}
 	if len(a.Env) > 0 {
 		n.set("env", strMap(a.Env))
 	}

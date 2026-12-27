@@ -1,15 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, BarChart3, Clock, Database, FolderOpen, Mail, Moon, Plus, UserRound, Zap } from "lucide-react";
+import { ArrowUpRight, Clock, Database, FolderOpen, Mail, Moon, Plus, UserRound, Zap } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
-import { mod, mod2, mod3, mq } from "@/api/modules";
+import { mod, mod3, mq } from "@/api/modules";
 import { q } from "@/api/queries";
 import { allDeploysQuery, appKind, DeployRow, inFlight, sourceWords, startedBy, useNow, useProjectDeploys, versions } from "@/components/deploy-parts";
 import { useTitle } from "@/components/favicon";
 import { Empty, Page, Skeleton } from "@/components/page";
 import { PilotLight, type PilotState } from "@/components/pilot";
 import { ProblemNote } from "@/components/problem";
+import { NeedsYou } from "@/components/needs-you";
 import { ReadOnlyBanner } from "@/components/read-only";
 import { EditCodeButton } from "@/components/edit-code";
 import { AddMenu, APP_WORDS } from "@/components/start-add-menu";
@@ -27,8 +28,8 @@ import { ProjectIcon } from "@/components/project-icon";
 import { DomainsSummary } from "@/components/project-domains";
 
 /**
- * A project's overview, like Vercel's: its name, one status line and live
- * address; then Production (each app: what's live and where, its last
+ * A project's overview: its name, one status line and live address; what
+ * needs a person today (or that nothing does); then Production (each app: what's live and where, its last
  * deploy, requests and errors) and the latest deployments; on the side its
  * services with a fact and a way straight in, and its domains.
  */
@@ -56,7 +57,7 @@ export function ProjectPage({ project }: { project: string }) {
   const crons = res.filter((r) => r.address.startsWith("cron/"));
   const queues = res.filter((r) => r.address.startsWith("queue/"));
   const empty = p.data && res.filter((r) => r.address !== "project").length === 0;
-  const services = (["postgres", "valkey", "storage", "email", "auth", "analytics"] as const).filter((x) => has(`service/${x}`));
+  const services = (["postgres", "valkey", "storage", "email", "auth"] as const).filter((x) => has(`service/${x}`));
   const addingApps = staged.flatMap((e) => (e.kind === "set" && e.path[0] === "apps" && e.path.length === 2 && e.to !== undefined && !apps.some((a) => a.name === e.path[1]) ? [e.path[1] as string] : []));
   const addingAuth = staged.some((e) => e.kind === "service" && e.service === "auth" && e.to === "on");
   const writer = can("apply:reversible");
@@ -150,6 +151,8 @@ export function ProjectPage({ project }: { project: string }) {
           </div>
         </Empty>
       ) : (
+        <>
+        {apps.length > 0 && <NeedsYou project={project} />}
         <div className="mt-10 grid items-start gap-x-12 gap-y-12 xl:grid-cols-[minmax(0,1fr)_340px]">
           <div className="min-w-0">
             <section aria-labelledby="prod-h">
@@ -190,7 +193,7 @@ export function ProjectPage({ project }: { project: string }) {
           <aside className="flex min-w-0 flex-col gap-10">
             <section aria-labelledby="svc-h">
               <SectionHead id="svc-h" title="Services">
-                {/* Database, KV, Files, Email, Analytics and Jobs are always there; Auth is the one part that's added. */}
+                {/* Database, KV, Files, Email and Jobs are always there; Auth is the one part that's added. */}
                 {writer && man && !services.includes("auth") && !addingAuth && (
                   <button
                     type="button"
@@ -209,7 +212,6 @@ export function ProjectPage({ project }: { project: string }) {
                   {services.includes("storage") && <FilesRow project={project} />}
                   {services.includes("email") && <EmailRow project={project} />}
                   {services.includes("auth") && <SignInRow project={project} />}
-                  {services.includes("analytics") && <AnalyticsRow project={project} />}
                   <JobsRow project={project} crons={crons.map((c) => c.spec as { schedule?: string })} queues={queues.length} />
                   {addingParts.map((w) => (
                     <PendingRow key={w} words={w} />
@@ -219,6 +221,7 @@ export function ProjectPage({ project }: { project: string }) {
             {apps.some((a) => a.spec?.role !== "worker") && <DomainsSummary project={project} />}
           </aside>
         </div>
+        </>
       )}
     </Page>
   );
@@ -475,20 +478,6 @@ function SignInRow({ project }: { project: string }) {
       title={PARTS.auth.name}
       to={pth(project, "/users")}
       fact={a.isError ? <span className="text-danger">Not answering</span> : !s ? <Skeleton className="mt-1 h-3.5 w-24" /> : s.users === 0 ? "No one has signed up yet" : <>{count(s.users, "person", "people")}{s.signups7d > 0 && <> · {int(s.signups7d)} new this week</>}</>}
-    />
-  );
-}
-
-function AnalyticsRow({ project }: { project: string }) {
-  const a = useQuery({ queryKey: ["analytics", project, "24h", "box"], queryFn: () => mod2.analytics(project, "24h"), ...quiet });
-  const t = a.data?.totals;
-  return (
-    <ServiceRow
-      icon={<BarChart3 />}
-      title={PARTS.analytics.name}
-      sub="last 24 hours"
-      to={pth(project, "/analytics")}
-      fact={a.isError ? <span className="text-danger">Not answering</span> : !t ? <Skeleton className="mt-1 h-3.5 w-24" /> : t.pageviews === 0 ? "No visits yet today" : <>{count(t.visitors, "visitor")} · {count(t.pageviews, "page view")}</>}
     />
   );
 }

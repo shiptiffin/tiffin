@@ -83,6 +83,16 @@ func Include(name, path string, units ...string) {
 	includes[name] = include{path, units}
 }
 
+// Covers says whether every backup set has the file or directory at path.
+func Covers(path string) bool {
+	for _, inc := range included() {
+		if path == inc.path || strings.HasPrefix(path, inc.path+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func included() map[string]include {
 	incMu.Lock()
 	defer incMu.Unlock()
@@ -555,6 +565,9 @@ func repoInfo(ctx context.Context) ([]repoBackup, error) { return repoInfoOf(ctx
 // prune drops sets whose pgBackRest backup has expired, and failed sets
 // older than a week.
 func prune(ctx context.Context, p *platform.Platform) {
+	for _, old := range pruneBroken(postgres.DataDir, time.Now()) {
+		p.Log.Info("backup: removed the data folder kept from a broken database", "path", old)
+	}
 	info, err := repoInfo(ctx)
 	if err != nil {
 		return

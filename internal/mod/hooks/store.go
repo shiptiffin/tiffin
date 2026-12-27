@@ -60,6 +60,13 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS stripe_keys (
 		source TEXT NOT NULL, object TEXT NOT NULL, key TEXT NOT NULL, via TEXT NOT NULL, at INTEGER NOT NULL,
 		PRIMARY KEY(source, object)) WITHOUT ROWID`,
+	// How far each of the box's consumers is with an event (consumers.go).
+	`CREATE TABLE IF NOT EXISTS taken (
+		event INTEGER NOT NULL, consumer TEXT NOT NULL, project TEXT NOT NULL, received_at INTEGER NOT NULL,
+		state TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', next_try INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(event, consumer)) WITHOUT ROWID`,
+	`CREATE INDEX IF NOT EXISTS taken_due ON taken(state, next_try)`,
+	`CREATE INDEX IF NOT EXISTS taken_project ON taken(consumer, project)`,
 }
 
 type store struct {
@@ -301,6 +308,9 @@ func (s *store) purge(ctx context.Context, now time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE received_at < ?`, now.Add(-keepEvents).UnixMilli()); err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM taken WHERE received_at < ?`, now.Add(-keepEvents).UnixMilli()); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM stripe_keys WHERE at < ?`, now.Add(-keepRoutes).UnixMilli())
 	return err
 }
@@ -309,6 +319,9 @@ func (s *store) purge(ctx context.Context, now time.Time) error {
 func (s *store) forget(ctx context.Context, source string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM taken WHERE event IN (SELECT id FROM events WHERE source = ?)`, source); err != nil {
+		return err
+	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE source = ?`, source); err != nil {
 		return err
 	}

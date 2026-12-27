@@ -63,6 +63,7 @@ func (e *routeEdge) SetRoutes(rs []edge.Route) error {
 func (*routeEdge) Switchboard() string                  { return "" }
 func (*routeEdge) TableSource(func() switchboard.Table) {}
 func (*routeEdge) SyncTable() error                     { return nil }
+func (*routeEdge) Crowds() ([]switchboard.Crowd, error) { return nil, nil }
 func (*routeEdge) Busy([]string) (int64, error)         { return 0, nil }
 func (*routeEdge) Activity() (map[string]time.Time, error) {
 	return nil, nil

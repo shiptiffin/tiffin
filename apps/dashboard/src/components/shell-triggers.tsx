@@ -1,8 +1,9 @@
+import { Plus } from "lucide-react";
 import type { ComponentProps } from "react";
 import { roleCopy, useMe } from "@/lib/me";
 
 /** A click on a trigger before its menu has loaded is kept, and the menu opens when it arrives. */
-const early = { who: false, project: false };
+const early = { who: false, project: false, add: false };
 export function clickedEarly(which: keyof typeof early): boolean {
   const v = early[which];
   early[which] = false;
@@ -31,6 +32,20 @@ export function WhoTrigger(props: ComponentProps<"button">) {
       </span>
       <span className="min-w-0 flex-1 truncate text-left">{label}</span>
       {role && roleCopy[role]?.label.toLowerCase() !== label.toLowerCase() && <span className="text-xs text-ink-3">{roleCopy[role]?.label.toLowerCase()}</span>}
+    </button>
+  );
+}
+
+/** The sidebar's Add row: the services a project doesn't use yet. */
+export function AddServiceTrigger(props: ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      className="flex h-[30px] w-full items-center gap-2.5 rounded-[7px] px-2.5 text-[0.875rem] text-ink-3 transition-colors duration-[var(--dur-state)] hover:bg-paper-hover hover:text-ink data-[state=open]:bg-paper-select data-[state=open]:text-ink lg:hover:bg-side-hover lg:data-[state=open]:bg-side-select"
+      {...props}
+    >
+      <Plus aria-hidden className="size-4 shrink-0" />
+      Add a service
     </button>
   );
 }

@@ -280,6 +280,19 @@ func TestSendFromMyDomainGivesUpAndPermissions(t *testing.T) {
 		t.Fatal("a refused start was saved")
 	}
 
+	// The box's own domain is the box's: setting it up would look done and
+	// still leave every email refused.
+	code, m = s.call(s.owner, "POST", "/v1/projects/shop/email/sending-domain", `{"domain":"`+s.p.Domain+`"}`)
+	if code != 422 || !strings.Contains(m["detail"].(string), "shop@"+s.p.Domain) {
+		t.Fatalf("the box's own domain: %d %v", code, m)
+	}
+	if why := mod.senderFault(s.ctx, s.p, "shop", "hello@"+s.p.Domain); !strings.Contains(why, "Set it to shop@"+s.p.Domain) {
+		t.Fatalf("the box's own sender: %q", why)
+	}
+	if why := mod.senderFault(s.ctx, s.p, "shop", "shop@"+s.p.Domain); why != "" {
+		t.Fatalf("the project's own sender: %q", why)
+	}
+
 	// A domain whose DNS isn't connected: the records are listed to copy.
 	pw := "SG.full"
 	_ = setRelay(s.ctx, s.p, &Relay{Provider: ProviderSendGrid, Host: "smtp.sendgrid.net", Port: 587, TLS: TLSStartTLS, Username: "apikey"}, &pw)

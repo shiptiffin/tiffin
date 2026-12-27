@@ -250,6 +250,9 @@ func (s *Server) api() http.Handler {
 	mux.HandleFunc("GET /v1/activity", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.board.Activity())
 	})
+	mux.HandleFunc("GET /v1/crowds", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, s.board.Crowds())
+	})
 	mux.HandleFunc("GET /v1/cert", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, CertStatus(r.URL.Query().Get("host")))
 	})

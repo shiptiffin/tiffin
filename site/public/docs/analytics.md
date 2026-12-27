@@ -1,7 +1,7 @@
 # Analytics
 
 The box counts visits to every app of every project: analytics is always there
-(list it in `services` only to set `retentionDays`). No script is needed for page views, nothing is sent to anyone else,
+(list it in `services` only to set `retentionDays`). Page views need no script, nothing is sent to anyone else,
 and no cookie banner is needed for it: there are no cookies.
 
 ```ts
@@ -73,6 +73,61 @@ connected, of each payment: see [Marketing attribution](#marketing-attribution).
   systems and devices from [uap-core](https://github.com/ua-parser/uap-core).
 - Days are UTC.
 
+## Journeys and clicks
+
+The edge adds one small script to every app's pages, so clicks, forms and time on a page
+are recorded without any code or deploy:
+
+```sh
+tiffin analytics paths --project shop --period 7d       # landing pages, exits, clicks, forms, sources
+tiffin analytics journeys --project shop --outcome bounced   # single visits, step by step
+tiffin analytics journeys --project shop --who customers     # people who had bought before
+tiffin analytics box-journeys                                # every project, a line each
+```
+
+`paths` adds the visits up: how far they got and whether they were by new or returning
+people; the same for each landing page, source and campaign; how long pages were read, how
+far down they were seen and where people went next; the pages visits end on; the buttons
+and links clicked, with those clicked again and again because nothing happened; and forms
+begun against forms sent. `journeys` follows single visits from page to page, with the
+details of custom events (which plan, which exam) and questions to the
+[front desk](https://shiptiffin.com/docs/front-desk.md). Both take the same filters as the overview, and `--version KEY:b`
+keeps the visits that were given one version of an [experiment](https://shiptiffin.com/docs/experiments.md). In the dashboard
+they are under **Analytics › Journeys**, and every project's together under **Journeys**.
+
+Each visit counts once, at the furthest it got:
+
+| Outcome | Means |
+|---|---|
+| `bounced` | Saw one page and did nothing on it |
+| `left` | Looked around and left |
+| `goal` | Reached the last step of the project's funnel |
+| `signed_up` | Sent a `Signup`, `Subscribe`, `Lead` or similar event |
+| `bought` | Sent a `Purchase` or similar event, or Stripe reported its checkout paid |
+
+- Events a page sends by itself don't count as doing something: those in its first three
+  seconds, and names such as `offer_seen` or `pricing_view`. Loading a page again is
+  still one page.
+- Journeys and [marketing attribution](#marketing-attribution) read the same visits.
+  Attribution says which source, ad or link brought each buyer; journeys say what they did
+  on the way. With the [first-visit cookie](#the-first-visit-cookie) a visit also shows
+  whether its visitor had been here, signed up or bought before. Without it, or for
+  visitors in the EU, EEA and UK, visits on different days stay unlinked.
+- Only visits where a browser said what happened are in them. One that loaded pages and said
+  nothing is counted apart, as `silent`: mostly scrapers that call themselves Chrome, with
+  the few people who asked not to be tracked. The overview still counts it.
+- Recorded: the words on a button or link (long numbers and email addresses masked), where a link goes, a
+  form's name, seconds in view, scroll depth and errors in the browser, which also become
+  [issues](https://shiptiffin.com/docs/observe.md#errors). Never recorded: what people type, or the page's content.
+- A label that repeats what the visitor typed on the page, or a file's name, is not
+  recorded. Put `data-tiffin-private` on lists of people or other private data that your
+  server sends, to keep clicks inside them out.
+- Browsers sending Global Privacy Control or Do Not Track, visitors who used the site's
+  opt-out link (`/_tiffin/opt-out`), and test tools record nothing.
+- The script is `/_tiffin/site.js` on the app's own host. The edge adds it only to HTML pages it loads
+  for a visitor, and not where the page's content security policy would refuse it. An app
+  opts out by answering with the header `X-Tiffin-Scripts: off`.
+
 ## The script (optional)
 
 For single-page apps, custom events, outbound link clicks and file downloads, add
@@ -143,7 +198,8 @@ Attribution answers "which sources and campaigns bring us customers". With it on
 
 - **Campaigns** (`campaigns`, default on): `utm_source`, `utm_medium`, `utm_campaign`
   (and `utm_term`, `utm_content`) and `ref` tags are kept, and filter everything like any
-  other dimension.
+  other dimension. A tag that names a known site is that site: `utm_source=google` and a
+  click from google.com are both Google.
 - **Sign-ups** (`signups`, default on): each new account keeps where the visit it signed
   up in came from: the source, the referrer site, the campaign tags, the first page and
   the country. A visit is found when the sign-up comes from the same browser and network
@@ -166,9 +222,11 @@ Attribution answers "which sources and campaigns bring us customers". With it on
 change but not apply it (`403`, "an API key can't turn on marketing attribution"); people
 in the dashboard and the owner token can. The plan step says it is turning
 attribution on and names the privacy text's version, so History records what the person
-was shown. Turning it off is irreversible: it deletes the sign-up sources, checkout
-returns, first visits and payments it collected. Anyone whose browser sends Global
-Privacy Control is left out of all of it.
+was shown. Turning it off stops it and disconnects Stripe. The payments stay; what links
+visits, sign-ups and payments to people is deleted 30 days later, as the privacy text
+says, unless you turn it on again. `tiffin analytics delete shop --what people` (or
+`sales`) removes it at once. Anyone whose browser sends Global Privacy Control is left
+out of all of it.
 
 **Your privacy policy has to say so.** Attribution is marketing measurement, which the
 cookie-free exemption for audience measurement doesn't cover (CNIL, 2025). The box writes
@@ -217,7 +275,7 @@ The box then counts each Stripe event routed to the project and imports the last
 months of payments, refunds and subscriptions with the source's key. On a shared source
 it imports only what routes to this project. `tiffin analytics stripe status` shows the
 connection, the import and any warning. Connecting again runs a failed import again.
-`tiffin analytics stripe disconnect` deletes the payments; the hook and its key stay.
+`tiffin analytics stripe disconnect` stops counting; the payments, the hook and its key stay.
 
 Connections made before hooks created their own webhook endpoint at `/_tiffin/stripe`.
 That path now answers `410`. Connect again once the project has a Stripe hook: the old
@@ -255,7 +313,9 @@ name.
 2. The Stripe customer's email, matched to an account of the project's sign-in.
 3. The visit the buyer came back to from Checkout (a page with `?session_id=cs_...`, as
    Stripe's success URL sends): credited to that visit, with no account.
-4. An earlier payment by the same Stripe customer: a renewal, credited like the first.
+4. An earlier payment by the same Stripe customer: credited like the first.
+
+A payment is a **renewal** when it continues a subscription. Buying again is a new payment.
 
 The rest show as unmatched, with the reason; `tiffin analytics revenue match` tries again
 (after you add `metadata.tiffin_user`, say).
@@ -281,7 +341,7 @@ await revenue({ id: order.id, amount: 1999, currency: "eur", user: user.id }, { 
 ```
 
 `amount` is in the currency's smallest unit; `refund: "<id of the payment>"` records a
-refund, `renewal: true` a renewal. Without `user`, the request's visit gets the credit.
+refund, `renewal: true` a subscription going on. Without `user`, the request's visit gets the credit.
 
 ### The first-visit cookie
 
@@ -305,6 +365,10 @@ the first visit for 90 days:
 
 - Never with Global Privacy Control. `/_tiffin/opt-out` on every host of the app stops it
   and deletes what it remembered; the privacy text links it.
+- It also tells [journeys](#journeys-and-clicks) which visits are one person's: whether they
+  had been here before, and signed up or bought. Opting out unlinks them,
+  `tiffin analytics delete --what people` unlinks everyone, and after 90 days visits are
+  unlinked by themselves.
 - Turning it on needs a person, like attribution itself.
 
 ## Web Vitals
@@ -542,20 +606,22 @@ their name and the properties the site's own code sends. Visitors are told apart
 by a code computed from the site, the visitor's IP address and browser string,
 and a secret that changes every day; the code can't be turned back into either,
 and each day's secret is deleted within 48 hours, so visits on different days
-can't be linked, even by us.
+can't be linked, even by us, unless the [first-visit cookie](#the-first-visit-cookie) is on.
 
-**What is not collected.** No cookies, and nothing else is stored on or read
-back from the visitor's device. No IP addresses or browser strings are stored.
+**What is not collected.** Unless you turn the first-visit cookie on, no cookies, and
+nothing else is stored on or read back from the visitor's device. No IP addresses or browser strings are stored.
 No location finer than the country. No names, email addresses or account IDs
-(email addresses in page addresses are replaced with `[email]`; links followed
-out of the site are kept without their query string or fragment). No tracking
+(in page addresses, email addresses become `[email]`, IDs `[id]` and codes in private
+links `[private]`; links followed out of the site are kept without their query string or fragment). No tracking
 across sites: the same person on two sites is two unrelated visitors. Bots are
-not counted, and neither is anyone whose browser sends Global Privacy Control.
+not counted, and neither is anyone whose browser sends Global Privacy Control. While the site
+tries versions of a page ([experiments](https://shiptiffin.com/docs/experiments.md)), a visit also notes which it was shown.
 
 **Where it is kept, and for how long.** On the server that runs the site, and
 nowhere else: nothing is sent to Tiffin or to any other company. Visits are kept
-for `retentionDays` (365 by default) and then deleted; turning analytics off, or
-destroying the project, deletes all of them.
+for `retentionDays` (365 by default) and then deleted. Turning analytics off stops it and
+keeps them until then; `tiffin analytics delete`, or destroying the project, deletes all of
+them.
 
 **Your part.** Custom events hold whatever your code sends: don't send user IDs,
 email addresses or anything else that identifies a person, unless your privacy
@@ -591,12 +657,19 @@ visit statistics and the request logs.
 
 ## Storage and limits
 
-Events and daily rollups live in one SQLite file on the data disk
-(`/var/lib/tiffin/analytics/analytics.db`), written in batches every second; the
-realtime view is kept in memory and rebuilt from the file when the box restarts.
-This comfortably handles side-project traffic (hundreds of thousands of events a
-day). The store sits behind a small interface so a Postgres store (partitioned
-events) can replace it for busier boxes. Deleting the project deletes its analytics
-data; shortening `retentionDays` deletes older events.
+Events, visits, people and sales live in the box's Postgres, in the platform's own
+database (`tiffin_platform`), written in batches every second and backed up with the
+rest of it. No app can read that database. The realtime view is kept in memory and
+rebuilt when the box restarts. This comfortably handles side-project traffic (hundreds
+of thousands of events a day). Deleting the project deletes its analytics data;
+shortening `retentionDays` deletes older events.
+
+While Postgres is down your sites keep being counted: page views wait in the access
+log, Stripe events in the webhook inbox, clicks, sign-ups and Web Vitals in memory. Only
+those in memory are lost if the box also restarts before Postgres is back.
+
+A box from before v0.44 moves its analytics over from the SQLite files it used, in the
+first start after the update. It asks both sides every question the dashboard asks, and
+stays on the files if one answer differs. `tiffin doctor` says which it is on.
 
 What analytics doesn't do yet: see [What works and what doesn't](https://shiptiffin.com/docs/limits.md#analytics).

@@ -11,7 +11,7 @@ import (
 
 func TestEstimateLoss(t *testing.T) {
 	ctx := context.Background()
-	st, err := OpenSQLite(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,10 +27,11 @@ func TestEstimateLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &Module{store: st}
+	m.started.Store(true)
 	del := change.Op{Action: change.Delete, Address: "service/analytics"}
 	l, err := m.EstimateLoss(ctx, nil, "shop", del)
-	if err != nil || l == nil || l.Counts[0].N != 6 || l.Counts[0].Unit != "event" || l.Bytes < 6*rowOverhead {
-		t.Fatalf("delete: %+v %v", l, err)
+	if err != nil || l != nil {
+		t.Fatalf("turning it off loses nothing: %+v %v", l, err)
 	}
 	shorten := change.Op{Action: change.Update, Address: "service/analytics",
 		Before: json.RawMessage(`{"retentionDays":365}`), After: json.RawMessage(`{"retentionDays":30}`)}

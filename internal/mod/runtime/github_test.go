@@ -662,6 +662,60 @@ func TestGitHubLatePushNeverRollsBack(t *testing.T) {
 	}
 }
 
+// A newer push that changes nothing under an app's watch paths never deploys
+// the app, so it must not cancel the older one that does: the change would
+// be lost with nothing said.
+func TestGitHubNewerPushElsewhereKeepsTheBuild(t *testing.T) {
+	g := newGHHarness(t)
+	ctx := t.Context()
+	g.connect()
+	const repo = "octo/shop"
+	first, err := g.f.AddRepo(repo, false, map[string]string{"web/index.html": "<h1>v1</h1>", "api/main.go": "package main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := g.mf.Apps["site"]
+	a.Git, a.Watch = &manifest.Git{Repo: repo, Branch: "main", Path: "web", Previews: manifest.PreviewsOff}, []string{"web/**"}
+	g.mf.Apps["site"] = a
+	g.apply()
+	web, _ := g.f.Commit(repo, "main", map[string]string{"web/index.html": "<h1>v2</h1>"}, "web")
+	late, _ := g.f.PushPayload(repo, "main")
+	late["before"] = first
+	g.f.Commit(repo, "main", map[string]string{"api/main.go": "package main // v2"}, "api")
+	newer, _ := g.f.PushPayload(repo, "main")
+	newer["before"] = web
+	if dl, _ := g.f.Deliver("push", newer); !strings.Contains(dl.Reply, "nothing under the watch paths") {
+		t.Fatalf("api push: %+v", dl)
+	}
+	// Its delivery arrives after the newer push...
+	if dl, _ := g.f.Deliver("push", late); !strings.Contains(dl.Reply, "deploying") {
+		t.Fatalf("late web push: %+v", dl)
+	}
+	d := g.waitFor("site", func(d *Deploy) bool { return d.Commit == web })
+	if d.Status != StatusLive {
+		t.Fatalf("web: %+v", d)
+	}
+	// ...or a restart cuts its build short and it is tried again.
+	again, err := g.r.enqueue(ctx, &ghJob{Project: "shop", App: "site", Repo: repo, SHA: web, Branch: "main", Trigger: "redeploy", Resuming: true, By: "box", Path: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := g.waitFor("site", func(d *Deploy) bool { return d.ID == again.ID }); d.Status != StatusLive {
+		t.Fatalf("after a restart: %+v", d)
+	}
+	// A commit the app has changed since is still left behind.
+	old, err := g.r.enqueue(ctx, &ghJob{Project: "shop", App: "site", Repo: repo, SHA: first, Branch: "main", Trigger: "push", By: "test", Path: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := g.waitFor("site", func(d *Deploy) bool { return d.ID == old.ID }); d.Status != StatusSkipped {
+		t.Fatalf("old: %+v", d)
+	}
+	if _, body := g.get("shop.tiffin.localhost", "/"); body != "<h1>v2</h1>" {
+		t.Fatalf("live: %q", body)
+	}
+}
+
 // A push a restart cut short (a box update mid-build) is built again on
 // start. The deploy records the repository as its URL and the app spec as
 // owner/name; the retry must match the two, as on a real box.

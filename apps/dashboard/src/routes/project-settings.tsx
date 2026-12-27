@@ -16,6 +16,7 @@ import { change, pendingFor, usePending } from "@/lib/staged";
 import { CreateKeyDialog, KeyList, keyProjects, onlyKeys } from "./keys";
 import { ProjectIconSettings } from "@/components/project-icon-settings";
 import { CopyAndMove, StoppedNote } from "@/components/project-copy";
+import { AttributionView } from "@/components/analytics-attribution";
 import { AppsSettings } from "@/components/settings-apps";
 import { DeployAddresses } from "@/components/deploy-addresses";
 import { KeepVersions } from "@/components/keep-versions";
@@ -26,7 +27,7 @@ import { SettingsNav, useSettingsSection, type SettingsSection } from "@/compone
 /**
  * A project's settings, one section at a time (the sub-navigation keeps the
  * section in the URL's #hash): General (title, icon, sleep, earlier versions), Apps (how each runs and
- * builds), Services (sign-in on or off; the other parts are always there), API keys, Copy & move,
+ * builds), Services (sign-in on or off; the other parts are always there), Tracking & privacy (what analytics keeps about visits), API keys, Copy & move,
  * and the Danger zone (Delete all data in a part, its restore, Delete project). Environment variables and domains have their own pages.
  */
 export function ProjectSettingsPage({ project }: { project: string }) {
@@ -48,6 +49,7 @@ export function ProjectSettingsPage({ project }: { project: string }) {
     { id: "general", label: "General" },
     ...(apps.length > 0 ? [{ id: "apps", label: apps.length === 1 ? "App" : "Apps" }] : []),
     { id: "services", label: "Services" },
+    ...(apps.length > 0 ? [{ id: "tracking", label: "Tracking & privacy" }] : []),
     { id: "keys", label: "API keys" },
     { id: "copy", label: "Copy & move" },
     { id: "danger", label: "Danger zone" },
@@ -107,6 +109,8 @@ export function ProjectSettingsPage({ project }: { project: string }) {
               {m.data ? <AppsSettings project={project} manifest={man} /> : <Skeleton className="h-40" />}
             </Section>
           )}
+
+          {active === "tracking" && <AttributionView project={project} />}
 
           {active === "services" && (
             <>

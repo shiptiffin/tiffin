@@ -287,6 +287,17 @@ func TestAPI(t *testing.T) {
 		t.Fatalf("edge protection: %+v", p)
 	}
 
+	// More requests at once than an app takes: counted, until the box holds the limit.
+	if got := dig(st, "settings", "busy"); got != "count" {
+		t.Errorf("a new box starts with busy %v", got)
+	}
+	if code, out, _ := e.call(e.owner, "PUT", "/v1/protect", map[string]any{"busy": "on"}); code != 200 || dig(out, "settings", "busy") != "on" || dig(out, "settings", "limits", "auth", "requests") != float64(5) {
+		t.Errorf("busy on: %d %v", code, out)
+	}
+	if code, _, _ := e.call(e.owner, "PUT", "/v1/protect", map[string]any{"busy": "maybe"}); code != 422 {
+		t.Errorf("busy maybe: %d", code)
+	}
+
 	// Scoped and read-only tokens cannot change box-wide protection.
 	reader := e.token("all", "read")
 	scoped := e.token([]string{"shop"}, "full")

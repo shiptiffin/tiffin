@@ -156,7 +156,7 @@ test("touch id → project → secrets → people → confirm it's you → touch
   await expect(page.getByRole("region", { name: "Production" }).getByRole("link", { name: "web", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Services" }).getByRole("link", { name: /^Database/ })).toBeVisible();
 
-  // Secrets are write-only (the project's Environment Variables page).
+  // Secrets are write-only (the project's Environment variables page).
   await page.goto("/projects/hello/env");
   await expect(page.getByText("STRIPE_SECRET_KEY")).toBeVisible();
   await page.getByRole("button", { name: "Add variable" }).click();
@@ -221,7 +221,7 @@ test("usage → copies apply at once → undo → removing a database asks first
   page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && problems.push(m.text()));
   await signIn(page, baseURL!);
 
-  await page.goto("/projects/notes/usage");
+  await page.goto("/projects/notes/monitoring/resources");
   await page.getByRole("button", { name: "Details" }).click();
   const search = page.getByRole("spinbutton", { name: "search copies" });
   await expect(search).toHaveAttribute("aria-valuenow", "1");

@@ -80,7 +80,7 @@ func (m *Module) noteFirstVisit(project, id string, t Touch) {
 	if !edge.ValidFirstVisitID(id) {
 		return
 	}
-	if err := m.attr.putFirstVisit(context.Background(), project, id, t); err != nil && m.p != nil {
+	if err := m.later(context.Background(), "a first visit", project, func(ctx context.Context) error { return m.attr.putFirstVisit(ctx, project, id, t) }); err != nil && m.p != nil {
 		m.p.Log.Error("analytics first visit", "project", project, "err", err)
 	}
 }
@@ -94,9 +94,20 @@ func (m *Module) choose(w http.ResponseWriter, r *http.Request, choice string) {
 	}
 	if c, err := r.Cookie(edge.FirstVisitCookie); err == nil && edge.ValidFirstVisitID(c.Value) {
 		if site, ok := m.sites.Lookup(r.Context(), r.Host, "/"); ok {
-			m.attr.mu.Lock()
-			_, _ = m.attr.db.ExecContext(r.Context(), `DELETE FROM first_visits WHERE project = ? AND id = ?`, site.Project, c.Value)
-			m.attr.mu.Unlock()
+			ctx := context.WithoutCancel(r.Context()) // they asked; closing the page doesn't undo it
+			err := m.later(ctx, "a visitor who asked to be forgotten", site.Project, func(ctx context.Context) error {
+				err := m.attr.forgetFirstVisit(ctx, site.Project, c.Value)
+				if err == nil {
+					err = m.pipe.Flush(ctx)
+				}
+				if err == nil {
+					err = m.store.ForgetPeople(ctx, site.Project, c.Value, time.Time{})
+				}
+				return err
+			})
+			if err != nil && m.p != nil {
+				m.p.Log.Error("analytics: forgetting a visitor", "project", site.Project, "err", err)
+			}
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: edge.FirstVisitCookie, Value: "", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
@@ -123,10 +134,10 @@ func (m *Module) optOut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host := html.EscapeString(strings.Split(r.Host, ":")[0])
-	body := `<p>This site can remember, for 90 days, which site first sent you here, with a cookie that holds a random code and nothing else.</p>
+	body := `<p>This site can remember, for 90 days, which site first sent you here and that you have been here before, with a cookie that holds a random code and nothing else.</p>
 <form method="post"><button type="submit">Don't remember me</button></form>`
 	if done {
-		body = `<p><strong>Done.</strong> ` + host + ` won't remember your first visit, and what it had remembered is deleted. This choice is kept in a cookie for a year; clearing your cookies undoes it.</p>`
+		body = `<p><strong>Done.</strong> ` + host + ` won't remember you, and what it had remembered is deleted. This choice is kept in a cookie for a year; clearing your cookies undoes it.</p>`
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = io.WriteString(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Visit tracking on `+host+`</title>

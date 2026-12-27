@@ -46,6 +46,7 @@ func (f *fakeEdge) SetRoutes(rs []edge.Route) error {
 func (f *fakeEdge) Switchboard() string                     { return "127.0.0.1:1" }
 func (f *fakeEdge) TableSource(func() switchboard.Table)    {}
 func (f *fakeEdge) SyncTable() error                        { return nil }
+func (f *fakeEdge) Crowds() ([]switchboard.Crowd, error)    { return nil, nil }
 func (f *fakeEdge) Busy([]string) (int64, error)            { return 0, nil }
 func (f *fakeEdge) Activity() (map[string]time.Time, error) { return nil, nil }
 

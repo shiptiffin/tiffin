@@ -28,7 +28,7 @@ func signupFixture(t *testing.T, analytics string) (*Module, *httptest.Server) {
 	p := &platform.Platform{DB: db, Tokens: tokens.NewManager(db), Engine: change.NewEngine(db), Home: root, DataRoot: root, Domain: "box.test",
 		PublicURL: "https://dashboard.box.test:8443", Log: slog.Default()}
 	applyManifest(t, db, `{"project":"shop","apps":{"web":{"routes":["shop"]}},"services":{"analytics":`+analytics+`}}`)
-	st, err := OpenSQLite(filepath.Join(root, "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(root, "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

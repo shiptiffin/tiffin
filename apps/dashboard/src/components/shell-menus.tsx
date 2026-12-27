@@ -11,7 +11,9 @@ import { passkeyWords } from "@/lib/webauthn";
 import { setTheme, useTheme, type ThemePref } from "@/lib/theme";
 import { cn } from "@/lib/cn";
 import { signOut } from "@/lib/command-history";
-import { clickedEarly, WhoTrigger } from "./shell-triggers";
+import { SERVICES, type Service } from "@/lib/services";
+import { SERVICE_ICON } from "./service-icons";
+import { clickedEarly, AddServiceTrigger, WhoTrigger } from "./shell-triggers";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/dropdown";
 
 // The shell's menus and the phone nav sheet: loaded just after the first paint
@@ -129,5 +131,32 @@ function ThemeRow() {
         ))}
       </div>
     </div>
+  );
+}
+
+/** The services a project doesn't use yet; choosing one opens its page, which says how to begin. */
+export function AddServiceMenu({ project, services }: { project: string; services: Service[] }) {
+  const navigate = useNavigate();
+  const [early] = useState(() => clickedEarly("add"));
+  return (
+    <Menu defaultOpen={early}>
+      <MenuTrigger asChild>
+        <AddServiceTrigger />
+      </MenuTrigger>
+      <MenuContent align="start" className="w-72">
+        {SERVICES.filter((s) => services.includes(s.id)).map((s) => {
+          const Icon = SERVICE_ICON[s.id];
+          return (
+            <MenuItem key={s.id} className="h-auto items-start py-2" onSelect={() => void navigate({ to: s.to, params: { project } })}>
+              <Icon aria-hidden className="mt-0.5" />
+              <span className="min-w-0">
+                <span className="block text-[0.875rem] leading-5 text-ink">{s.label}</span>
+                <span className="block text-xs text-ink-3">{s.sub}</span>
+              </span>
+            </MenuItem>
+          );
+        })}
+      </MenuContent>
+    </Menu>
   );
 }

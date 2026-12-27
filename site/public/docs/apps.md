@@ -386,6 +386,7 @@ apps: {
     packages: ["ffmpeg", "chromium"],             // Debian packages in the app's image
     disk: { data: "5GB", ".renders": "20GB" },    // folders kept across deploys, with sizes
     timeoutSeconds: 3600,                         // one request may take an hour (default 15 min)
+    concurrency: 40,                              // page requests one copy works on at once (default 20)
   },
 }
 ```
@@ -442,6 +443,11 @@ apps: {
   Lift them in the app: `export default { port, fetch, idleTimeout: 0,
   maxRequestBodySize: 4 * 1024 ** 3 }` (or `server.timeout(req, 0)` for one route).
   Next.js has neither.
+- **Requests at once:** one copy of an app works on up to `concurrency` page requests at
+  once, 20 by default. When a crowd arrives, 20 more wait in line for up to a second and
+  the rest get a busy page, so the app stays up. Raise it (up to 1000) for an app that
+  mostly waits on other services, such as an AI model; lower it for one whose pages are
+  heavy. See [When a crowd arrives](https://shiptiffin.com/docs/protection.md#when-a-crowd-arrives).
 - **Uploads:** no size limit on request bodies; they stream to the app as they arrive.
   With the WAF on (see [Protection](https://shiptiffin.com/docs/protection.md)), it inspects the first 12.5 MB of a body and passes
   the rest through, and its rules refuse some content types (a raw
@@ -601,7 +607,8 @@ apps: {
 Rapid pushes to one branch coalesce: while one builds, only the newest waiting push is
 built next (the ones in between show as *skipped*). A push is checked against its branch
 on GitHub before it deploys: one that arrives after the branch moved on (a late or replayed
-delivery) is skipped, so an older commit never replaces a newer one. A commit message with `[skip deploy]`
+delivery) is skipped, so an older commit never replaces a newer one. Newer commits that change
+nothing under the app's `watch` paths don't count: the older one still deploys. A commit message with `[skip deploy]`
 or `[skip ci]` deploys nothing. On the app's page: the connected repository and branch,
 each version's commit (message, author, SHA), **Redeploy** and **Disconnect repo**.
 
@@ -1148,7 +1155,7 @@ repository finds them by `fastapi` (or Flask, Django...) in `pyproject.toml`,
 - **Traces.** FastAPI (0.142 and later) exports OpenTelemetry traces, metrics and logs by
   itself when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and the box sets it. With
   `fastapi[opentelemetry]` (or `fastapi[standard]`) installed, each request is a trace in
-  Observability, under the edge's request ID. Without it, FastAPI prints one line at start
+  Monitoring, under the edge's request ID. Without it, FastAPI prints one line at start
   saying so and carries on; `FastAPI(telemetry={"auto_configure": False})` turns it off.
 - **Services** are env vars, so Python libraries take them as they are:
   - `DATABASE_URL` is a `postgresql://` URL through the pooler (PgBouncer in transaction

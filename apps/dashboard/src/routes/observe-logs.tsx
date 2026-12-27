@@ -43,6 +43,7 @@ import {
 import { LineDetail, LogsTable, searchTerms } from "@/components/logs-table";
 import { NotOnBox, Page, PageHeader, Skeleton, Untrusted } from "@/components/page";
 import { PilotLight } from "@/components/pilot";
+import { MonitoringHeader } from "@/components/section-header";
 import { ProblemNote } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/choice";
@@ -116,7 +117,7 @@ export function LogsPage({ q = "*", project, since = "1h", live, inProject }: Lo
 
   const set = (o: Partial<LogsSearch>) =>
     inProject && project
-      ? navigate({ to: "/projects/$project/logs", params: { project }, search: { q: q === "*" ? undefined : q, since: since === "1h" ? undefined : since, live, ...o }, replace: true })
+      ? navigate({ to: "/projects/$project/monitoring/logs", params: { project }, search: { q: q === "*" ? undefined : q, since: since === "1h" ? undefined : since, live, ...o }, replace: true })
       : navigate({ to: "/logs", search: { q: q === "*" ? undefined : q, project, since: since === "1h" ? undefined : since, live, ...o }, replace: true });
   const setQuery = (next: string) => set({ q: next === "*" ? undefined : next });
   const setFacets = (f: Facets) => setQuery(compose(f, parsed.text));
@@ -278,17 +279,15 @@ export function LogsPage({ q = "*", project, since = "1h", live, inProject }: Lo
 
   return (
     <Page full>
-      <PageHeader
-        eyebrow={inProject ? undefined : healthCrumbs}
-        title="Logs"
-        lede={
-          inProject
-            ? `What ${project}’s apps print, the requests they serve, and their builds.`
-            : scope
-              ? `What ${scope}’s apps print and the requests they serve.`
-              : "What the box’s own services write: Tiffin, the stores, the system."
-        }
-      />
+      {inProject && project ? (
+        <MonitoringHeader project={project} />
+      ) : (
+        <PageHeader
+          eyebrow={healthCrumbs}
+          title="Logs"
+          lede={scope ? `What ${scope}’s apps print and the requests they serve.` : "What the box’s own services write: Tiffin, the stores, the system."}
+        />
+      )}
 
       <div style={{ ["--logs-time" as string]: withDate ? "9rem" : "5.75rem" }}>
         <form

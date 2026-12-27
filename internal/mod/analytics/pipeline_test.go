@@ -130,12 +130,13 @@ func TestRollupDaysFollowStoredEvents(t *testing.T) {
 // next flush cannot write it back, and its hits until it is turned on again.
 func TestDeletionDropsPendingEvents(t *testing.T) {
 	ctx := t.Context()
-	st, err := OpenSQLite(filepath.Join(t.TempDir(), "analytics.db"))
+	st, err := openTestStore(t, filepath.Join(t.TempDir(), "analytics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
 	m := &Module{store: st, pipe: testPipeline(st), vit: &Vitals{Store: st}}
+	m.started.Store(true)
 	m.rt = m.pipe.RT
 	now := time.Now()
 	for _, p := range []string{"shop", "blog"} {

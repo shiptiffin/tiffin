@@ -16,7 +16,7 @@ func browserHit(at time.Time, app, url, ref string) Hit {
 
 func sqlitePipeline(t *testing.T, set Settings) (*Pipeline, Store) {
 	t.Helper()
-	st, err := OpenSQLite(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,11 +105,11 @@ func TestCheckoutReturn(t *testing.T) {
 
 func TestAttrStore(t *testing.T) {
 	ctx := context.Background()
-	s, err := openAttrStore(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.close()
+	s := openTestRecords(t, st)
 	at := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	first := &Touch{At: at.Add(-72 * time.Hour), Source: "Hacker News", Landing: "/"}
 	if err := s.putSignup(ctx, "shop", Signup{UserID: "u1", At: at, Matched: "visit", Visit: Touch{Session: 9, Source: "Google", Landing: "/pricing"}, First: first}); err != nil {
@@ -153,7 +153,7 @@ func TestPrivacyText(t *testing.T) {
 		t.Fatalf("basic text:\n%s", basic)
 	}
 	full := privacyText(Settings{Attribution: true, Campaigns: true, Signups: true, FirstVisitCookie: "ask-eu"}, true)
-	for _, want := range []string{"utm_source", "saved with your account", "when you pay", "Article 6(1)(f)", "tiffin_first_visit", "unless they agree", "/_tiffin/opt-out"} {
+	for _, want := range []string{"utm_source", "saved with your account", "when you pay", "Article 6(1)(f)", "tiffin_first_visit", "been here before", "without the cookie described below", "unless they agree", "/_tiffin/opt-out"} {
 		if !strings.Contains(full, want) {
 			t.Errorf("full text lacks %q:\n%s", want, full)
 		}

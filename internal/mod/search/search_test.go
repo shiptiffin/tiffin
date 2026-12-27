@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/edge"
+	"github.com/shiptiffin/tiffin/internal/mod/platdb/pgtest"
 	"github.com/shiptiffin/tiffin/internal/mod/runtime"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/state"
@@ -161,9 +162,14 @@ func newHarness(t *testing.T) *harness {
 	if err := m.init(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	if m.hist, err = openHist(":memory:"); err != nil {
-		t.Fatal(err)
+	for _, pr := range []string{"shop", "other"} {
+		for _, q := range []string{`INSERT INTO projects(name, version) VALUES (?, 1)`, `INSERT INTO resources(project, address, spec) VALUES (?, 'project', '{}')`} {
+			if _, err := db.SQL().Exec(q, pr); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+	m.hist = &histStore{pgtest.Open(t, db)}
 	h.m = m
 	return h
 }

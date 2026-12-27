@@ -164,8 +164,8 @@ type rt struct {
 	// gh is the GitHub connection and its deploy queue.
 	gh    ghState
 	keyMu sync.Mutex // creating Next.js Server Actions keys
-	// timeouts caches each app's request time limit ("project/app").
-	timeouts map[string]time.Duration
+	// limits caches each app's request limits ("project/app").
+	limits map[string]requestLimits
 	// quotas holds disk folders to their sizes.
 	quotas *quotas
 	// drains: replaced instances draining before they are removed.
@@ -215,7 +215,7 @@ func (m *Module) start(ctx context.Context, p *platform.Platform, opt Options) e
 	}
 	r := &rt{p: p, opt: opt, st: store{db: p.DB, cache: newStateCache()}, eng: opt.Engine, bld: opt.Builder, ctx: ctx,
 		build: make(chan struct{}, 1), locks: map[string]*sync.Mutex{}, ports: map[int]string{}, leftover: map[string]bool{},
-		lastSeen: map[string]time.Time{}, visited: map[string]time.Time{}, seenDirty: map[string]bool{}, wakeTried: map[string]time.Time{}, hooks: newHookTokens(), timeouts: map[string]time.Duration{}, warm: warmSlot{poll: 10 * time.Second, quiet: time.Minute}}
+		lastSeen: map[string]time.Time{}, visited: map[string]time.Time{}, seenDirty: map[string]bool{}, wakeTried: map[string]time.Time{}, hooks: newHookTokens(), limits: map[string]requestLimits{}, warm: warmSlot{poll: 10 * time.Second, quiet: time.Minute}}
 	if bb, ok := opt.Builder.(*boxBuilder); ok && bb.diskPressure == nil {
 		bb.diskPressure = r.diskPressure
 	}
@@ -276,6 +276,9 @@ func (m *Module) start(ctx context.Context, p *platform.Platform, opt Options) e
 		if err := h.RemoveHelpers(ctx); err != nil {
 			r.p.Log.Warn("runtime: remove leftover helper containers", "err", err)
 		}
+	}
+	if err := r.noteEarlierReleases(ctx); err != nil {
+		r.p.Log.Error("release history: earlier deploys", "err", err)
 	}
 	go r.loop(ctx)
 	go r.resumeReports(ctx, true)
@@ -696,7 +699,7 @@ func (m *Module) Reconcile(ctx context.Context, p *platform.Platform, project, a
 	if err := json.Unmarshal(spec, &a); err != nil {
 		return err
 	}
-	r.setTimeout(project, app, a.Timeout())
+	r.setLimits(project, app, limitsOf(&a))
 	var errs []error
 	for _, s := range states {
 		if err := r.converge(ctx, s.Project, s.App, s.Preview, &a); err != nil {

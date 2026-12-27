@@ -26,6 +26,7 @@ var stripeEvents = []string{
 	"checkout.session.completed", "checkout.session.async_payment_succeeded",
 	"invoice.paid",
 	"customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
+	"charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed",
 }
 
 type stripeAPI struct{ c *stripeapi.Client }
@@ -93,6 +94,16 @@ type stCharge struct {
 	ReceiptEmail       string                 `json:"receipt_email"`
 	BalanceTransaction ref[stBalanceTxn]      `json:"balance_transaction"`
 	BillingDetails     struct{ Email string } `json:"billing_details"`
+}
+
+type stDispute struct {
+	ID       string        `json:"id"`
+	Charge   ref[struct{}] `json:"charge"`
+	Amount   int64         `json:"amount"`
+	Currency string        `json:"currency"`
+	Reason   string        `json:"reason"`
+	Status   string        `json:"status"`
+	Created  int64         `json:"created"`
 }
 
 type stRefund struct {
@@ -175,21 +186,15 @@ type stSubscription struct {
 	Metadata  map[string]string `json:"metadata"`
 	StartDate int64             `json:"start_date"`
 	EndedAt   int64             `json:"ended_at"`
+	TrialEnd  int64             `json:"trial_end"`
+	CancelAt  int64             `json:"cancel_at"`
 	// Discounts are ids, or objects when expanded; LatestInvoice likewise.
 	Discounts     []stDiscountRef      `json:"discounts"`
 	LatestInvoice ref[stInvoiceTotals] `json:"latest_invoice"`
 	Items         struct {
 		Data []struct {
-			Quantity int64 `json:"quantity"`
-			Price    struct {
-				Product    ref[struct{}] `json:"product"`
-				UnitAmount *int64        `json:"unit_amount"`
-				Currency   string        `json:"currency"`
-				Recurring  *struct {
-					Interval      string `json:"interval"`
-					IntervalCount int64  `json:"interval_count"`
-				} `json:"recurring"`
-			} `json:"price"`
+			Quantity int64   `json:"quantity"`
+			Price    stPrice `json:"price"`
 		} `json:"data"`
 	} `json:"items"`
 }

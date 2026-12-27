@@ -201,10 +201,16 @@ func (m *Module) CheckPlan(ctx context.Context, p *platform.Platform, project st
 
 func (m *Module) config(p *platform.Platform, dsn string) Config {
 	return Config{
-		DSN:                dsn,
-		Keys:               m.keys,
-		PublicURL:          p.PublicURL,
-		Log:                p.Log,
+		DSN:       dsn,
+		Keys:      m.keys,
+		PublicURL: p.PublicURL,
+		Log:       p.Log,
+		GaveUp: func(ctx context.Context, project, app, name, where, reason string) {
+			p.Report(ctx, platform.Problem{Project: project, App: app, Source: "job", Group: name, Where: where, Title: "Gave up on " + name, Detail: reason})
+		},
+		Recovered: func(ctx context.Context, project, app, name string) {
+			p.Solved(ctx, platform.Problem{Project: project, App: app, Source: "job", Group: name})
+		},
 		AllowNets:          allowNets(),
 		SelfIPs:            selfIPs(p),
 		URLRatePerMinute:   urlRate(),

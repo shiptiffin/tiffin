@@ -38,6 +38,16 @@ test("No code makes a project with its data parts and nothing to pick", async ({
   await expect(page).toHaveURL(new RegExp(`/projects/${name}$`));
   const nav = page.getByRole("navigation", { name: "Main" });
   // Overview's name carries "N not working" when a part is down (a Mac's box runs no Postgres or KV).
-  for (const part of ["Overview", "Database", "KV", "Files", "Jobs", "Activity", "Settings"]) await expect(nav.getByRole("link", { name: new RegExp(`^${part}( \\d+ not working)?$`) })).toBeVisible();
-  for (const part of ["Deployments", "Email", "Auth"]) await expect(nav.getByRole("link", { name: part, exact: true })).toHaveCount(0);
+  for (const part of ["Overview", "Activity", "Settings"]) await expect(nav.getByRole("link", { name: new RegExp(`^${part}( \\d+ not working)?$`) })).toBeVisible();
+  // Every service is there: in the list when it holds something (or can't be read), else behind Add.
+  const add = nav.getByRole("button", { name: "Add a service" });
+  await expect(add).toBeVisible();
+  const listed = await nav.getByRole("link").allInnerTexts();
+  await add.click();
+  await expect(page.getByRole("menuitem").first()).toBeVisible();
+  const offered = await page.getByRole("menuitem").allInnerTexts();
+  for (const part of ["Database", "KV", "Files", "Jobs", "Webhooks"]) expect([...listed, ...offered].filter((t) => t.trim().startsWith(part)), part).toHaveLength(1);
+  expect(offered.some((t) => /^(Email|Auth)/.test(t))).toBe(false);
+  await page.keyboard.press("Escape");
+  for (const part of ["Deployments", "Analytics", "Email", "Auth"]) await expect(nav.getByRole("link", { name: part, exact: true })).toHaveCount(0);
 });

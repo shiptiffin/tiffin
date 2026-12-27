@@ -10,35 +10,62 @@ import (
 
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/hooks"
+	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
-// hookEvent takes a Stripe event the hooks module routed to a project:
-// once per event id, it is queued and the worker applies it (fetching
-// what it needs with the source's key). Events of other providers, of
-// projects without a connection or attribution, and types revenue does
-// not read are skipped.
+// hookEvent applies a Stripe event the hooks module routed to a project. The
+// inbox keeps it and calls again when this fails, or when Postgres is down.
 func (m *Module) hookEvent(ctx context.Context, e hooks.Event) error {
-	if m == nil || m.p == nil || m.attr == nil || e.Provider != manifest.VerifyStripe || e.Project == "" {
-		return nil
-	}
-	if _, ok := m.stripeConn(ctx, e.Project); !ok || !m.Settings(ctx, e.Project).Attribution {
-		return nil
+	if e.Provider != manifest.VerifyStripe || e.Project == "" {
+		return hooks.Skip
 	}
 	var ev stEvent
 	if err := json.Unmarshal(e.Body, &ev); err != nil || ev.ID == "" || !contains(stripeEvents, ev.Type) {
-		return nil
+		return hooks.Skip
 	}
-	fresh, err := m.attr.addEvent(ctx, e.Project, &ev, time.Now())
+	if !m.started.Load() {
+		return platform.ErrDatabaseStarting
+	}
+	if _, ok := m.stripeConn(ctx, e.Project); !ok || !m.Settings(ctx, e.Project).Attribution {
+		return hooks.Skip
+	}
+	err := m.processEvent(ctx, e.Project, &ev)
+	if permanent(err) {
+		return hooks.GiveUp(err)
+	}
+	return err
+}
+
+// handOver gives the Stripe events that were still waiting in this file back
+// to the inbox, which keeps them since v0.43.1, and drops the file's copy.
+func (s *attrStore) handOver(ctx context.Context, again func(ctx context.Context, consumer, project, eventID string) error) error {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'stripe_events'`).Scan(&n); err != nil || n == 0 {
+		return err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT project, id FROM stripe_events WHERE done = 0 ORDER BY rowid`)
 	if err != nil {
 		return err
 	}
-	if fresh {
-		m.kickStripe()
+	defer rows.Close()
+	for rows.Next() {
+		var project, id string
+		if err := rows.Scan(&project, &id); err != nil {
+			return err
+		}
+		if err := again(ctx, "analytics", project, id); err != nil {
+			return err
+		}
 	}
-	return nil
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	_, err = s.db.ExecContext(ctx, `DROP TABLE stripe_events`)
+	return err
 }
 
-// stripeInline processes events and back-fills in the request (tests).
+// stripeInline back-fills in the request (tests).
 var stripeInline = false
 
 // stripeGone answers what Stripe still sends to /_tiffin/stripe, the
@@ -47,73 +74,6 @@ var stripeInline = false
 func (m *Module) stripeGone(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusGone, map[string]string{"error": "/_tiffin/stripe is retired: Stripe events go to /_tiffin/hooks/<source> on the box " +
 		"(see tiffin hooks sources list), and revenue reads them from the project's Stripe hook. Delete this endpoint in the Stripe Dashboard."})
-}
-
-// kickStripe has the worker look at the queue (in tests: works it now).
-func (m *Module) kickStripe() {
-	if stripeInline {
-		m.drainStripe(context.Background())
-		return
-	}
-	st := m.rev()
-	st.worker.Do(func() {
-		go func() {
-			for {
-				m.drainStripe(context.Background())
-				select {
-				case <-st.wake:
-				case <-time.After(time.Minute):
-				}
-			}
-		}()
-	})
-	select {
-	case st.wake <- struct{}{}:
-	default:
-	}
-}
-
-const maxEventAttempts = 6
-
-// drainStripe processes the queued events, oldest first. A failure is tried
-// again on the next pass (a minute later), up to maxEventAttempts times.
-func (m *Module) drainStripe(ctx context.Context) {
-	st := m.rev()
-	if time.Since(st.purged) > time.Hour {
-		st.purged = time.Now()
-		_ = m.attr.purgeEvents(ctx, time.Now())
-	}
-	seen := map[int64]bool{}
-	for {
-		evs, err := m.attr.pendingEvents(ctx, 50)
-		if err != nil || len(evs) == 0 {
-			return
-		}
-		progress := false
-		for _, q := range evs {
-			if seen[q.rowid] {
-				continue
-			}
-			seen[q.rowid], progress = true, true
-			ectx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			err := m.processEvent(ectx, q.project, &q.ev)
-			cancel()
-			switch {
-			case err == nil:
-				_ = m.attr.eventDone(ctx, q.rowid, "", false)
-			case q.attempts+1 >= maxEventAttempts || permanent(err):
-				_ = m.attr.eventDone(ctx, q.rowid, err.Error(), false)
-				if m.p != nil && m.p.Log != nil {
-					m.p.Log.Error("analytics: Stripe event", "project", q.project, "event", q.ev.ID, "err", err)
-				}
-			default:
-				_ = m.attr.eventDone(ctx, q.rowid, err.Error(), true)
-			}
-		}
-		if !progress {
-			return
-		}
-	}
 }
 
 // permanent: Stripe refused the request for good (a missing permission, an
@@ -135,6 +95,12 @@ func (m *Module) processEvent(ctx context.Context, project string, ev *stEvent) 
 	}
 	obj := ev.Data.Object
 	switch {
+	case strings.HasPrefix(ev.Type, "charge.dispute."):
+		var d stDispute
+		if err := json.Unmarshal(obj, &d); err != nil {
+			return err
+		}
+		return m.recordDispute(ctx, project, &d, time.Unix(ev.Created, 0))
 	case strings.HasPrefix(ev.Type, "charge."):
 		var o struct {
 			ID string `json:"id"`
@@ -195,6 +161,9 @@ func (m *Module) invoiceHints(ctx context.Context, project string, in *stInvoice
 	if ref == "" && sub != "" {
 		ref = m.attr.subscriptionRef(ctx, project, sub)
 	}
+	if lines := payLines(in.Lines.Data); len(lines) > 0 {
+		h.Lines = lines // over its checkout's: they say what was billed this time
+	}
 	return mergeHints(h, hints{Invoice: in.ID, Subscription: sub, BillingReason: in.BillingReason, RefUser: ref, Email: in.CustomerEmail})
 }
 
@@ -202,7 +171,8 @@ func (m *Module) invoiceHints(ctx context.Context, project string, in *stInvoice
 // buyer's return visit and to the account it names.
 func (m *Module) recordSession(ctx context.Context, project string, sa *stripeAPI, s *stSession) error {
 	h := sessionHints(s)
-	if err := m.sessionItems(ctx, project, sa, s.ID); err != nil && m.p != nil && m.p.Log != nil {
+	var err error
+	if h.Lines, err = m.sessionItems(ctx, project, sa, s.ID); err != nil && m.p != nil && m.p.Log != nil {
 		// Products are for the product choice: never a reason to lose the payment.
 		m.p.Log.Warn("analytics: a Checkout Session's products", "project", project, "session", s.ID, "err", err)
 	}
@@ -223,6 +193,7 @@ func (m *Module) recordSession(ctx context.Context, project string, sa *stripeAP
 			if _, err := m.recordCharge(ctx, project, sa, &charges[i], h, nil); err != nil {
 				return err
 			}
+			h.Lines = nil // paid in parts: the first carries what it was for
 		}
 	}
 	if s.Invoice.ID != "" {
@@ -263,9 +234,20 @@ func (m *Module) recordInvoice(ctx context.Context, project string, sa *stripeAP
 			if _, err := m.recordCharge(ctx, project, sa, &charges[i], h, nil); err != nil {
 				return err
 			}
+			h.Lines = nil // paid in parts: the first carries what it was for
 		}
 	}
 	return nil
+}
+
+// recordDispute keeps a dispute of a payment the project has.
+func (m *Module) recordDispute(ctx context.Context, project string, d *stDispute, at time.Time) error {
+	p, err := m.attr.getPayment(ctx, project, d.Charge.ID)
+	if err != nil || p == nil {
+		return err
+	}
+	return m.attr.putDispute(ctx, project, dispute{ID: d.ID, Provider: providerStripe, Payment: p.ID, At: time.Unix(d.Created, 0).UTC(), Updated: at.UTC(),
+		Amount: d.Amount, Currency: d.Currency, Reason: d.Reason, Status: d.Status})
 }
 
 // recordCharge saves a succeeded charge as a payment, matches it, and
@@ -280,7 +262,8 @@ func (m *Module) recordCharge(ctx context.Context, project string, sa *stripeAPI
 	}
 	p := payment{ID: c.ID, Provider: providerStripe, Kind: kindPayment, At: time.Unix(c.Created, 0).UTC(), Amount: amount, Currency: c.Currency,
 		AccountAmount: amount, AccountCurrency: c.Currency, Status: "succeeded", Customer: c.Customer.ID, PaymentIntent: c.PaymentIntent.ID,
-		Invoice: h.Invoice, Subscription: h.Subscription, Checkout: h.Checkout, RefUser: h.RefUser, BillingReason: h.BillingReason}
+		Invoice: h.Invoice, Subscription: h.Subscription, Checkout: h.Checkout, RefUser: h.RefUser, BillingReason: h.BillingReason,
+		Lines: h.Lines}
 	if p.RefUser == "" {
 		p.RefUser = c.Metadata["tiffin_user"]
 	}
@@ -387,7 +370,7 @@ func (m *Module) recordRefund(ctx context.Context, project string, sa *stripeAPI
 // recordSubscription keeps a subscription's state for MRR.
 func (m *Module) recordSubscription(ctx context.Context, project string, sa *stripeAPI, s *stSubscription, at time.Time, deleted bool) error {
 	sub := subscription{ID: s.ID, Customer: s.Customer.ID, Status: s.Status, Currency: s.Currency, Monthly: s.monthly(),
-		RefUser: s.Metadata["tiffin_user"], Updated: at}
+		RefUser: s.Metadata["tiffin_user"], Updated: at.Truncate(time.Second)} // like an event's time: one in the same second is newer
 	if deleted && sub.Status == "" {
 		sub.Status = "canceled"
 	}
@@ -397,12 +380,16 @@ func (m *Module) recordSubscription(ctx context.Context, project string, sa *str
 	if s.EndedAt > 0 {
 		sub.Ended = time.Unix(s.EndedAt, 0)
 	}
-	var prods []string
-	for _, it := range s.Items.Data {
-		prods = append(prods, it.Price.Product.ID)
+	if s.TrialEnd > 0 {
+		sub.TrialEnds = time.Unix(s.TrialEnd, 0)
 	}
-	if err := m.attr.putItems(ctx, project, itemSub, s.ID, prods); err != nil {
-		return err
+	if s.CancelAt > 0 {
+		sub.Cancels = time.Unix(s.CancelAt, 0)
+	}
+	for _, it := range s.Items.Data {
+		if it.Price.Product.ID != "" {
+			sub.Items = append(sub.Items, subItem{Product: it.Price.Product.ID, Price: it.Price.price(), Quantity: max(it.Quantity, 1)})
+		}
 	}
 	if sub.Status == "active" || sub.Status == "past_due" {
 		factor, ends, ok, err := m.discount(ctx, sa, s)
@@ -413,9 +400,7 @@ func (m *Module) recordSubscription(ctx context.Context, project string, sa *str
 			}
 			ok = false
 		}
-		if err := m.attr.putDiscount(ctx, project, s.ID, factor, ends, ok); err != nil {
-			return err
-		}
+		sub.Discounted, sub.Share, sub.ShareEnds = ok, factor, ends
 	}
 	return m.attr.putSubscription(ctx, project, sub)
 }

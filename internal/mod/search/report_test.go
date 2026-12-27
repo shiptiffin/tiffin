@@ -167,14 +167,14 @@ func TestReport(t *testing.T) {
 		t.Fatalf("after disconnect %+v", r)
 	}
 	// Counts saved before the store existed are copied in at start.
-	h.m.hist.forget(h.ctx, "shop.example.com", true)
+	_ = h.m.hist.forget(h.ctx, "shop.example.com")
 	h.m.seedCrawl(h.ctx)
 	if r = report(reportIn{Period: "7d"}); len(r.Crawlers) != 2 || r.Crawlers[0].Hits != 2 || r.Fakes != 1 {
 		t.Fatalf("seeded %+v fakes %d", r.Crawlers, r.Fakes)
 	}
 	// A host gone for good takes its history with it.
 	h.m.forget(context.Background(), "shop.example.com")
-	if days, _ := h.m.hist.crawlDays(h.ctx, []string{"shop.example.com"}, "2026-01-01", "2026-12-31"); len(days) != 0 {
+	if days, _ := h.m.hist.crawlDays(h.ctx, "shop", []string{"shop.example.com"}, "2026-01-01", "2026-12-31"); len(days) != 0 {
 		t.Fatalf("crawl history after forget %+v", days)
 	}
 }

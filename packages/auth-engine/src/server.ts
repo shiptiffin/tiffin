@@ -6,6 +6,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { reportSignup } from "./analytics";
 import { SCHEMA } from "./auth";
 import { requestFacts, type RequestFacts } from "./context";
+import { failureOf, reportFailure, startedOn } from "./failures";
 import type { Registry } from "./registry";
 import { isSocial, type ProjectConfig } from "./config";
 import { providerName, proxyCallbackProvider, proxyRedirectAllowed } from "./social";
@@ -139,7 +140,7 @@ export function publicHandler(reg: Registry) {
     if (!inst) return problem(404, "unknown_host", "No auth-enabled project serves this host.");
     if (!internal && url.pathname.startsWith(TEST_PATH) && req.method === "GET") return testSignIn(handle, inst.config, req, url);
 
-    const facts: RequestFacts = { host: host!.split(":")[0]!.toLowerCase() };
+    const facts: RequestFacts = { host: host!.split(":")[0]!.toLowerCase(), said: [] };
     const key = req.headers.get("x-api-key");
     if (key) {
       // Learn who the key belongs to and its role cap before Better Auth runs,
@@ -166,6 +167,8 @@ export function publicHandler(reg: Registry) {
     try {
       const forEngine = engineRequest(req, internal, inst.config.primaryUrl);
       const res = await requestFacts.run(facts, () => inst.auth.handler(forEngine));
+      const failed = await failureOf(req, url, res, facts.said!);
+      if (failed) reportFailure(project, failed, facts.host);
       if (facts.newUserId) void reportSignup(inst.config.analytics, req, facts.host!, facts.newUserId);
       // A sign-in coming back through the app's sign-in host goes on to
       // another host of the same app, never anywhere else.
@@ -178,7 +181,7 @@ export function publicHandler(reg: Registry) {
           /* refused below */
         }
         if (!to || !inst.config.hosts.includes(to.hostname.toLowerCase())) {
-          console.error(JSON.stringify({ level: "warn", msg: "sign-in redirect to another host refused", project, to: loc.split("?")[0] }));
+          console.error(JSON.stringify({ level: "error", msg: "sign-in redirect to another host refused", project, to: loc.split("?")[0] }));
           return text(400, "This sign-in can't go back to that address. Go back to the app and sign in again.");
         }
       }
@@ -217,13 +220,20 @@ async function proxyCallback(reg: Registry, req: Request, url: URL): Promise<Res
     redirect: "manual",
     ...(req.body ? { duplex: "half" } : {}),
   } as RequestInit);
+  // Whose sign-in it is: the app host in the state, sent on the URL or (Apple) in the form.
+  const form = req.method === "POST" ? new URLSearchParams(await clean.clone().text().catch(() => "")) : null;
+  const host = await startedOn(inst.config.secret, url.searchParams.get("state") ?? form?.get("state") ?? null);
+  const project = (host && reg.projectForHost(host)) || undefined;
+  const said: string[] = [];
   let res: Response;
   try {
-    res = await inst.auth.handler(clean);
+    res = await requestFacts.run({ said }, () => inst.auth.handler(clean));
   } catch (err) {
-    console.error(JSON.stringify({ level: "error", msg: "sign-in callback failed", provider, err: String(err) }));
+    console.error(JSON.stringify({ level: "error", msg: "sign-in callback failed", provider, project, err: String(err) }));
     return text(500, "Sign-in hit an error on the box. Go back to the app and try again.");
   }
+  const failed = project ? await failureOf(req, url, res, said) : null;
+  if (failed) reportFailure(project!, failed, host!);
   const location = res.headers.get("location");
   if (res.status >= 300 && res.status < 400 && location) {
     const allowed = proxyRedirectAllowed(location, provider, inst.config.url, (h) => {
@@ -231,7 +241,7 @@ async function proxyCallback(reg: Registry, req: Request, url: URL): Promise<Res
       return project ? reg.projectConfig(project) : undefined;
     });
     if (!allowed) {
-      console.error(JSON.stringify({ level: "warn", msg: "sign-in callback redirect refused", provider, to: location.split("?")[0] }));
+      console.error(JSON.stringify({ level: "error", msg: "sign-in callback redirect refused", provider, project, to: location.split("?")[0] }));
       return text(400, "This sign-in can't go back to that address. Go back to the app and sign in again.");
     }
     return new Response(null, { status: res.status, headers: { location, "cache-control": "no-store", "referrer-policy": "no-referrer" } });

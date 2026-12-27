@@ -1,4 +1,4 @@
-// The Analytics page's URL, kept out of the page's own chunk so the router
+// The Analytics, Search, Revenue and Page speed pages' URL, kept out of the page's own chunk so the router
 // can read it without loading the page.
 
 export const FILTERS = [
@@ -38,8 +38,6 @@ export type AnalyticsSearch = {
   compare?: "off";
   /** The Web Vital the speed chart shows (LCP by default). */
   vital?: Vital;
-  /** Analytics › Search, › Revenue or › Attribution (the overview by default). */
-  tab?: "search" | "revenue" | "attribution";
   /** Search: one address of the project (every findable one by default). */
   host?: string;
   /** Revenue's attribution model: "first" touch (last touch by default). */
@@ -93,11 +91,15 @@ function journeyParams(after: unknown, events: unknown) {
   return { after, events: names.join(",") };
 }
 
-/** Only what the page understands; empty values are left out of the URL. */
-export function analyticsSearch(s: Record<string, unknown>): AnalyticsSearch {
+/** Only what the pages understand; empty values are left out of the URL. */
+export const analyticsSearch = (s: Record<string, unknown>): AnalyticsSearch => read(s, false);
+/** The same for the Search pages, whose periods are whole weeks. */
+export const searchPageSearch = (s: Record<string, unknown>): AnalyticsSearch => read(s, true);
+
+function read(s: Record<string, unknown>, weeks: boolean): AnalyticsSearch {
   const out: AnalyticsSearch = {
     period:
-      (PERIODS as readonly unknown[]).includes(s.period) || (s.tab === "search" && SEARCH_ONLY.includes(s.period as string))
+      (PERIODS as readonly unknown[]).includes(s.period) || (weeks && SEARCH_ONLY.includes(s.period as string))
         ? (s.period as string)
         : undefined,
     from: day(s.from),
@@ -109,7 +111,6 @@ export function analyticsSearch(s: Record<string, unknown>): AnalyticsSearch {
     metric: s.metric === "pageviews" || s.metric === "bounce" || s.metric === "duration" ? s.metric : undefined,
     compare: s.compare === "off" ? "off" : undefined,
     vital: (VITALS as readonly unknown[]).includes(s.vital) && s.vital !== "LCP" ? (s.vital as Vital) : undefined,
-    tab: s.tab === "attribution" || s.tab === "revenue" || s.tab === "search" ? s.tab : undefined,
     host: str(s.host),
     touch: s.touch === "first" ? "first" : undefined,
   };
@@ -117,7 +118,7 @@ export function analyticsSearch(s: Record<string, unknown>): AnalyticsSearch {
   // What the API would refuse: a device it doesn't know, a country that isn't a code.
   if (out.device && !["desktop", "mobile", "tablet"].includes(out.device)) out.device = undefined;
   if (out.country && !/^[A-Z]{2}$/.test(out.country)) out.country = undefined;
-  // Each tab's default period stays out of the URL: 7 days, or 28 for Search (Google's numbers lag).
-  if (out.period === (out.tab === "search" ? "28d" : "7d")) out.period = undefined;
+  // The default period stays out of the URL: 7 days, or 28 for Search (Google's numbers lag).
+  if (out.period === (weeks ? "28d" : "7d")) out.period = undefined;
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined)) as AnalyticsSearch;
 }

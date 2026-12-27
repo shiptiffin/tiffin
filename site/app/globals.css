@@ -2577,6 +2577,22 @@ code {
   color: var(--ink);
   text-decoration: underline;
 }
+@media (max-width: 760px) {
+  .footer-col ul {
+    gap: 0;
+  }
+  .footer-col a {
+    display: block;
+    padding-block: 10px;
+  }
+  .site-header .wordmark,
+  .ledger-how summary {
+    min-height: 44px;
+  }
+  .ledger-how summary {
+    padding-block: 10px;
+  }
+}
 
 /* ---------- the hero and the assembling tin ---------- */
 .bb {

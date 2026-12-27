@@ -87,6 +87,7 @@ const FOOTER: [string, [string, string][]][] = [
     "Product",
     [
       ["Pricing", "/pricing"],
+      ["Ask a question", "/#ask"],
       ["Compare", "/compare"],
       ["For coding agents", "/agents"],
       ["Security", "/security"],

@@ -15,8 +15,8 @@ import (
 // account's source, the visits that came back from a checkout, first visits
 // remembered by the cookie, and payments. It is its own SQLite file
 // (attribution.db, next to analytics.db) so the anonymous statistics and
-// what is about customers never mix, and turning attribution off empties it
-// for the project.
+// what is about customers never mix. Turning attribution off keeps it;
+// analytics delete empties it for the project.
 type attrStore struct {
 	db *sql.DB
 	mu sync.Mutex // one writer at a time
@@ -90,6 +90,10 @@ func openAttrStore(path string) (*attrStore, error) {
 			return nil, err
 		}
 	}
+	if err := upgradeAttribution(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &attrStore{db: db}, nil
 }
 
@@ -157,10 +161,23 @@ func (s *attrStore) signup(ctx context.Context, project, userID string) (*Signup
 	return &su, nil
 }
 
-func (s *attrStore) deleteSignup(ctx context.Context, project, userID string) error {
+func (s *attrStore) forgetUser(ctx context.Context, project, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, `DELETE FROM signups WHERE project = ? AND user_id = ?`, project, userID)
+	for _, q := range []string{`DELETE FROM signups WHERE project = ?1 AND ?2 IN ('', user_id)`,
+		`UPDATE payments SET user_id = '', ref_user = '' WHERE project = ?1 AND (?2 = '' OR user_id = ?2 OR ref_user = ?2)`,
+		`UPDATE subscriptions SET ref_user = '' WHERE project = ?1 AND ?2 IN ('', ref_user)`} {
+		if _, err := s.db.ExecContext(ctx, q, project, userID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *attrStore) forgetFirstVisit(ctx context.Context, project, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM first_visits WHERE project = ? AND id = ?`, project, id)
 	return err
 }
 
@@ -225,11 +242,25 @@ const (
 func (s *attrStore) purge(ctx context.Context, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM checkouts WHERE at < ?`, now.Add(-checkoutKeep).UnixMilli()); err != nil {
+	// A paid checkout stays with its payment: it says which visit bought.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM checkouts WHERE at < ? AND NOT EXISTS
+		(SELECT 1 FROM payments p WHERE p.project = checkouts.project AND p.checkout = checkouts.checkout_id)`, now.Add(-checkoutKeep).UnixMilli()); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM first_visits WHERE at < ?`, now.Add(-firstVisitKeep).UnixMilli())
 	return err
+}
+
+// deletePeople deletes what links a project's visits to people.
+func (s *attrStore) deletePeople(ctx context.Context, project string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range []string{"signups", "checkouts", "first_visits"} {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+t+` WHERE project = ?`, project); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deleteProject deletes all of a project's attribution data.
@@ -247,8 +278,8 @@ func (s *attrStore) deleteProject(ctx context.Context, project string) error {
 	return nil
 }
 
-// projectRows counts a project's attribution rows (plans say what turning
-// attribution off deletes).
+// projectRows counts a project's attribution rows (analytics delete says
+// what goes).
 func (s *attrStore) projectRows(ctx context.Context, project string) (map[string]int64, error) {
 	attrSchemaMu.Lock()
 	tables := append([]string(nil), attrTables...)

@@ -16,7 +16,7 @@ import { deploysQuery } from "@/lib/pulse";
 import type { ProjectUsage } from "@/lib/usage";
 
 /**
- * A project's charts over time, for its Observability page: traffic
+ * A project's charts over time, for its Monitoring pages: traffic
  * (requests by status code, response time, failures) or resources (memory
  * and CPU by app against the limit, its data, builds). Every chart shares
  * one crosshair and shows the apps' deploys as markers. From the box's

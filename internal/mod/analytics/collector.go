@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shiptiffin/tiffin/internal/edge"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 )
 
@@ -166,7 +167,7 @@ func (m *Module) handleEdge(ctx context.Context, line []byte) {
 	}
 	m.pipe.Add(ctx, Hit{At: e.Time, Project: site.Project, App: site.App, Kind: "pageview", URL: e.URI, Host: e.Host,
 		Referrer: ref, IP: e.ClientIP, UA: ua, Src: "edge", GPC: e.Header("Sec-GPC") == "1",
-		Lang: e.Header("Accept-Language") != "", FirstVisit: e.FirstVisit, NotBrowser: why})
+		Lang: e.Header("Accept-Language") != "", FirstVisit: e.FirstVisit, Experiments: e.Experiments, NotBrowser: why})
 }
 
 // ownPage reports whether ref is a page served by one of project's apps.
@@ -277,8 +278,24 @@ func (m *Module) beacon(w http.ResponseWriter, r *http.Request) {
 	h := Hit{Project: site.Project, App: site.App, Kind: "event", Name: name, URL: b.U, Referrer: b.R,
 		IP: clientIP(r), UA: r.Header.Get("User-Agent"), Props: b.P, Src: "script", GPC: r.Header.Get("Sec-GPC") == "1",
 		Lang: r.Header.Get("Accept-Language") != ""}
-	if name == "pageview" {
+	switch {
+	case name == "pageview":
 		h.Kind = "pageview"
+	case autoEvents[name]:
+		// What a visit did is recorded for nobody who asked not to be tracked,
+		// in the browser (Do Not Track) or with the site's opt-out link.
+		if c, err := r.Cookie(edge.ConsentCookie); r.Header.Get("DNT") == "1" || err == nil && c.Value == "no" {
+			reply(w, http.StatusAccepted, map[string]string{"dropped": "opted out"})
+			return
+		}
+		h.Kind = kindAuto
+		if name == "$error" {
+			m.browserError(r.Context(), h)
+			delete(h.Props, "stack")
+		}
+	case strings.HasPrefix(name, "$"):
+		reply(w, http.StatusBadRequest, map[string]string{"error": "names starting with $ are the box's own"})
+		return
 	}
 	if ok, why := m.pipe.Add(r.Context(), h); !ok {
 		reply(w, http.StatusAccepted, map[string]string{"dropped": why})

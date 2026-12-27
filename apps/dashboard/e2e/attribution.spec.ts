@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { privacyText, type Cookie } from "../src/lib/privacy-text";
 import { ownerToken, signIn } from "./helpers";
 
-// Analytics › Attribution against the seeded box (e2e/serve.sh), on "hello":
+// Settings › Tracking & privacy against the seeded box (e2e/serve.sh), on "hello":
 // turn marketing attribution on through its dialog (the box asking "Confirm
 // it's you" first, answered by a stubbed passkey), flip its switches, set the
 // first-visit cookie for EU visitors with consent, then turn it off through
@@ -15,7 +15,7 @@ import { ownerToken, signIn } from "./helpers";
 // SHOTS=1 also saves screenshots (1440 and 390, light and dark) to SHOTS_DIR.
 
 const out = process.env.SHOTS_DIR ?? "screenshots/attribution";
-const url = "/projects/hello/analytics?tab=attribution";
+const url = "/projects/hello/settings#tracking";
 
 async function attribution(page: Page, baseURL: string) {
   const res = await page.request.get(`${baseURL}/v1/projects/hello/manifest`, { headers: { Authorization: `Bearer ${ownerToken()}` } });
@@ -65,8 +65,8 @@ test("attribution: turn on as a person, switches, the cookie, turn off", async (
   // Basic analytics says campaign tags need attribution, and links to it.
   await page.goto("/projects/hello/analytics?period=30d");
   await page.getByRole("tab", { name: "UTM source" }).click();
-  await page.getByRole("button", { name: "Turn on attribution" }).click();
-  await expect(page).toHaveURL(/tab=attribution/);
+  await page.getByRole("link", { name: "Turn on attribution" }).click();
+  await expect(page).toHaveURL(/settings#tracking$/);
 
   // Off: one sentence and Turn on. The dialog says what it means, with the privacy text to add.
   await expect(page.getByText("See which sources and campaigns bring sign-ups and paying customers.")).toBeVisible();
@@ -116,11 +116,9 @@ test("attribution: turn on as a person, switches, the cookie, turn off", async (
   await page.getByRole("radio", { name: "Off", exact: true }).click();
   await expect.poll(async () => (await attribution(page, baseURL!))?.firstVisitCookie).toBe("off");
 
-  // Turning it off deletes what it saved: the plan says so, and can't be undone.
+  // Turning it off keeps payments, and links to visits for 30 days, so it happens at once and can be undone.
+  await expect(page.getByText(/Payments stay\. What links people to visits is deleted after 30 days\./)).toBeVisible();
   await page.getByRole("button", { name: "Turn off", exact: true }).click();
-  const tray = page.getByRole("alertdialog", { name: "Turn off marketing attribution for hello?" });
-  await expect(tray.getByText(/deletes what it linked to accounts: sign-up sources, checkout returns, first visits and payments/)).toBeVisible();
-  await tray.getByRole("button", { name: "Delete for good" }).click();
   await expect(page.getByRole("button", { name: "Turn on attribution" })).toBeVisible();
   expect(await attribution(page, baseURL!)).toBeNull();
   expect(problems).toEqual([]);
@@ -136,7 +134,7 @@ test("attribution: an API key's refusal says who can turn it on", async ({ page,
         code: "forbidden",
         title: "Forbidden",
         detail: "an API key can't turn on marketing attribution: it links visits to people and your privacy policy has to say so",
-        hint: "a person turns it on in the dashboard (the project's Analytics page, Attribution), or with the owner token",
+        hint: "a person turns it on in the dashboard (the project's Settings, Tracking & privacy), or with the owner token",
       },
     }),
   );

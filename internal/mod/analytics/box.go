@@ -131,10 +131,8 @@ func (m *Module) registerBoxAPI(a huma.API) {
 		api.Wrap(func(ctx context.Context, in *struct {
 			Period string `query:"period" enum:"24h,7d,30d" doc:"24h, 7d (the default) or 30d. Days are UTC."`
 		}) (*struct{ Body *BoxOverview }, error) {
-			if m.store == nil {
-				p := api.NewProblem(409, "precondition", "analytics runs on a Tiffin box; this server was started without --box")
-				p.Hint = "use a box: tiffin up"
-				return nil, p
+			if err := m.running(); err != nil {
+				return nil, err
 			}
 			if err := api.PrincipalFrom(ctx).RequireBox(tokens.ScopeRead); err != nil {
 				return nil, err

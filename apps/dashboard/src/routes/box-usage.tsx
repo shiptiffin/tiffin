@@ -94,7 +94,7 @@ function DiskNote({ guard }: { guard: NonNullable<BoxResources["guard"]> }) {
       {guard.message && <p>{guard.message}</p>}
       {holds.map((h) => (
         <p key={h.project} className="mt-1.5 text-sm text-ink-2">
-          <Link to="/projects/$project/usage" params={{ project: h.project }} className="font-[550] text-ink underline decoration-rule-3 underline-offset-4 hover:decoration-ink">
+          <Link to="/projects/$project/monitoring/resources" params={{ project: h.project }} className="font-[550] text-ink underline decoration-rule-3 underline-offset-4 hover:decoration-ink">
             {h.project}
           </Link>{" "}
           is read-only. {h.message}

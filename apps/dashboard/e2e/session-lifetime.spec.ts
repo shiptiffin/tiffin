@@ -39,8 +39,8 @@ test("a passkey signs in for seven days through the real browser flow", async ({
     options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
   });
   await signIn(page, baseURL!);
-  // First-time setup is offered before the dashboard's account menu.
-  await expect(page).toHaveURL(/\/welcome\/passkey/);
+  // signIn() passed the first-time offer by with "Not now": take it up.
+  await page.goto("/welcome/passkey");
   await page.getByRole("button", { name: "Add Touch ID", exact: true }).click();
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.waitForURL((u) => u.pathname === "/");

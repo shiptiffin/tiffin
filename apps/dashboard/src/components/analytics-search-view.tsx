@@ -25,12 +25,12 @@ import { relative } from "@/lib/time";
 import type { AnalyticsSearch } from "@/routes/analytics-search";
 
 /**
- * Analytics › Search: how people find the project through search. Google's
- * clicks, impressions, click rate and position for the days chosen (the
- * four numbers pick what the chart draws, with deploys marked), the top
- * searches and pages; then Found (is it set up, what Google indexed),
- * Crawlers (which search engines read the pages) and AI (visits from AI
- * apps, and AI companies' bots). Google's numbers run 2 to 3 days behind,
+ * Search: how people find the project through search, in three pages.
+ * Google: clicks, impressions, click rate and position for the days chosen
+ * (the four numbers pick what the chart draws, with deploys marked), the
+ * top searches and pages. AI: visits from AI apps, and AI companies' bots.
+ * Indexing: Found (is it set up, what Google indexed) and Crawlers (which
+ * search engines read the pages). Google's numbers run 2 to 3 days behind,
  * so its days end on the last one Google has; the crawler log and the
  * visits are live.
  */
@@ -75,13 +75,17 @@ const AI_APPS = new Set([
   "claude.ai",
 ]);
 
+export type SearchPart = "google" | "ai" | "indexing";
+
 export function SearchView({
   project,
   search,
   go,
+  part,
 }: {
   project: string;
   search: AnalyticsSearch;
+  part: SearchPart;
   go: (patch: Partial<AnalyticsSearch>, replace?: boolean) => void;
 }) {
   const custom = !!search.from;
@@ -111,7 +115,7 @@ export function SearchView({
           presets={SEARCH_PERIODS}
           onPeriod={(v) => go({ period: v, from: undefined, to: undefined })}
           onDays={(from, to) => go({ from, to, period: undefined })}
-          onCompare={(on) => go({ compare: on ? undefined : "off" }, true)}
+          onCompare={part === "google" ? (on) => go({ compare: on ? undefined : "off" }, true) : undefined}
         />
         <span className="ml-auto">
           <InfoTip label="About these numbers">
@@ -135,20 +139,24 @@ export function SearchView({
 
       {d && findable.length > 0 && (
         <div className={cn("transition-opacity duration-200", r.isPlaceholderData && "opacity-60")} aria-busy={r.isFetching}>
-          <Searches
-            project={project}
-            d={d}
-            per={per}
-            compare={compare}
-            markers={markers}
-            onLonger={per.v !== "12mo" ? () => go({ period: "12mo", from: undefined, to: undefined }) : undefined}
-            onMonth={() => go({ period: undefined, from: undefined, to: undefined })}
-          />
-          <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
-            <Found project={project} d={d} />
-            <Crawlers d={d} />
-            <AI project={project} d={d} query={{ from: d.crawlFrom, to: d.crawlTo }} />
-          </div>
+          {part === "google" && (
+            <Searches
+              project={project}
+              d={d}
+              per={per}
+              compare={compare}
+              markers={markers}
+              onLonger={per.v !== "12mo" ? () => go({ period: "12mo", from: undefined, to: undefined }) : undefined}
+              onMonth={() => go({ period: undefined, from: undefined, to: undefined })}
+            />
+          )}
+          {part === "ai" && <AI project={project} d={d} query={{ from: d.crawlFrom, to: d.crawlTo }} />}
+          {part === "indexing" && (
+            <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
+              <Found project={project} d={d} />
+              <Crawlers d={d} />
+            </div>
+          )}
         </div>
       )}
     </>
@@ -870,7 +878,7 @@ function AI({ project, d, query }: { project: string; d: SearchReport; query: An
   const bots = (d.crawlers ?? []).filter((b) => b.ai);
   const most = Math.max(1, ...visits.map((v) => v.visitors));
   return (
-    <Panel id="ai" title="AI" className="lg:col-span-2">
+    <Panel id="ai" title="AI" className="mt-6">
       <div className="grid gap-x-10 px-4 pb-3 lg:grid-cols-2">
         <section aria-labelledby="ai-visits" className="min-w-0">
           <div className="flex h-10 items-center justify-between">

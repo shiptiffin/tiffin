@@ -3,9 +3,11 @@ package analytics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -175,7 +177,7 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		send(map[string]any{"object": "list", "data": items, "has_more": false})
 	case r.URL.Path == "/v1/subscriptions":
-		list("subscription", func(o map[string]any) bool { return o["status"] == q.Get("status") })
+		list("subscription", func(o map[string]any) bool { return q.Get("status") == "all" || o["status"] == q.Get("status") })
 	case len(parts) == 2:
 		o := f.objects[parts[1]]
 		if o == nil {
@@ -283,18 +285,17 @@ func newRevHarness(t *testing.T) *revHarness {
 			m = am
 		}
 	}
-	st, err := OpenSQLite(":memory:")
+	st, err := openTestStore(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if m.attr, err = openAttrStore(":memory:"); err != nil {
-		t.Fatal(err)
-	}
+	m.attr = openTestRecords(t, st)
 	m.setup(p, st, nil)
 	revStates.Delete(m)
 	m.rev().lastSweep = time.Now().Add(time.Hour) // no background sweeps: tests sweep themselves
 	stripeInline = true
+	m.started.Store(true)
 	oldUser, oldExists, oldOwns := userByEmail, userExists, stripeOwns
 	t.Cleanup(func() {
 		stripeInline, userByEmail, userExists, stripeOwns = false, oldUser, oldExists, oldOwns
@@ -341,7 +342,7 @@ func (h *revHarness) call(method, path string, body any, into any) int {
 // hook hands revenue a Stripe event the hooks module routed to project.
 func (h *revHarness) hook(project string, body []byte) {
 	h.t.Helper()
-	if err := h.m.hookEvent(context.Background(), hooks.Event{ID: "hook_1", Source: "pay", Provider: "stripe", Project: project, Body: body}); err != nil {
+	if err := h.m.hookEvent(context.Background(), hooks.Event{ID: "hook_1", Source: "pay", Provider: "stripe", Project: project, Body: body}); err != nil && !errors.Is(err, hooks.Skip) {
 		h.t.Fatal(err)
 	}
 }
@@ -426,7 +427,7 @@ func TestStripeRevenue(t *testing.T) {
 	// Attribution off: refused. No key on the Stripe source, or one Stripe
 	// refuses: refused with what to do.
 	var prob api.Problem
-	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "plain"}, &prob); c != 409 || !strings.Contains(prob.Hint, "Attribution") {
+	if c := h.call("POST", "/v1/analytics/stripe", map[string]string{"project": "plain"}, &prob); c != 409 || !strings.Contains(prob.Hint, "Tracking & privacy") {
 		t.Fatalf("connect without attribution: %d %+v", c, prob)
 	}
 	useStripeKey(t, "")
@@ -549,12 +550,9 @@ func TestStripeRevenue(t *testing.T) {
 		t.Fatal("another project's event was applied")
 	}
 	h.hook("shop", body)
-	h.hook("shop", body) // replayed: the same event id counts once
-	if p := pay("ch_7"); p.MatchedBy != "reference" || p.Kind != kindRenewal || p.Checkout != "cs_7" || p.AccountAmount != 3000 {
+	h.hook("shop", body) // replayed: it counts once
+	if p := pay("ch_7"); p.MatchedBy != "reference" || p.Kind != kindPayment || p.Checkout != "cs_7" || p.AccountAmount != 3000 {
 		t.Fatalf("ch_7 %+v", p)
-	}
-	if n, _, _, _ := h.m.attr.eventStats(ctx, "shop"); n != 1 {
-		t.Fatalf("%d events stored", n)
 	}
 	// charge.succeeded for the same charge later changes nothing.
 	body = event("evt_2", "charge.succeeded", map[string]any{"id": "ch_7", "object": "charge"}, time.Now())
@@ -602,11 +600,12 @@ func TestStripeRevenue(t *testing.T) {
 	if c := h.call("POST", "/v1/analytics/revenue/match", map[string]string{"project": "shop"}, &mr); c != 200 || mr.Checked != 2 || mr.Matched != 1 {
 		t.Fatalf("match again: %d %+v", c, mr)
 	}
-	if p := pay("ch_6"); p.MatchedBy != "email" || p.UserID != "u_alice" || p.Kind != kindRenewal {
+	if p := pay("ch_6"); p.MatchedBy != "email" || p.UserID != "u_alice" || p.Kind != kindPayment {
 		t.Fatalf("ch_6 after match again %+v", p)
 	}
 
-	// Disconnect: the connection and the Stripe revenue go.
+	// Disconnect: the connection goes, the payments stay, and no event counts.
+	before, _ := h.m.attr.projectRows(ctx, "shop")
 	var dc struct{ Warning string }
 	if c := h.call("DELETE", "/v1/analytics/stripe?project=shop", nil, &dc); c != 200 || dc.Warning != "" {
 		t.Fatalf("disconnect: %d %+v", c, dc)
@@ -614,12 +613,29 @@ func TestStripeRevenue(t *testing.T) {
 	if _, ok := h.m.stripeConn(ctx, "shop"); ok {
 		t.Fatal("the connection is still stored")
 	}
-	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 0 || rows["subscriptions"] != 0 || rows["stripe_events"] != 0 {
-		t.Fatalf("left after disconnect: %v", rows)
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] == 0 || !maps.Equal(rows, before) {
+		t.Fatalf("after disconnect: %v, before %v", rows, before)
 	}
 	h.hook("shop", event("evt_6", "charge.succeeded", map[string]any{"id": "ch_7", "object": "charge"}, time.Now()))
-	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["stripe_events"] != 0 {
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); !maps.Equal(rows, before) {
 		t.Fatalf("an event counted after disconnect: %v", rows)
+	}
+	// Deleting is its own step: it says what goes first, then does it.
+	var pv struct {
+		Confirm string
+		Preview DeletePreview
+	}
+	if c := h.call("DELETE", "/v1/analytics/data?project=shop&what=sales", nil, &pv); c != 428 || pv.Preview.Rows["payments"] != before["payments"] || pv.Preview.Rows["signups"] != 0 {
+		t.Fatalf("delete preview: %d %+v", c, pv)
+	}
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); !maps.Equal(rows, before) {
+		t.Fatalf("the preview deleted: %v", rows)
+	}
+	if c := h.call("DELETE", "/v1/analytics/data?project=shop&what=sales&confirm="+pv.Confirm, nil, nil); c != 200 {
+		t.Fatalf("delete: %d", c)
+	}
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 0 || rows["subscriptions"] != 0 || rows["signups"] != before["signups"] {
+		t.Fatalf("after delete: %v", rows)
 	}
 }
 
@@ -635,8 +651,8 @@ func (h *revHarness) revenue(key, body string) (int, string) {
 	return res.StatusCode, string(b)
 }
 
-// Turning attribution off deletes the revenue with the rest, and the next
-// sweep removes the connection. (The import skips another app's charge on
+// Turning attribution off keeps the revenue, and the next sweep removes the
+// connection. (The import skips another app's charge on
 // the shared source.)
 func TestStripeAttributionOff(t *testing.T) {
 	h := newRevHarness(t)
@@ -655,8 +671,8 @@ func TestStripeAttributionOff(t *testing.T) {
 	if err := h.m.Reconcile(ctx, h.p, "shop", "service/analytics", res["service/analytics"].Spec); err != nil {
 		t.Fatal(err)
 	}
-	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 0 {
-		t.Fatalf("payments kept with attribution off: %v", rows)
+	if rows, _ := h.m.attr.projectRows(ctx, "shop"); rows["payments"] != 1 {
+		t.Fatalf("payments with attribution off: %v", rows)
 	}
 	if revenueConnected(ctx, h.m, "shop") && h.m.privacy(ctx, "shop").Revenue {
 		t.Fatal("privacy text still covers payments")
@@ -855,6 +871,24 @@ func TestStripeProductChoice(t *testing.T) {
 	if byID["prod_reel"].Name != "Reelbird Pro" || byID["prod_reel"].Payments != 2 || byID["prod_dibs"].Payments != 1 || byID["prod_oss"].Payments != 0 || !byID["prod_dibs"].Counted {
 		t.Fatalf("products %+v", list.Products)
 	}
+	// Products that share a name keep one order, whatever order they were read in.
+	for _, id := range []string{"prod_twin5", "prod_twin2", "prod_twin4", "prod_twin1", "prod_twin3"} {
+		if err := h.m.attr.putProductName(t.Context(), "shop", id, "Twin", true, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		h.call("GET", "/v1/analytics/stripe/products?project=shop", nil, &list)
+		twins := ""
+		for _, p := range list.Products {
+			if p.Name == "Twin" {
+				twins += p.ID[len(p.ID)-1:]
+			}
+		}
+		if twins != "12345" {
+			t.Fatalf("twins came back as %s", twins)
+		}
+	}
 
 	if c, out := set(map[string]any{"products": []string{"prod_reel"}}); c != 200 || out.All || out.NoProduct {
 		t.Fatalf("choose reelbird %d %+v", c, out)
@@ -890,12 +924,19 @@ func TestStripeProductChoice(t *testing.T) {
 		t.Fatalf("every payment again:\n got %+v\nwant %+v", again.Totals, all.Totals)
 	}
 
-	// Disconnecting forgets the products with the payments.
+	// Disconnecting keeps the products with the payments; deleting sales
+	// forgets both.
 	if c := h.call("DELETE", "/v1/analytics/stripe?project=shop", nil, nil); c != 200 && c != 204 {
 		t.Fatalf("disconnect %d", c)
 	}
-	if rows, _ := h.m.attr.projectRows(context.Background(), "shop"); rows["stripe_items"] != 0 || rows["stripe_products"] != 0 {
+	if rows, _ := h.m.attr.projectRows(context.Background(), "shop"); rows["products"]+rows["stripe_products"] == 0 {
 		t.Fatalf("after disconnect %v", rows)
+	}
+	if err := h.m.deleteData(context.Background(), "shop", deleteSales); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := h.m.attr.projectRows(context.Background(), "shop"); rows["stripe_items"] != 0 || rows["stripe_products"] != 0 || rows["payments"] != 0 {
+		t.Fatalf("after deleting sales %v", rows)
 	}
 }
 
@@ -952,7 +993,6 @@ func TestMRRDiscounts(t *testing.T) {
 	// The half-off discount is removed: the subscription pays its list price again.
 	plain := withDisc(stSub("sub_half", "cus_2", "active", "usd", 1000, "month"), "in_half")
 	h.hook("shop", event("evt_d1", "customer.subscription.updated", plain, time.Now()))
-	h.m.drainStripe(context.Background())
 	if got := mrr(); got != 0+1000+800+300 {
 		t.Fatalf("MRR after the discount went %d, want 2100", got)
 	}
