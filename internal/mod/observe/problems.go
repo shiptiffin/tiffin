@@ -194,6 +194,7 @@ var boxErrors = map[string]string{
 	"no-answer":    "The app stopped answering",
 	"no-instances": "The app was not running",
 	"cannot-start": "The app could not start",
+	"overloaded":   "The app had more requests at once than it takes, so some visitors got the busy page",
 	"time-limit":   "A request took longer than the app's time limit",
 }
 

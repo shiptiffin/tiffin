@@ -233,8 +233,9 @@ func (r *rt) versionRoutes(ctx context.Context, st *AppState, spec *manifest.App
 			rt.Upstream = sb // the same route as while kept: no edge reload
 		default:
 			rt.Upstream, env = sb, envKey(st.Project, st.App, versionEnv(d.ID))
+			lim := r.requestLimits(ctx, st.Project, st.App)
 			addrs.stubs[env] = &switchboard.Env{Project: st.Project, App: st.App, Preview: versionEnv(d.ID), Live: d.ID, Sleeping: true,
-				Assets: r.assetsDir(st.Project, st.App, versionEnv(d.ID)), Timeout: r.requestTimeout(ctx, st.Project, st.App), Cgroup: r.peerDir(st.Project)}
+				Assets: r.assetsDir(st.Project, st.App, versionEnv(d.ID)), Timeout: lim.timeout, Concurrency: lim.concurrency, Cgroup: r.peerDir(st.Project)}
 		}
 		add(rt, who+"#"+d.ID, env)
 	}

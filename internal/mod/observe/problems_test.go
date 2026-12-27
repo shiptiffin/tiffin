@@ -137,9 +137,12 @@ func TestFailedRequestsBecomeIssues(t *testing.T) {
 		hit("GET", "/zip/"+z, 502, "no-answer") // the app crashed: one issue whatever the page
 	}
 	hit("GET", "/montana/storms/2026-10-11", 502, "no-answer")
+	hit("GET", "/montana/", 503, "overloaded") // a crowd: one issue whatever the page
+	hit("POST", "/order", 503, "overloaded")
 	hit("GET", "/xmlrpc.php", 500, "")
 	hit("GET", "/_tiffin/hooks/stripe", 500, "")
-	want := map[string]int64{"POST /api/ai/diagnosis answered 502": 1, "GET /zip/* answered 500": 3, "The app stopped answering": 4}
+	want := map[string]int64{"POST /api/ai/diagnosis answered 502": 1, "GET /zip/* answered 500": 3, "The app stopped answering": 4,
+		"The app had more requests at once than it takes, so some visitors got the busy page": 2}
 	is := issues(t, m)
 	for _, i := range is {
 		if want[i.Title] != i.Count {

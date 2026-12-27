@@ -30,7 +30,8 @@
         "renders/out": "2GB",
         "tmp": "500MB"
       },
-      "timeoutSeconds": 7200
+      "timeoutSeconds": 7200,
+      "concurrency": 40
     }
   },
   "services": {

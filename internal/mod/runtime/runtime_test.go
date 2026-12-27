@@ -579,6 +579,8 @@ func (e *fakeEdge) SyncTable() error {
 	return nil
 }
 
+func (e *fakeEdge) Crowds() ([]switchboard.Crowd, error) { return e.board.Crowds(), nil }
+
 func (e *fakeEdge) Busy(names []string) (int64, error) { return e.board.Busy(names), nil }
 
 func (e *fakeEdge) Activity() (map[string]time.Time, error) { return e.board.Activity(), nil }

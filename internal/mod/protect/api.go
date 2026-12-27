@@ -1,6 +1,7 @@
 package protect
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/edge"
+	"github.com/shiptiffin/tiffin/internal/edge/switchboard"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/tokens"
@@ -258,8 +260,9 @@ type settingsPatch struct {
 		Auth       *Limit `json:"auth,omitempty"`
 		Difficulty *int   `json:"difficulty,omitempty" minimum:"8" maximum:"24"`
 	} `json:"underAttack,omitempty" doc:"What the under-attack switch tightens to."`
-	WAF   *bool `json:"waf,omitempty" doc:"Turn the Coraza WAF (OWASP core rule set) on or off for every app host."`
-	Reset bool  `json:"reset,omitempty" doc:"Start from the defaults before applying the other fields."`
+	WAF   *bool   `json:"waf,omitempty" doc:"Turn the Coraza WAF (OWASP core rule set) on or off for every app host."`
+	Busy  *string `json:"busy,omitempty" enum:"off,count,on" doc:"More page requests at once than an app takes: on holds the limit, count only counts what it would have done, off does neither."`
+	Reset bool    `json:"reset,omitempty" doc:"Start from the defaults before applying the other fields."`
 }
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -283,6 +286,9 @@ func (m *Module) patch(p *platform.Platform, cur Settings, in settingsPatch) (Se
 	s := cur
 	if in.Reset {
 		s = DefaultSettings()
+	}
+	if in.Busy != nil {
+		s.Busy = *in.Busy
 	}
 	if in.Budgets != nil {
 		seen := map[string]bool{}
@@ -453,7 +459,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 
 	huma.Register(a, api.Op("protect-update", http.MethodPut, "/v1/protect", "protect set", api.RiskWrite,
 		"Change protection settings",
-		"Change per-IP rate limits (app, auth, dashboard), which hosts always get the challenge and its difficulty, what under-attack tightens to, and the WAF. Omitted fields keep their value; reset:true starts from the defaults. Takes effect at once (the edge reloads). Needs full access to all projects.",
+		"Change per-IP rate limits (app, auth, dashboard), which hosts always get the challenge and its difficulty, what under-attack tightens to, the WAF, and what happens to more requests at once than an app takes (busy). Omitted fields keep their value; reset:true starts from the defaults. Takes effect at once (the edge reloads). Needs full access to all projects.",
 		"protect"),
 		api.Wrap(func(ctx context.Context, in *struct{ Body settingsPatch }) (*struct{ Body Status }, error) {
 			if err := requireBox(ctx, true); err != nil {
@@ -471,6 +477,11 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				return nil, err
 			}
 			_ = p.DB.Audit(ctx, actor(ctx), "protect.update", "box", next)
+			if p.Edge != nil && next.Busy != cur.Busy {
+				if err := p.Edge.SyncTable(); err != nil {
+					return nil, api.NewProblem(http.StatusInternalServerError, "internal", "the setting was saved but the edge did not take it: "+err.Error())
+				}
+			}
 			st, err := m.apply(ctx, p)
 			if err != nil {
 				return nil, err
@@ -529,6 +540,30 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				return nil, err
 			}
 			return &struct{ Body Status }{*st}, nil
+		}))
+
+	huma.Register(a, api.Op("protect-crowds", http.MethodGet, "/v1/protect/crowds", "protect crowds", api.RiskRead,
+		"Show how many requests each app had at once",
+		"For each app since the edge last started: how many page requests one copy takes at once (concurrency), the most there were, and how many waited in line or got the busy page. In mode count (settings.busy) nothing was held back: the numbers say what would have been. Busiest first.",
+		"protect"),
+		api.Wrap(func(ctx context.Context, _ *struct{}) (*struct{ Body []switchboard.Crowd }, error) {
+			if err := requireBox(ctx, false); err != nil {
+				return nil, err
+			}
+			if err := ready(ctx); err != nil {
+				return nil, err
+			}
+			if p.Edge == nil {
+				return nil, api.NewProblem(http.StatusPreconditionFailed, "precondition", "this box has no edge")
+			}
+			out, err := p.Edge.Crowds()
+			if err != nil {
+				return nil, api.NewProblem(http.StatusServiceUnavailable, "unavailable", err.Error())
+			}
+			slices.SortFunc(out, func(a, b switchboard.Crowd) int {
+				return cmp.Or(cmp.Compare(b.Refused, a.Refused), cmp.Compare(b.Waited, a.Waited), cmp.Compare(b.Peak, a.Peak), cmp.Compare(a.Env, b.Env))
+			})
+			return &struct{ Body []switchboard.Crowd }{out}, nil
 		}))
 
 	huma.Register(a, api.Untrusted(api.Op("protect-decisions", http.MethodGet, "/v1/protect/decisions", "protect decisions", api.RiskRead,

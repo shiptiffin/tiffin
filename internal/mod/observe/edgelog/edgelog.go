@@ -45,7 +45,8 @@ type Entry struct {
 }
 
 // BoxErrorHeader is on the answers the box gives when an app can't: its
-// value says why (no-answer, no-instances, cannot-start, time-limit).
+// value says why (no-answer, no-instances, cannot-start, time-limit,
+// overloaded).
 const BoxErrorHeader = "X-Tiffin-Error"
 
 // Header returns the first value of a request header.

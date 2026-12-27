@@ -6234,7 +6234,7 @@ export interface paths {
         get: operations["protect-get"];
         /**
          * Change protection settings
-         * @description Change per-IP rate limits (app, auth, dashboard), which hosts always get the challenge and its difficulty, what under-attack tightens to, and the WAF. Omitted fields keep their value; reset:true starts from the defaults. Takes effect at once (the edge reloads). Needs full access to all projects.
+         * @description Change per-IP rate limits (app, auth, dashboard), which hosts always get the challenge and its difficulty, what under-attack tightens to, the WAF, and what happens to more requests at once than an app takes (busy). Omitted fields keep their value; reset:true starts from the defaults. Takes effect at once (the edge reloads). Needs full access to all projects.
          */
         put: operations["protect-update"];
         post?: never;
@@ -6278,6 +6278,26 @@ export interface paths {
          * @description Adds a CrowdSec ban: the edge answers that IP or range with 403 on every host (the dashboard too) within a few seconds. Loopback cannot be banned.
          */
         post: operations["protect-ban"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/protect/crowds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show how many requests each app had at once
+         * @description For each app since the edge last started: how many page requests one copy takes at once (concurrency), the most there were, and how many waited in line or got the busy page. In mode count (settings.busy) nothing was held back: the numbers say what would have been. Busiest first.
+         */
+        get: operations["protect-crowds"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9828,6 +9848,42 @@ export interface components {
             /** @description The key's secret (tfn_...). Shown once; store it now. */
             secret: string;
         };
+        Crowd: {
+            /**
+             * Format: int64
+             * @description Page requests one copy works on at once.
+             */
+            concurrency: number;
+            /**
+             * Format: int64
+             * @description Running copies; each has its own places.
+             */
+            copies: number;
+            /** @description project/app, or project/app@preview */
+            env: string;
+            /** Format: date-time */
+            lastRefused?: string;
+            /**
+             * Format: int64
+             * @description Page requests being worked on.
+             */
+            now: number;
+            /**
+             * Format: int64
+             * @description The most at once, over all copies.
+             */
+            peak: number;
+            /**
+             * Format: int64
+             * @description Requests that got the busy page (mode count: would have).
+             */
+            refused: number;
+            /**
+             * Format: int64
+             * @description Requests that waited in line (mode count: would have).
+             */
+            waited: number;
+        };
         DNSCleanup: {
             /** @description Records that point these names at this box but that the box did not create (or that it could not delete): delete these at your DNS host. */
             byHand?: components["schemas"]["Record"][] | null;
@@ -11924,6 +11980,8 @@ export interface components {
             build?: string;
             builder?: string;
             command?: string;
+            /** Format: int64 */
+            concurrency?: number;
             disk?: components["schemas"]["ManifestDiskFolder"][] | null;
             dockerfile?: string;
             env?: {
@@ -13908,6 +13966,11 @@ export interface components {
         ProtectSettings: {
             /** @description Additional per-IP limits for individual endpoints. */
             budgets?: components["schemas"]["ProtectEndpointBudget"][] | null;
+            /**
+             * @description What happens when an app gets more page requests at once than it takes (its concurrency, 20 by default). on: a few wait in line, the rest get a busy page. count: nothing is held back, and protect crowds shows what would have been. off: neither.
+             * @enum {string}
+             */
+            busy: "off" | "count" | "on";
             challenge: components["schemas"]["ProtectChallengeSettings"];
             limits: components["schemas"]["ProtectLimits"];
             underAttack: components["schemas"]["ProtectAttackSettings"];
@@ -13917,6 +13980,11 @@ export interface components {
         ProtectSettingsPatch: {
             /** @description Replace per-IP limits on individual routes (host, path, limit, exemptPost). Empty clears them. */
             budgets?: components["schemas"]["ProtectEndpointBudget"][];
+            /**
+             * @description More page requests at once than an app takes: on holds the limit, count only counts what it would have done, off does neither.
+             * @enum {string}
+             */
+            busy?: "off" | "count" | "on";
             challenge?: components["schemas"]["SettingsPatchChallengeStruct"];
             /** @description Per-IP limits; omitted zones keep their value. */
             limits?: components["schemas"]["SettingsPatchLimitsStruct"];
@@ -45934,6 +46002,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProtectDecision"][] | null;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "protect-crowds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Crowd"][] | null;
                 };
             };
             /** @description Bad Request */

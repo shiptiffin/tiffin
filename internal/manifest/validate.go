@@ -173,6 +173,10 @@ func semanticErrors(m *Manifest) []FieldError {
 			errs = append(errs, FieldError{Path: base + "/timeoutSeconds",
 				Message: "static apps are files served by the edge, which has no time limit to set; remove \"timeoutSeconds\""})
 		}
+		if app.Concurrency != 0 && (app.Framework == FrameworkStatic || app.Role == RoleWorker) {
+			errs = append(errs, FieldError{Path: base + "/concurrency",
+				Message: "only an app that answers requests has a limit on them; remove \"concurrency\""})
+		}
 		if a := app.Assets; a != nil {
 			for _, seg := range strings.Split(a.Dir, "/") {
 				if seg == ".." || seg == "" {
