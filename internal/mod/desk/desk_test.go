@@ -570,6 +570,22 @@ func TestChoosingAModel(t *testing.T) {
 	}
 }
 
+// The assistant speaks for the company, not about its website.
+func TestSpeaksAsUs(t *testing.T) {
+	p := systemPrompt(question{name: "Shop help", site: "Shop", host: "shop.test", notes: "NOTES", knowledge: "PAGES"})
+	for _, want := range []string{"You are Shop help, the automated assistant on shop.test, the website of Shop.", "Speak as part of Shop:", "AI assistant of Shop.", "only help with Shop.", "<notes>\nNOTES\n</notes>", "<site>\nPAGES\n</site>"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("no %q in the prompt", want)
+		}
+	}
+	if strings.Contains(p, "%!") {
+		t.Error("the prompt's values don't match its verbs")
+	}
+	if strings.Contains(cantAnswer, "the team") {
+		t.Error(cantAnswer)
+	}
+}
+
 func TestReadingAnAnswer(t *testing.T) {
 	a, err := readAnswer(`{"reply":"It is free.","answered":true,"kind":"Question","topic":"price"}`)
 	if err != nil || a.Reply != "It is free." || !a.Answered || a.Kind != "question" {

@@ -212,7 +212,7 @@ type visitorReply struct {
 	Offer bool `json:"offer"`
 }
 
-const cantAnswer = "I can't answer right now. Leave your email address below and the team will get back to you."
+const cantAnswer = "I can't answer right now. Leave your email address below and we'll get back to you."
 
 func (m *Module) visitorChat(w http.ResponseWriter, r *http.Request) {
 	c, in, ok := m.visitor(w, r)
@@ -255,7 +255,7 @@ func (m *Module) note(ctx context.Context, r *http.Request, c *Chat, page, topic
 func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Message {
 	msg := Message{At: time.Now().UTC(), Page: page, Question: text, Reply: cantAnswer, Kind: "other", Topic: "not answered"}
 	if len(c.Messages) >= maxTurns {
-		msg.Reply = "We've covered a lot here. Leave your email address below and the team will take it from there."
+		msg.Reply = "We've covered a lot here. Leave your email address below and we'll take it from there."
 		return msg
 	}
 	all, err := m.store.spent(ctx, "", today())
@@ -304,7 +304,7 @@ func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Messag
 	}
 	switch {
 	case errors.Is(err, llm.ErrDeclined):
-		msg.Reply = "I can't help with that one. If it's about " + s.Site + ", leave your email address below and the team will get back to you."
+		msg.Reply = "I can't help with that one. If it's about " + s.Site + ", leave your email address below and we'll get back to you."
 		return msg
 	case errors.Is(err, llm.ErrUnusable):
 		// Its own problem, which a good answer to the next visitor doesn't close.
