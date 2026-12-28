@@ -202,17 +202,17 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
   const post = async (path, body) => {
     const r = await fetch('/_tiffin/desk/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat: state.chat, page: location.pathname, ...body }) })
     const j = await r.json().catch(() => ({}))
-    if (!r.ok) throw Error(j.error || 'Something went wrong. Please try again.')
+    if (!r.ok) throw Error(j.error || 'Sorry, something went wrong on our side. Please try again.')
     state.chat = j.chat
     return j
   }
-  const problem = e => e instanceof TypeError ? 'No connection. Please try again.' : e.message
+  const problem = e => e instanceof TypeError ? "It looks like you're offline. Please check your connection and try again." : e.message
 
   const offer = pending => {
     if (state.email || offered?.isConnected) return
     const mail = el('input', { type: 'email', required: true, autocomplete: 'email', placeholder: 'you@example.com', id: 'mail' })
     const send = el('button', { className: 'go', type: 'submit', textContent: 'Send' })
-    const label = el('label', { htmlFor: 'mail', textContent: 'Get a reply by email' })
+    const label = el('label', { htmlFor: 'mail', textContent: 'Where should we send our reply?' })
     offered = el('form', { className: 'mail' }, label, mail, send)
     offered.addEventListener('submit', async e => {
       e.preventDefault()

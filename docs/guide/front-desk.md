@@ -23,6 +23,10 @@ every three days. Run `tiffin desk learn shop` after changing prices. Add what t
 don't say with `--notes`: how to do things in the product, policies, answers to common
 questions. Visitors can get it to repeat the notes, so keep secrets out of them.
 
+It speaks as you do about your own business, "we" and "our", in a warm, polite and relaxed way:
+it greets people, answers in the first sentence, and links the page that has more. It promises
+nothing your pages don't.
+
 It answers only from these. When it doesn't know, it says so and offers a reply by email;
 an address left there is sent to the box's owner as a notification.
 

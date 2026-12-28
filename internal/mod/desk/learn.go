@@ -26,6 +26,7 @@ const (
 	maxPageText  = 6000
 	maxKnowledge = 80_000 // characters: about 25,000 tokens
 	maxPageBytes = 2 << 20
+	maxOthers    = 6000 // characters of addresses it knows but didn't read
 )
 
 // fetchLocal gets a page of one of the box's own sites through its edge.
@@ -103,9 +104,14 @@ func (m *Module) learn(ctx context.Context, project string) (Knowledge, error) {
 		fmt.Fprintf(&b, "## %s: %s\n%s\n\n", path, title, text)
 	}
 	add("/", title, text)
+	var others strings.Builder
 	for _, path := range pickPages(host, append(m.sitemap(ctx, host), links...)) {
 		if len(k.Pages) >= maxPages || b.Len() > maxKnowledge || ctx.Err() != nil {
-			break
+			// Visitors ask from these too, and an answer can point to them.
+			if others.Len()+len(path) < maxOthers {
+				others.WriteString(path + "\n")
+			}
+			continue
 		}
 		body, kind, err := m.get(ctx, host, path)
 		if err != nil || !strings.Contains(kind, "html") {
@@ -121,6 +127,9 @@ func (m *Module) learn(ctx context.Context, project string) (Knowledge, error) {
 	k.body = b.String()
 	if len(k.body) > maxKnowledge {
 		k.body = strings.ToValidUTF8(k.body[:maxKnowledge], "")
+	}
+	if others.Len() > 0 {
+		k.body += "\n\n## Our other pages, by address only\n" + others.String()
 	}
 	k.Chars = len(k.body)
 	return k, m.store.putKnowledge(ctx, project, k)

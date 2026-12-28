@@ -347,7 +347,7 @@ function SettingsForm({ d, editable, busy, onSave }: { d: Desk; editable: boolea
         </label>
         <label className="block">
           <span className="text-sm text-ink-2">First message</span>
-          <Input value={greeting} maxLength={300} onChange={(e) => setGreeting(e.target.value)} placeholder="Hi, I’m so glad you’re checking out…" className="mt-1" />
+          <Input value={greeting} maxLength={300} onChange={(e) => setGreeting(e.target.value)} placeholder="Hi there, thanks for stopping by…" className="mt-1" />
         </label>
         <label className="block">
           <span className="text-sm text-ink-2">Questions to offer, one a line (up to four)</span>

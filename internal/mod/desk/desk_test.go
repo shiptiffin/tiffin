@@ -168,6 +168,37 @@ func TestReadsTheSite(t *testing.T) {
 	}
 }
 
+// A site with more pages than it reads: it still knows their addresses.
+func TestKnowsPagesItDidNotRead(t *testing.T) {
+	f := setup(t)
+	read := f.m.fetch
+	f.m.fetch = func(ctx context.Context, host, path string) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		switch {
+		case path == "/sitemap.xml":
+			_, _ = io.WriteString(w, "<urlset>")
+			for i := range 60 {
+				_, _ = fmt.Fprintf(w, "<url><loc>https://crisphours.test/p/%d</loc></url>", i)
+			}
+			_, _ = io.WriteString(w, "</urlset>")
+		case strings.HasPrefix(path, "/p/"):
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, "<p>"+strings.Repeat("Words about "+path+". ", 10)+"</p>")
+		default:
+			return read(ctx, host, path)
+		}
+		return w.Result(), nil
+	}
+	k, err := f.m.learn(t.Context(), "crisp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, others, _ := strings.Cut(k.body, "## Our other pages, by address only\n")
+	if len(k.Pages) != maxPages || !strings.Contains(others, "/p/59\n") || strings.Contains(others, k.Pages[maxPages-1]+"\n") {
+		t.Errorf("read %d pages, others:\n%s", len(k.Pages), others)
+	}
+}
+
 // Safari before 16.4 can't read a lookbehind: one stops the whole script.
 func TestScriptRunsInOlderSafari(t *testing.T) {
 	for _, no := range []string{"(?<=", "(?<!"} {
@@ -222,7 +253,7 @@ func TestFace(t *testing.T) {
 	if c, d := set(map[string]any{"enabled": true}); c != 200 {
 		t.Fatalf("on: %d %v", c, d)
 	}
-	if js := script(); !strings.Contains(js, `"face":"`+facePath+`man?v=`) || !strings.Contains(js, "so glad you're checking out") {
+	if js := script(); !strings.Contains(js, `"face":"`+facePath+`man?v=`) || !strings.Contains(js, "thanks for stopping by") {
 		t.Fatalf("the default is the man and a warm hello: %.300s", js)
 	}
 	if w := get("man"); w.Code != 200 || w.Header().Get("Content-Type") != "image/webp" {
@@ -573,7 +604,7 @@ func TestChoosingAModel(t *testing.T) {
 // The assistant speaks for the company, not about its website.
 func TestSpeaksAsUs(t *testing.T) {
 	p := systemPrompt(question{name: "Shop help", site: "Shop", host: "shop.test", notes: "NOTES", knowledge: "PAGES"})
-	for _, want := range []string{"You are Shop help, the automated assistant on shop.test, the website of Shop.", "Speak as part of Shop:", "AI assistant of Shop.", "only help with Shop.", "<notes>\nNOTES\n</notes>", "<site>\nPAGES\n</site>"} {
+	for _, want := range []string{"You are Shop help, the automated assistant on shop.test, the website of Shop.", "Speak as part of Shop:", "AI assistant of Shop.", "only help with Shop.", "<notes>\nNOTES\n</notes>", "<our_pages>\nPAGES\n</our_pages>"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("no %q in the prompt", want)
 		}
@@ -583,6 +614,23 @@ func TestSpeaksAsUs(t *testing.T) {
 	}
 	if strings.Contains(cantAnswer, "the team") {
 		t.Error(cantAnswer)
+	}
+}
+
+func TestLinksOnlyToRealPages(t *testing.T) {
+	known := "## /: Home\n## /guides/: Guides\n## /pricing: Pricing\nSee /practice-test/ too.\n/guides/refunds/\n"
+	for in, want := range map[string]string{
+		"Our guides at /guides/ help.":           "Our guides at /guides/ help.",
+		"See /guides/refunds/.":                  "See /guides/refunds/.",
+		"See /guides/how-to-pass/, or /pricing.": "See /guides/, or /pricing.",
+		"Prices are on /pricing/.":               "Prices are on /pricing.",
+		"It costs $5 and/or nothing, 24/7.":      "It costs $5 and/or nothing, 24/7.",
+		"Try /practice/ (/practice-test/).":      "Try /practice/ (/practice-test/).",
+		"https://shop.test/nowhere/ is ours.":    "https://shop.test/nowhere/ is ours.",
+	} {
+		if got := realPaths(in, known); got != want {
+			t.Errorf("%q became %q", in, got)
+		}
 	}
 }
 

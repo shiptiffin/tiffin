@@ -136,7 +136,7 @@ func (m *Module) filled(ctx context.Context, project string, s Settings) Setting
 		s.Tagline = "Your AI assistant"
 	}
 	if s.Greeting == "" {
-		s.Greeting = "Hi, I'm so glad you're checking out " + s.Site + "! What can I answer for you?"
+		s.Greeting = "Hi there, thanks for stopping by " + s.Site + "! What can I help you with?"
 	}
 	return s
 }
@@ -175,7 +175,7 @@ func (m *Module) visitor(w http.ResponseWriter, r *http.Request) (c *Chat, in vi
 	}
 	in.Text = strings.TrimSpace(in.Text)
 	if utf8.RuneCountInString(in.Text) > maxQuestion {
-		reply(w, http.StatusBadRequest, map[string]string{"error": "That's a bit long. Please keep it under 1,000 characters."})
+		reply(w, http.StatusBadRequest, map[string]string{"error": "That's a little long for me. Could you keep it under 1,000 characters?"})
 		return
 	}
 	if !strings.HasPrefix(in.Page, "/") || len(in.Page) > 300 {
@@ -184,13 +184,13 @@ func (m *Module) visitor(w http.ResponseWriter, r *http.Request) (c *Chat, in vi
 	in.Page, _, _ = strings.Cut(in.Page, "?")
 	in.Page = enrich.RedactPath(in.Page)
 	if !m.limit.allow(clientIP(r)) {
-		reply(w, http.StatusTooManyRequests, map[string]string{"error": "That's a lot of messages. Please try again in a little while."})
+		reply(w, http.StatusTooManyRequests, map[string]string{"error": "You've sent quite a few messages in a short time. Please try again in a little while."})
 		return
 	}
 	if in.Chat != "" {
 		if c, err = m.store.chat(r.Context(), site.Project, in.Chat); err != nil {
 			m.failed(r.Context(), site.Project, "store", err)
-			reply(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong. Please try again."})
+			reply(w, http.StatusInternalServerError, map[string]string{"error": "Sorry, something went wrong on our side. Please try again."})
 			return
 		}
 	}
@@ -212,7 +212,7 @@ type visitorReply struct {
 	Offer bool `json:"offer"`
 }
 
-const cantAnswer = "I can't answer right now. Leave your email address below and we'll get back to you."
+const cantAnswer = "Sorry, I can't answer that right now. Leave your email address below and we'll get back to you."
 
 func (m *Module) visitorChat(w http.ResponseWriter, r *http.Request) {
 	c, in, ok := m.visitor(w, r)
@@ -255,7 +255,7 @@ func (m *Module) note(ctx context.Context, r *http.Request, c *Chat, page, topic
 func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Message {
 	msg := Message{At: time.Now().UTC(), Page: page, Question: text, Reply: cantAnswer, Kind: "other", Topic: "not answered"}
 	if len(c.Messages) >= maxTurns {
-		msg.Reply = "We've covered a lot here. Leave your email address below and we'll take it from there."
+		msg.Reply = "Thanks for all your questions! This chat is full now, but we'd love to keep helping. Leave your email address below and we'll pick it up from there."
 		return msg
 	}
 	all, err := m.store.spent(ctx, "", today())
@@ -304,7 +304,7 @@ func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Messag
 	}
 	switch {
 	case errors.Is(err, llm.ErrDeclined):
-		msg.Reply = "I can't help with that one. If it's about " + s.Site + ", leave your email address below and we'll get back to you."
+		msg.Reply = "Sorry, I can't help with that one here. If it's about " + s.Site + ", leave your email address below and we'll get back to you."
 		return msg
 	case errors.Is(err, llm.ErrUnusable):
 		// Its own problem, which a good answer to the next visitor doesn't close.
@@ -315,7 +315,7 @@ func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Messag
 		return msg
 	}
 	m.p.Solved(ctx, problem(c.Project, "model", "", ""))
-	msg.Reply, msg.Answered, msg.Kind, msg.Topic = strings.TrimSpace(a.Reply), a.Answered, a.Kind, clip(strings.TrimSpace(a.Topic), 80)
+	msg.Reply, msg.Answered, msg.Kind, msg.Topic = realPaths(strings.TrimSpace(a.Reply), s.Notes+"\n"+k.body), a.Answered, a.Kind, clip(strings.TrimSpace(a.Topic), 80)
 	if msg.Kind == "problem" && !c.Test {
 		pr := problem(c.Project, "visitor/"+strings.ToLower(msg.Topic), "A visitor reports a problem: "+msg.Topic, "Read it in their words: tiffin desk chat "+c.ID)
 		pr.App, pr.Where, pr.Level = c.App, page, "warning"
@@ -346,7 +346,7 @@ func (m *Module) visitorContact(w http.ResponseWriter, r *http.Request) {
 	}
 	a, err := mail.ParseAddress(strings.TrimSpace(in.Email))
 	if err != nil || len(a.Address) > 254 || !strings.Contains(a.Address[strings.LastIndexByte(a.Address, '@'):], ".") {
-		reply(w, http.StatusBadRequest, map[string]string{"error": "That email address doesn't look right."})
+		reply(w, http.StatusBadRequest, map[string]string{"error": "That email address doesn't look quite right. Could you check it?"})
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
@@ -354,7 +354,7 @@ func (m *Module) visitorContact(w http.ResponseWriter, r *http.Request) {
 		msg := Message{At: time.Now().UTC(), Page: in.Page, Question: in.Text, Kind: "other", Topic: "left a message"}
 		if err := m.store.add(ctx, c, msg); err != nil {
 			m.failed(ctx, c.Project, "store", err)
-			reply(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong. Please try again."})
+			reply(w, http.StatusInternalServerError, map[string]string{"error": "Sorry, something went wrong on our side. Please try again."})
 			return
 		}
 		c.Messages = append(c.Messages, msg)
@@ -362,12 +362,12 @@ func (m *Module) visitorContact(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := m.store.setEmail(ctx, c, a.Address); err != nil {
 		m.failed(ctx, c.Project, "store", err)
-		reply(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong. Please try again."})
+		reply(w, http.StatusInternalServerError, map[string]string{"error": "Sorry, something went wrong on our side. Please try again."})
 		return
 	}
 	last := c.Messages[len(c.Messages)-1].Question
 	go m.p.Notify(ctx, c.Project, "A visitor on "+c.Host+" wants a reply at "+a.Address+". They wrote: \""+clip(last, 400)+"\" Answer them at "+m.p.PublicURL+"/front-desk?chat="+c.ID)
-	reply(w, http.StatusOK, visitorReply{Chat: c.ID, Reply: "Thank you! We'll write to you at " + a.Address + "."})
+	reply(w, http.StatusOK, visitorReply{Chat: c.ID, Reply: "Thank you! We have your message, and we'll reply to you at " + a.Address + "."})
 }
 
 // clientIP is the visitor's address: the edge appends it to X-Forwarded-For.
