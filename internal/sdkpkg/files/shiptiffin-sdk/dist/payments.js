@@ -89,7 +89,8 @@ async function ask(path, body) {
     }
     throw new PaymentsUnavailable(`payments can't answer now: ${last}`);
 }
-const dev = () => !env("TIFFIN_PAYMENTS_URL") && env("NODE_ENV") !== "production";
+// `bun dev`, and preview deployments, which get none of the project's keys.
+const dev = () => !env("TIFFIN_PAYMENTS_URL") && (env("NODE_ENV") !== "production" || !!env("TIFFIN_PREVIEW"));
 // One question per request, however many places ask. And while the box can't
 // answer, a yes from the last ten minutes still counts.
 const asked = new WeakMap();

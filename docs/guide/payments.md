@@ -182,6 +182,9 @@ each `id` once, and ignore a `version` lower than the last one you saw for that 
 restoring your database to an earlier day, `tiffin payments resend shop --since ...` sends
 the notices again with the ids they had.
 
+To write to buyers, or to people who left the checkout and said you may, see
+[Mailroom](mailroom.md#an-unfinished-checkout).
+
 ## Look after buyers
 
 The dashboard's **Cash Register** page lists orders and finds them by email. The same from a

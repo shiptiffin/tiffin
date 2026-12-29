@@ -44,8 +44,8 @@
     "updated": "2026-10-08"
   },
   "email": {
-    "sha": "994a56b261770075",
-    "updated": "2026-12-12"
+    "sha": "99503250f8e40df8",
+    "updated": "2026-12-29"
   },
   "auth": {
     "sha": "2a0b14c96639e4d9",
@@ -60,7 +60,7 @@
     "updated": "2026-12-29"
   },
   "payments": {
-    "sha": "98b5311c240db4d9",
+    "sha": "b957826b10d8e8ee",
     "updated": "2026-12-29"
   },
   "domains": {
@@ -71,9 +71,13 @@
     "sha": "04e648642c52833b",
     "updated": "2026-12-24"
   },
+  "mailroom": {
+    "sha": "fcf8bd62ad201d7c",
+    "updated": "2026-12-29"
+  },
   "front-desk": {
-    "sha": "a79cef0969f08c3d",
-    "updated": "2026-12-28"
+    "sha": "64cecf11f87c52db",
+    "updated": "2026-12-29"
   },
   "experiments": {
     "sha": "455c49b3057ac56b",

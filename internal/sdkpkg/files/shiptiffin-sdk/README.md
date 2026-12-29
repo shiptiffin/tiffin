@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>The SDK for apps on a ShipTiffin box.</b><br>
-  KV, files, background jobs, workflows, auth, email and analytics from one package, with no keys or URLs to set up.
+  KV, files, background jobs, workflows, auth, email, a mailroom and analytics from one package, with no keys or URLs to set up.
 </p>
 
 <p align="center">
@@ -87,6 +87,7 @@ needs is already in the environment.
 | [`/queue`](#queues) | Background jobs the box pushes to your app, with retries, delays, dedupe and per-key limits |
 | [`/workflow`](#workflows) | Durable workflows: steps, sleeps, events and approvals that survive restarts and deploys |
 | [`/payments`](#payments) | Has this visitor paid? Checkouts, memberships and sale notices |
+| [`/mailroom`](#mailroom) | People who sign up, and the emails they can say no to |
 | [`/verify`](#verify) | Checks that a cron or queue call came from your box |
 | [`/hooks`](#webhooks) | Reads a webhook event the box verified, stored and delivered |
 | [`/auth`](#sign-in) | Sessions, roles, users by email and organization-scoped SQL on the server, for any framework |
@@ -313,6 +314,28 @@ a card or cancel. When the box can't answer they throw `PaymentsUnavailable`: sa
 again", never "please pay". In `bun dev`, `TIFFIN_PAYMENTS_DEV=pack` opens what it names.
 [The guide](https://github.com/shiptiffin/tiffin/blob/main/docs/guide/payments.md) has the rest.
 
+## Mailroom
+
+Say what people sign up for and which emails go out by themselves; the box asks people to
+confirm, sends, and takes them off when they say so. A plain form signs somebody up:
+`<form method="post" action="/_tiffin/mail/tips">` with an `email` field.
+
+```ts
+import { cancel, letters, schedule, subscribe, unsubscribe } from "@shiptiffin/sdk/mailroom";
+
+await subscribe({ email, topic: "tips", about: { exam: "2027-03-01" } });
+await schedule({ send: "reminder", key: `booking-${id}`, email, at }); // an email with app: true
+await cancel({ send: "reminder", key: `booking-${id}`, email });
+
+// The path in mailroom.write: emails that need your own data, or your own design.
+export const POST = letters({
+  weak: async ({ to }) => ({ subject: "Try these again", words: await weakSpots(to.email) }),
+  welcome: ({ to }) => ({ subject: "Welcome", react: <Welcome name={to.name} /> }),
+});
+```
+
+[The guide](https://github.com/shiptiffin/tiffin/blob/main/docs/guide/mailroom.md) has the rest.
+
 ## Sign-in
 
 Turn on `services.auth` and the box runs [Better Auth](https://www.better-auth.com) for your
@@ -442,6 +465,9 @@ import { WelcomeEmail } from "./emails/welcome";
 
 await send({ to: user.email, subject: "Welcome", react: <WelcomeEmail name={user.name} /> });
 await send({ to: "ops@example.com", subject: "Nightly report", text: "All good." });
+
+// No template of your own? The box lays out plain words with your name and color.
+await send({ to: user.email, subject: "Your code: {code}", words: "Your code is **{code}**.\n\n[Open your account](/account)", values: { code } });
 ```
 
 Until the box owner sets up an SMTP relay, and always on preview deploys, mail goes to the

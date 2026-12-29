@@ -23,8 +23,8 @@
  * writes to somebody who left, and sends at a pace. What a person must get,
  * such as a receipt or a sign-in link, goes through `@shiptiffin/sdk/email`.
  *
- * Without a box (`bun dev`) nothing is kept or sent; the console says what
- * would have been.
+ * Without a box (`bun dev`) and in previews nothing is kept or sent; the
+ * console says what would have been.
  */
 import type { ReactElement } from "react";
 import { render } from "./email";
@@ -78,8 +78,8 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function ask<T>(path: string, body: object, dev: T): Promise<T> {
   const url = env("TIFFIN_MAILROOM_URL");
   if (!url) {
-    if (env("NODE_ENV") === "production") throw new MailroomError("the mailroom is not set up: add services.mailroom to tiffin.config.ts, apply it and deploy", 500);
-    console.info(`mailroom: ${path}, not done without a box`, body);
+    if (env("NODE_ENV") === "production" && !env("TIFFIN_PREVIEW")) throw new MailroomError("the mailroom is not set up: add services.mailroom to tiffin.config.ts, apply it and deploy", 500);
+    console.info(`mailroom: ${path}, not done here`, body);
     return dev;
   }
   let last = "";

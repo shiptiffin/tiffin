@@ -31,8 +31,25 @@ export async function send(msg, options) {
         html ??= await render(msg.react);
         text ??= await render(msg.react, { plainText: true });
     }
+    let { headers } = msg;
+    if (msg.words !== undefined) {
+        if (html || text)
+            throw new Error("words are laid out by the box: leave out html, text and react");
+        if (!msg.words.trim())
+            throw new Error("words: say something");
+        if (!env.TIFFIN_EMAIL_WORDS)
+            throw new Error("this box can't lay out words yet: update Tiffin and deploy the app again, or send react, html or text");
+        text = msg.words;
+        const values = Object.fromEntries(Object.entries(msg.values ?? {}).map(([k, v]) => [k, String(v)]));
+        headers = { ...headers, "X-Tiffin-Words": Buffer.from(JSON.stringify(values)).toString("base64").replace(/.{70}(?=.)/g, "$& ") };
+    }
+    else if (msg.values) {
+        throw new Error("values fill in words: send those, or fill them in yourself");
+    }
     if (!html && !text)
-        throw new Error("send html, text or react");
+        throw new Error("send words, html, text or react");
+    if (headers)
+        msg = { ...msg, headers };
     const nodemailer = await import("nodemailer");
     const until = Date.now() + (options?.retryFor ?? 30_000);
     for (let wait = 250;; wait = Math.min(wait * 2, 4000)) {

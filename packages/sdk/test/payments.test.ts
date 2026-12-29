@@ -69,6 +69,12 @@ test("checkout and manage", async () => {
 test("without a box", async () => {
   delete process.env.TIFFIN_PAYMENTS_URL;
   expect(await hasPaid(visitor(), "pack")).toBe(false);
+  process.env.NODE_ENV = "production";
+  expect(hasPaid(visitor(), "pack")).rejects.toThrow(PaymentsError);
+  process.env.TIFFIN_PREVIEW = "pr-1";
+  expect(await hasPaid(visitor(), "pack")).toBe(false);
+  delete process.env.TIFFIN_PREVIEW;
+  process.env.NODE_ENV = "test";
   process.env.TIFFIN_PAYMENTS_DEV = "pack, pro";
   expect(await hasPaid(visitor(), "pro")).toBe(true);
 });

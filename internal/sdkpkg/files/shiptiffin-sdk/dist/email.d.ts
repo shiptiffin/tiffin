@@ -7,6 +7,12 @@
  *
  * await send({ to: user.email, subject: "Welcome!", react: <WelcomeEmail name={user.name} /> });
  * await send({ to: "ops@example.com", subject: "Report", text: "All good." });
+ * await send({
+ *   to: user.email,
+ *   subject: "Your code: {code}",
+ *   words: "Your code is **{code}**.\n\n[Open your account](/account)",  // the box lays it out in your colors
+ *   values: { code },
+ * });
  * const html = await render(<WelcomeEmail name="Ada" />);   // HTML string
  * ```
  *
@@ -33,6 +39,14 @@ export interface EmailMessage {
     react?: ReactElement;
     html?: string;
     text?: string;
+    /**
+     * Instead of react, html and text: plain words that the box lays out with your
+     * name and color. Paragraphs, **bold**, lists, {name|there}, and
+     * [A button](/path) alone in its paragraph.
+     */
+    words?: string;
+    /** What fills {name} in the words and the subject. It can't become a link, whoever typed it. */
+    values?: Record<string, string | number>;
     /** Default: EMAIL_FROM, the project's address (e.g. shop@<box domain>). */
     from?: string;
     cc?: string | string[];

@@ -39,6 +39,22 @@ await send({ to: user.email, subject: "Welcome", react: <Welcome name={user.name
 await send({ to: "ops@example.com", subject: "Nightly report", text: "All good." });
 ```
 
+Without a template of your own, write plain words and the box lays them out with your site's
+name and color, the way [Mailroom](mailroom.md#the-words) does: paragraphs, `**bold**`, lists, and a
+link alone in its paragraph for a button.
+
+```ts
+await send({
+  to: user.email,
+  subject: "Your code: {code}",
+  words: "Your code is **{code}**.\n\n[Open your account](/account)",
+  values: { code },           // can't become a link, whoever typed it
+});
+```
+
+Emails people can say no to, such as a welcome, tips or news, belong in the [Mailroom](mailroom.md): it
+asks people first and puts the way out in each.
+
 Agents and scripts can send through the API or CLI:
 
 ```bash

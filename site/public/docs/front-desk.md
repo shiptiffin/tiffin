@@ -28,7 +28,8 @@ it greets people, answers in the first sentence, and links the page that has mor
 nothing your pages don't.
 
 It answers only from these. When it doesn't know, it says so and offers a reply by email;
-an address left there is sent to the box's owner as a notification.
+an address left there is sent to the box's owner as a notification, and is among the
+project's [people](https://shiptiffin.com/docs/mailroom.md#people).
 
 ## Models
 

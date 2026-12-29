@@ -36,7 +36,7 @@ and [working with agents](agents.md). To run an agent of your own on the box, se
 [always-on agents](always-on-agents.md).
 
 Services: [apps and deploys](apps.md) · [Postgres, Valkey and backups](data.md) ·
-[storage](storage.md) · [email](email.md) · [sign-in](auth.md) · [payments](payments.md) ·
+[storage](storage.md) · [email](email.md) · [sign-in](auth.md) · [payments](payments.md) · [mailroom](mailroom.md) ·
 [queues and workflows](queues.md) · [webhooks](hooks.md) · [front desk](front-desk.md) · [experiments](experiments.md) · [observability](observe.md) ·
 [analytics](analytics.md) · [domains](domains.md) · [search engines](search.md) · [protection](protection.md) · [security model](security.md) ·
 [copying and moving](moving.md) · [managed boxes (ShipTiffin)](managed.md) · [what works and what doesn't](limits.md)

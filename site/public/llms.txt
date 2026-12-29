@@ -29,6 +29,7 @@ Every box serves an MCP server at `https://dashboard.<box domain>/mcp` (an API k
 - [Payments](https://shiptiffin.com/docs/payments.md): selling through Stripe: offers, access, refunds, memberships
 - [Domains](https://shiptiffin.com/docs/domains.md): the box's domain and each project's own domains
 - [Search engines](https://shiptiffin.com/docs/search.md): IndexNow, sitemap checks and the crawler log
+- [Mailroom](https://shiptiffin.com/docs/mailroom.md): sign-up lists, automatic emails, reminders and announcements
 - [Front desk](https://shiptiffin.com/docs/front-desk.md): an AI support assistant on your pages
 - [Experiments](https://shiptiffin.com/docs/experiments.md): versions side by side, estimates, verdicts and lessons
 - [Monitoring](https://shiptiffin.com/docs/observe.md): metrics, logs, alerts and error tracking
