@@ -48,22 +48,42 @@ func (m *Module) access(ctx context.Context, project string, s *manifest.Payment
 		return out, err
 	}
 	now := m.now()
-	best := map[string]*Order{}
+	// Each thing that has a ref of its own (a report, a plan) is open for itself.
+	type thing struct{ name, ref string }
+	best := map[thing]*Order{}
+	var things []thing // the latest first
 	for _, o := range mine {
 		if o.Live == s.Test || !o.open(now, s.GraceOn()) {
 			continue
 		}
 		for _, g := range o.Gives {
-			if b := best[g]; b == nil || outlasts(o, b) {
-				best[g] = o
+			k := thing{g, o.Ref}
+			b := best[k]
+			if b == nil {
+				things = append(things, k)
+			}
+			if b == nil || outlasts(o, b) {
+				best[k] = o
 			}
 		}
 	}
-	for g, o := range best {
-		out.Open = append(out.Open, Grant{Name: g, Offer: o.Offer, Order: o.ID, Until: o.until(), Renews: o.Subscription != "" && o.CancelsAt == nil, Cancels: o.CancelsAt != nil,
+	// By name, and under a name the one that stays open longest first.
+	slices.SortStableFunc(things, func(a, b thing) int {
+		switch {
+		case a.name != b.name:
+			return strings.Compare(a.name, b.name)
+		case outlasts(best[a], best[b]):
+			return -1
+		case outlasts(best[b], best[a]):
+			return 1
+		}
+		return 0
+	})
+	for _, k := range things {
+		o := best[k]
+		out.Open = append(out.Open, Grant{Name: k.name, Offer: o.Offer, Order: o.ID, Until: o.until(), Renews: o.Subscription != "" && o.CancelsAt == nil, Cancels: o.CancelsAt != nil,
 			Trial: o.SubStatus == "trialing", Failing: o.SubStatus == "past_due", Quantity: o.Quantity, PaidEmail: o.Email, Ref: o.Ref})
 	}
-	slices.SortFunc(out.Open, func(a, b Grant) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 

@@ -823,6 +823,27 @@ func TestServer(t *testing.T) {
 	if rec.Code != 401 {
 		t.Fatalf("a wrong key: %d", rec.Code)
 	}
+	// Two reports bought in one browser: both are open, the latest first.
+	for _, ref := range []string{"r-1", "r-2"} {
+		if c, out = f.ask("checkout", obj{"offer": "launch", "ref": ref, "again": true, "host": "shop.test", "cookie": b.header()}); c != 200 {
+			t.Fatalf("%d %v", c, out)
+		}
+		to := out["url"].(string)
+		if strings.HasPrefix(to, "https://shop.test/") {
+			to = b.do("GET", to, nil).Header().Get("Location")
+		}
+		s = strings.TrimPrefix(to, "https://checkout.stripe.test/")
+		f.st.pay(s, "a@example.com", "")
+		b.back(s)
+	}
+	_, out = f.ask("access", obj{"cookie": b.header()})
+	var refs []string
+	for _, g := range out["open"].([]any) {
+		if r, _ := g.(map[string]any)["ref"].(string); r != "" {
+			refs = append(refs, r)
+		}
+	}
+	f.eq("each report", strings.Join(refs, " "), "r-2 r-1")
 }
 
 func TestPages(t *testing.T) {
