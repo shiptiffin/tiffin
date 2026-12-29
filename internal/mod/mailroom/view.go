@@ -666,7 +666,7 @@ func names(w Written) map[string]bool { return letter.Names(w.Subject, w.Preview
 
 func checkLetter(words string) error {
 	if err := letter.Check(words); err != nil {
-		return fmt.Errorf("The words: %w", err) //nolint:staticcheck // shown as a sentence
+		return errors.New("The words: " + err.Error()) // shown as a sentence
 	}
 	return nil
 }

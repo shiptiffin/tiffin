@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -446,15 +445,6 @@ func (s *store) purge(ctx context.Context, now time.Time) error {
 }
 
 func cleanEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-
-func gives(orders []*Order, name string, now time.Time, grace, live bool) *Order {
-	for _, o := range orders {
-		if o.Live == live && slices.Contains(o.Gives, name) && o.open(now, grace) {
-			return o
-		}
-	}
-	return nil
-}
 
 // seller is the project with an order of one of these Stripe ids.
 func (s *store) seller(ctx context.Context, source string, ids []string) (project string, err error) {

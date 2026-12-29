@@ -154,10 +154,10 @@ func unix(n int64) *time.Time {
 func (m *Module) ask(ctx context.Context, project string, o *Order) (*facts, error) {
 	a, err := hooks.Account(ctx, o.Account)
 	if err != nil {
-		return nil, fmt.Errorf("Stripe account %q: %w", o.Account, err)
+		return nil, fmt.Errorf("the Stripe account %q: %w", o.Account, err)
 	}
 	if a.Live != o.Live {
-		return nil, fmt.Errorf("Stripe account %q changed between test and live", o.Account)
+		return nil, fmt.Errorf("the Stripe account %q changed between test and live", o.Account)
 	}
 	c, f := stripeapi.New(a.Key), &facts{status: "open", currency: o.Currency, customer: o.Customer, intent: o.Intent}
 	var pi *stripeIntent
