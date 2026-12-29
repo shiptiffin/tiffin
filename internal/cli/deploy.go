@@ -53,6 +53,7 @@ type rtDeploy struct {
 	Error      string   `json:"error,omitempty"`
 	Hint       string   `json:"hint,omitempty"`
 	BuildSecs  float64  `json:"buildSeconds,omitempty"`
+	WaitSecs   float64  `json:"waitSeconds,omitempty"`
 	TotalSecs  float64  `json:"durationSeconds,omitempty"`
 	CreatedAt  string   `json:"createdAt,omitempty"`
 	SourceSize int64    `json:"sourceBytes,omitempty"`
@@ -665,6 +666,9 @@ func (a *app) printDeploys(ds []*rtDeploy, checks map[string]string) {
 				line += " at " + u
 			}
 			fmt.Fprintf(a.io.Out, "%s (deploy %s, built in %.1fs, %.1fs total", line, d.ID, d.BuildSecs, d.TotalSecs)
+			if d.WaitSecs > 0 {
+				fmt.Fprintf(a.io.Out, ", %.0fs of it waiting for other builds", d.WaitSecs)
+			}
 			if c := checks[d.ID]; c != "" {
 				fmt.Fprintf(a.io.Out, ", %s", c)
 			}

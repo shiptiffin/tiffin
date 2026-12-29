@@ -16079,6 +16079,11 @@ export interface components {
              * @description The app's production version: 1 for its first production deploy, then 2, 3… in the order they were made. Previews have none.
              */
             version?: number;
+            /**
+             * Format: double
+             * @description Time spent waiting for other builds: the box builds one at a time
+             */
+            waitSeconds?: number;
             /** @description What works, but not as well as it could (a Next.js too old for the box's adapter), and what to do about it */
             warnings?: string[] | null;
         };

@@ -80,6 +80,7 @@ type Module struct {
 	status func(ctx context.Context, project, id string) (state, why string)
 	write  func(ctx context.Context, project, path string, body []byte) ([]byte, error)
 	home   func() string
+	visits func() platform.VisitRecorder
 }
 
 func (*Module) Name() string { return "mailroom" }
@@ -89,6 +90,7 @@ func (m *Module) setup(p *platform.Platform, db *platdb.DB) {
 	m.p, m.db, m.now = p, db, time.Now
 	m.sites = &edgelog.Sites{DB: p.DB, Domain: p.AppsDomain()}
 	m.kick = make(chan struct{}, 1)
+	m.visits = m.p.Visits
 	m.once = func(ctx context.Context, project, id string, msg email.Message) (*email.Result, error) {
 		return email.SendOnce(ctx, p, project, id, msg)
 	}

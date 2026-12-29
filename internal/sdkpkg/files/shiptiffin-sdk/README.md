@@ -323,7 +323,7 @@ confirm, sends, and takes them off when they say so. A plain form signs somebody
 ```ts
 import { cancel, forget, letters, schedule, subscribe, unsubscribe } from "@shiptiffin/sdk/mailroom";
 
-await subscribe({ email, topic: "tips", about: { exam: "2027-03-01" } });
+await subscribe({ email, topic: "tips", about: { exam: "2027-03-01" } }, { request }); // request: counts in Analytics
 await schedule({ send: "reminder", key: `booking-${id}`, email, at }); // an email with app: true
 await cancel({ send: "reminder", key: `booking-${id}`, email });
 await forget({ email }); // they deleted their account with you

@@ -26,6 +26,11 @@ type appRequest struct {
 	About     map[string]any `json:"about"`
 	Confirmed bool           `json:"confirmed"`
 	Page      string         `json:"page"`
+	// The browser that asked, left out when it asked not to be counted.
+	Visitor *struct {
+		IP string `json:"ip"`
+		UA string `json:"ua"`
+	} `json:"visitor"`
 
 	Send string         `json:"send"` // which email
 	Key  string         `json:"key"`
@@ -128,11 +133,22 @@ func (m *Module) appSubscribe(ctx context.Context, s *shop, in appRequest) (any,
 		words += ". " + t.About
 	}
 	su := signup{Email: address, Name: oneLine(in.Name, 100), Facts: got, Page: strings.SplitN(sitepage.Path(orRoot(in.Page), basePath), "?", 2)[0], How: "app", Words: words}
+	counted := func() {
+		if in.Visitor == nil || in.Visitor.IP == "" || in.Visitor.UA == "" {
+			return
+		}
+		v := visit{shop: s, host: s.brand.Host}
+		if site, ok := m.sites.Lookup(ctx, v.host, "/"); ok && site.Project == s.project {
+			v.app = site.App
+		}
+		m.noteVisit(ctx, v, key, su.Page, in.Visitor.IP, in.Visitor.UA)
+	}
 	if in.Confirmed {
 		p, _, _, err := m.join(ctx, s.project, key, func(tx platdb.Tx, now time.Time) (*person, error) { return personFor(ctx, tx, address, now) }, &su, time.Time{})
 		if err != nil {
 			return nil, err
 		}
+		counted()
 		return map[string]any{"person": p.uid, "state": "joined"}, nil
 	}
 	x, err := m.ask(ctx, s.project, key, su)
@@ -141,6 +157,7 @@ func (m *Module) appSubscribe(ctx context.Context, s *shop, in appRequest) (any,
 	}
 	if x.send {
 		go m.mailConfirm(ctx, visit{shop: s, host: s.brand.Host}, key, address, x)
+		counted()
 	}
 	return map[string]any{"person": x.uid, "state": "confirm"}, nil
 }

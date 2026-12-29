@@ -1073,10 +1073,13 @@ func TestQueuedDeploySaysWhatItWaitsFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() {
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(1200 * time.Millisecond)
 		h.r.releaseBuild()
 	}()
 	d := h.deploy("api", "", map[string]string{"index.ts": "v1"})
+	if d.WaitSecs < 1 || d.WaitSecs > d.TotalSecs {
+		t.Errorf("waited %.1fs of %.1fs", d.WaitSecs, d.TotalSecs)
+	}
 	text, _ := h.r.readBuildLog(d, 0, 1<<20)
 	if d.Status != StatusLive || !strings.Contains(string(text), "waiting for another build (shop/site) to finish") {
 		t.Fatalf("%s: %s", d.Status, text)

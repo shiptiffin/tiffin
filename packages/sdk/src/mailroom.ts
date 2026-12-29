@@ -27,6 +27,7 @@
  * console says what would have been.
  */
 import type { ReactElement } from "react";
+import { clientIP } from "./analytics";
 import { render } from "./email";
 import { readSigned, verifySignature } from "./verify";
 
@@ -73,6 +74,13 @@ export interface Scheduled {
 }
 
 const env = (k: string) => (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env[k];
+/** Whose visit it is, unless their browser asked not to be counted. */
+function visitor(r?: Request): { ip: string; ua: string } | undefined {
+  const [ip, ua] = r ? [clientIP(r), r.headers.get("user-agent")] : [];
+  if (!r || !ip || !ua || r.headers.get("sec-gpc") === "1" || r.headers.get("dnt") === "1") return undefined;
+  if (/(?:^|;\s*)tiffin_consent=no(?:;|$)/.test(r.headers.get("cookie") ?? "")) return undefined;
+  return { ip, ua };
+}
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function ask<T>(path: string, body: object, dev: T): Promise<T> {
@@ -106,10 +114,11 @@ async function ask<T>(path: string, body: object, dev: T): Promise<T> {
 
 /**
  * Signs somebody up. "confirm": they get an email with a button and join when
- * they press it. "joined": they are on the list.
+ * they press it. "joined": they are on the list. With the visitor's request it
+ * counts in Analytics as a signup of their visit.
  */
-export function subscribe(who: Signup): Promise<{ state: "confirm" | "joined"; person: string }> {
-  return ask("subscribe", who, { state: who.confirmed ? "joined" : "confirm", person: "dev" });
+export function subscribe(who: Signup, from: { request?: Request } = {}): Promise<{ state: "confirm" | "joined"; person: string }> {
+  return ask("subscribe", { ...who, visitor: visitor(from.request) }, { state: who.confirmed ? "joined" : "confirm", person: "dev" });
 }
 
 /** Takes somebody off a topic, or without one off every email they can say no to. */

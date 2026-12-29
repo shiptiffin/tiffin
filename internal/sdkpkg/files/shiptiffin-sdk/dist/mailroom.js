@@ -1,3 +1,4 @@
+import { clientIP } from "./analytics.js";
 import { render } from "./email.js";
 import { readSigned, verifySignature } from "./verify.js";
 /** What the site asked for can't be done: a topic that isn't there, a wrong address. */
@@ -14,6 +15,15 @@ export class MailroomUnavailable extends Error {
     name = "MailroomUnavailable";
 }
 const env = (k) => globalThis.process?.env[k];
+/** Whose visit it is, unless their browser asked not to be counted. */
+function visitor(r) {
+    const [ip, ua] = r ? [clientIP(r), r.headers.get("user-agent")] : [];
+    if (!r || !ip || !ua || r.headers.get("sec-gpc") === "1" || r.headers.get("dnt") === "1")
+        return undefined;
+    if (/(?:^|;\s*)tiffin_consent=no(?:;|$)/.test(r.headers.get("cookie") ?? ""))
+        return undefined;
+    return { ip, ua };
+}
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function ask(path, body, dev) {
     const url = env("TIFFIN_MAILROOM_URL");
@@ -51,10 +61,11 @@ async function ask(path, body, dev) {
 }
 /**
  * Signs somebody up. "confirm": they get an email with a button and join when
- * they press it. "joined": they are on the list.
+ * they press it. "joined": they are on the list. With the visitor's request it
+ * counts in Analytics as a signup of their visit.
  */
-export function subscribe(who) {
-    return ask("subscribe", who, { state: who.confirmed ? "joined" : "confirm", person: "dev" });
+export function subscribe(who, from = {}) {
+    return ask("subscribe", { ...who, visitor: visitor(from.request) }, { state: who.confirmed ? "joined" : "confirm", person: "dev" });
 }
 /** Takes somebody off a topic, or without one off every email they can say no to. */
 export async function unsubscribe(who) {

@@ -949,7 +949,8 @@ export function DeployPage({ project, app, id }: { project: string; app: string;
                 dep && (dep.buildSeconds !== undefined || dep.durationSeconds !== undefined) ? (
                   <span className="tnum">
                     {[
-                      dep.buildSeconds !== undefined && `Built in ${secs(dep.buildSeconds)}`,
+                      dep.waitSeconds !== undefined && `Waited ${secs(dep.waitSeconds)} for other builds`,
+                      dep.buildSeconds !== undefined && `${dep.waitSeconds !== undefined ? "built" : "Built"} in ${secs(dep.buildSeconds)}`,
                       dep.releaseSeconds !== undefined && `release command ${secs(dep.releaseSeconds)}`,
                       dep.durationSeconds !== undefined && `${dep.status === "failed" ? "failed" : "live"} ${secs(dep.durationSeconds)} after it was queued`,
                     ]

@@ -39,6 +39,16 @@ test("signs up, schedules and takes back", async () => {
   expect(calls.slice(2).map((c) => c.path)).toEqual(["/v1/cancel", "/v1/unsubscribe", "/v1/forget"]);
 });
 
+test("a signup joins the visitor's visit, unless they asked not to be counted", async () => {
+  answer = () => Response.json({ state: "confirm", person: "pers_1" });
+  const from = (headers: Record<string, string>) => ({ request: new Request("https://shop.test/", { headers: { "x-forwarded-for": "10.0.0.1, 203.0.113.9", "user-agent": "Firefox", ...headers } }) });
+  await subscribe({ email: "a@example.com" }, from({}));
+  await subscribe({ email: "a@example.com" }, from({ "sec-gpc": "1" }));
+  await subscribe({ email: "a@example.com" }, from({ dnt: "1" }));
+  await subscribe({ email: "a@example.com" }, from({ cookie: "a=b; tiffin_consent=no" }));
+  expect(calls.map((c) => c.body.visitor)).toEqual([{ ip: "203.0.113.9", ua: "Firefox" }, undefined, undefined, undefined]);
+});
+
 test("asks again while the box starts, not when it says no", async () => {
   let n = 0;
   answer = () => (n++ ? Response.json({ state: "joined" }) : Response.json({ error: "starting" }, { status: 503 }));

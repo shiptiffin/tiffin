@@ -153,7 +153,7 @@ the dashboard asks the same path, with `preview: true` and somebody made up.
 ```ts
 import { cancel, forget, schedule, subscribe, unsubscribe } from "@shiptiffin/sdk/mailroom";
 
-await subscribe({ email, topic: "tips", about: { exam: "2027-03-01" } });
+await subscribe({ email, topic: "tips", about: { exam: "2027-03-01" } }, { request });
 
 // An email with app: true. The same key again moves it.
 await schedule({ send: "reminder", key: `booking-${id}`, email, at: dayBefore, data: { room: "4B" } });
@@ -165,6 +165,8 @@ await forget({ email });
 
 `subscribe` sends the confirmation, as the form does. Pass `confirmed: true` only when you know
 the address is theirs and that they asked, such as a signed-in account that ticked a box.
+With the visitor's `request`, the signup counts in [Analytics](https://shiptiffin.com/docs/analytics.md) for the page and source
+that brought them, as one through the form always does.
 `data` fills `{room}` in the words. All of it is safe to repeat.
 
 ## An unfinished checkout

@@ -84,6 +84,11 @@ func (l loud) Handle(_ context.Context, r slog.Record) error {
 	return nil
 }
 
+type noted struct{ all []platform.VisitNote }
+
+func (n *noted) CurrentVisit(context.Context, string, string, string) string { return "" }
+func (n *noted) NoteVisit(_ context.Context, v platform.VisitNote)           { n.all = append(n.all, v) }
+
 func setup(t *testing.T, config string) *fixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -785,7 +790,16 @@ func TestApp(t *testing.T) {
 	if c, _ := f.app("unsubscribe", obj{"email": "nobody@example.com"}); c != 200 {
 		t.Error("somebody not there")
 	}
-	f.app("subscribe", obj{"email": "gone@example.com", "topic": "tips", "confirmed": true})
+	// A signup through the site's code joins the visit it came from, once.
+	seen := &noted{}
+	f.m.visits = func() platform.VisitRecorder { return seen }
+	who := obj{"ip": "203.0.113.9", "ua": "Firefox"}
+	f.app("subscribe", obj{"email": "gone@example.com", "topic": "tips", "confirmed": true, "page": "/quiz", "visitor": who})
+	f.app("subscribe", obj{"email": "asks@example.com", "topic": "tips", "visitor": who})
+	f.app("subscribe", obj{"email": "quiet@example.com", "topic": "tips"})
+	if len(seen.all) != 2 || seen.all[0].Event != "signup" || seen.all[0].URL != "https://school.test/quiz" || seen.all[0].IP != "203.0.113.9" {
+		t.Errorf("%+v", seen.all)
+	}
 	for range 2 { // safe to repeat
 		if c, out := f.app("forget", obj{"email": "gone@example.com"}); c != 200 {
 			t.Errorf("%d %v", c, out)

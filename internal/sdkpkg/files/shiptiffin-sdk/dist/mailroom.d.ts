@@ -66,9 +66,12 @@ export interface Scheduled {
 }
 /**
  * Signs somebody up. "confirm": they get an email with a button and join when
- * they press it. "joined": they are on the list.
+ * they press it. "joined": they are on the list. With the visitor's request it
+ * counts in Analytics as a signup of their visit.
  */
-export declare function subscribe(who: Signup): Promise<{
+export declare function subscribe(who: Signup, from?: {
+    request?: Request;
+}): Promise<{
     state: "confirm" | "joined";
     person: string;
 }>;

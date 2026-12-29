@@ -199,8 +199,14 @@ func (r *rt) startFrom(queued *Deploy, kind string, fetch func(ctx context.Conte
 func (r *rt) pipeline(ctx context.Context, d *Deploy, src, kind string, log io.Writer) error {
 	// One build at a time keeps a small box responsive. A deploy goes
 	// before the build warm-up: it stops a running warm-up and takes the slot.
+	asked := time.Now()
 	if err := r.acquireBuild(ctx, d.Project+"/"+d.App+previewSuffix(d.Preview), log); err != nil {
 		return err
+	}
+	if d.WaitSecs = round1(time.Since(asked).Seconds()); d.WaitSecs >= 1 {
+		fmt.Fprintf(log, "==> waited %.0fs for its turn to build\n", d.WaitSecs)
+	} else {
+		d.WaitSecs = 0
 	}
 	released := false
 	release := func() {

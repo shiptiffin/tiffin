@@ -213,12 +213,16 @@ func fieldLabel(s string) string {
 // note puts the signup in the visitor's visit.
 func (m *Module) note(r *http.Request, v visit, topic, page string) {
 	c, err := r.Cookie(edge.ConsentCookie)
-	rec := m.p.Visits()
-	if rec == nil || r.Header.Get("Sec-GPC") == "1" || r.Header.Get("DNT") == "1" || err == nil && c.Value == "no" {
+	if r.Header.Get("Sec-GPC") == "1" || r.Header.Get("DNT") == "1" || err == nil && c.Value == "no" {
 		return
 	}
-	rec.NoteVisit(context.WithoutCancel(r.Context()), platform.VisitNote{Project: v.project, App: v.app, URL: "https://" + v.host + orRoot(page), IP: sitepage.ClientIP(r), UA: r.UserAgent(),
-		Event: "signup", Props: map[string]any{"topic": topic}})
+	m.noteVisit(context.WithoutCancel(r.Context()), v, topic, page, sitepage.ClientIP(r), r.UserAgent())
+}
+
+func (m *Module) noteVisit(ctx context.Context, v visit, topic, page, ip, ua string) {
+	if rec := m.visits(); rec != nil {
+		rec.NoteVisit(ctx, platform.VisitNote{Project: v.project, App: v.app, URL: "https://" + v.host + orRoot(page), IP: ip, UA: ua, Event: "signup", Props: map[string]any{"topic": topic}})
+	}
 }
 
 // confirmKey names one signup: who, for what and when they asked.
