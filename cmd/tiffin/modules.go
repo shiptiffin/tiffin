@@ -13,6 +13,7 @@ import (
 	_ "github.com/shiptiffin/tiffin/internal/mod/email"
 	_ "github.com/shiptiffin/tiffin/internal/mod/experiments"
 	_ "github.com/shiptiffin/tiffin/internal/mod/hooks"
+	_ "github.com/shiptiffin/tiffin/internal/mod/mailroom"
 	_ "github.com/shiptiffin/tiffin/internal/mod/managed"
 	_ "github.com/shiptiffin/tiffin/internal/mod/monitor"
 	_ "github.com/shiptiffin/tiffin/internal/mod/observe"

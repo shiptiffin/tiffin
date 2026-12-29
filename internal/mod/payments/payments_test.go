@@ -503,6 +503,63 @@ func TestWithoutReturn(t *testing.T) {
 	}
 }
 
+// What the mailroom goes by to write to somebody who did not finish.
+func TestLapsed(t *testing.T) {
+	f := selling(t)
+	lapsed := func(session string) *Order {
+		t.Helper()
+		f.st.set(session, "status", "expired")
+		f.pass(3 * time.Minute)
+		f.m.checkAll(context.Background())
+		l := f.orders()
+		return l[len(l)-1]
+	}
+	const consent = "consent_collection[promotions]"
+	buy := func(b *browser, form url.Values) string {
+		t.Helper()
+		m := urlRe.FindStringSubmatch(b.do("POST", basePath+"/pack", form).Body.String())
+		if m == nil {
+			t.Fatal("no checkout")
+		}
+		return strings.TrimPrefix(m[1], "https://checkout.stripe.test/")
+	}
+	// Ticked on the site.
+	s := buy(f.browser(), url.Values{"email": {"A@example.com"}, "remind": {"yes"}})
+	f.eq("filled in", f.st.form[s].Get("customer_email"), "a@example.com")
+	if o := lapsed(s); !o.remind || o.lapsedAt == nil || o.Email != "a@example.com" {
+		t.Errorf("%+v", o)
+	}
+	// Not ticked: the address goes to Stripe and no further.
+	s = buy(f.browser(), url.Values{"email": {"b@example.com"}})
+	if o := lapsed(s); o.remind || o.lapsedAt == nil || f.st.form[s].Get("customer_email") != "b@example.com" || f.st.form[s].Has(consent) {
+		t.Errorf("%+v", o)
+	}
+	// What somebody typed is not who paid.
+	c := f.browser()
+	s = buy(c, url.Values{"email": {"typo@example.com"}, "remind": {"yes"}})
+	f.st.pay(s, "c@example.com", "")
+	c.back(s)
+	f.eq("has it", c.has(), "pack")
+	f.eq("the payer", f.orders()[2].Email, "c@example.com")
+
+	// With an email about it in the mailroom, Stripe asks.
+	if err := f.apply(strings.Replace(shop, `"services":{`, `"services":{"mailroom":{"emails":{"cart":{"abandons":"pack","after":"1 day","subject":"x","words":"y"}}},`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	s = buy(f.browser(), url.Values{})
+	f.eq("asks", f.st.form[s].Get(consent), "auto")
+	f.st.set(s, "consent", obj{"promotions": "opt_in"}, "customer_details", obj{"email": "d@example.com"})
+	if o := lapsed(s); !o.remind || o.Email != "d@example.com" {
+		t.Errorf("%+v", o)
+	}
+	f.st.noConsent = true // an account in a country where it may not ask
+	s = buy(f.browser(), url.Values{})
+	f.eq("then not", f.st.form[s].Get(consent), "")
+	if other, _ := f.browser().buy("book"); f.st.form[other].Has(consent) {
+		t.Error("asked for another offer")
+	}
+}
+
 func TestRefundsAndDisputes(t *testing.T) {
 	f := selling(t)
 	b := f.browser()

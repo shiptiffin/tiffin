@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/api"
+	"github.com/shiptiffin/tiffin/internal/change"
 	"github.com/shiptiffin/tiffin/internal/ids"
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/hooks"
@@ -43,9 +45,10 @@ type Terms struct {
 // buyer is who a checkout is for, and where it began.
 type buyer struct {
 	asker
-	Mail string // to fill in: the signed-in address, verified or not
-	Host string
-	Back string // a path on Host
+	Mail   string // to fill in: the signed-in address, verified or not
+	Remind bool   // they ticked that they want an email should they not finish
+	Host   string
+	Back   string // a path on Host
 }
 
 // sale is what came of asking to buy.
@@ -100,6 +103,9 @@ func (m *Module) sell(ctx context.Context, project string, s *manifest.Payments,
 		}
 	}
 	terms := hashOf(it.Price, it.Amount, it.Currency, it.Every, it.Count, it.Name, a.Source, b.Subject, b.Host, b.Back, t)
+	if b.Remind = b.Remind && b.Mail != ""; b.Remind {
+		terms = hashOf(terms, b.Mail)
+	}
 	if w, err := m.store.waiting(ctx, project, b.asker, terms, now); err != nil {
 		return nil, err
 	} else if w != nil {
@@ -108,6 +114,9 @@ func (m *Module) sell(ctx context.Context, project string, s *manifest.Payments,
 	total := it.Amount * t.Quantity
 	order := &Order{ID: ids.NewAt("order", now), Account: a.Source, Live: a.Live, Offer: key, Name: it.Name, Gives: it.Gives, Price: it.Price, Every: it.Every, Count: it.Count, Lasts: o.Lasts,
 		Until: t.Until, Quantity: t.Quantity, Amount: &total, Currency: it.Currency, For: b.Subject, Ref: t.Ref, Host: b.Host, back: b.Back, terms: terms, Status: "open", CreatedAt: now}
+	if order.remind = b.Remind; b.Remind {
+		order.Email = b.Mail
+	}
 	order.nextCheck = order.checkNext(now)
 	if err := m.store.create(ctx, project, order, b.Browser); err != nil {
 		return nil, err
@@ -125,7 +134,19 @@ func (m *Module) sell(ctx context.Context, project string, s *manifest.Payments,
 		URL     string `json:"url"`
 		Expires int64  `json:"expires_at"`
 	}
-	if err := stripeapi.New(a.Key).Once(ctx, "/v1/checkout/sessions", "checkout:"+order.ID, f, &made); err != nil {
+	// Where an unfinished checkout sets off an email, Stripe asks for the yes.
+	// It does so for accounts in some countries and refuses for others.
+	const consent = "consent_collection[promotions]"
+	if !b.Remind && m.nudges(ctx, project, key) {
+		f.Set(consent, "auto")
+	}
+	c, se := stripeapi.New(a.Key), (*stripeapi.Error)(nil)
+	err = c.Once(ctx, "/v1/checkout/sessions", "checkout:"+order.ID, f, &made)
+	if f.Has(consent) && asStripe(err, &se) && se.Status == http.StatusBadRequest {
+		f.Del(consent)
+		err = c.Once(ctx, "/v1/checkout/sessions", "checkout:"+order.ID+":2", f, &made)
+	}
+	if err != nil {
 		return nil, err
 	}
 	order.session, order.sessionURL, order.sessionEnds = made.ID, made.URL, unix(made.Expires)
@@ -133,6 +154,24 @@ func (m *Module) sell(ctx context.Context, project string, s *manifest.Payments,
 		return nil, err
 	}
 	return &sale{URL: made.URL, Order: order, State: "checkout"}, nil
+}
+
+// nudges: the project's mailroom writes to who leaves this offer unpaid.
+func (m *Module) nudges(ctx context.Context, project, offer string) bool {
+	_, res, err := m.p.DB.Load(ctx, project)
+	if err != nil {
+		return false
+	}
+	var room manifest.Mailroom
+	if r, ok := res[change.KindService+"/mailroom"]; !ok || json.Unmarshal(r.Spec, &room) != nil {
+		return false
+	}
+	for _, e := range room.Emails {
+		if e.Abandons == offer {
+			return true
+		}
+	}
+	return false
 }
 
 // price puts in the amount the site set, where the offer leaves it open.

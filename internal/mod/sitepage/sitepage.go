@@ -168,6 +168,7 @@ type Page struct {
 	Title, Text, Error string
 	Form, Button       string
 	Email              bool // ask for an address
+	Fields             []Field
 	Hidden             map[string]string
 	Checks             []Check
 	Then               *Second // another button, less loud
@@ -176,6 +177,9 @@ type Page struct {
 	Site, Icon string
 	Color, On  template.CSS
 }
+
+// Field is another line to fill in: Kind is text, date or number.
+type Field struct{ Name, Label, Kind string }
 
 // Check is a box to tick in the form.
 type Check struct {
@@ -214,14 +218,15 @@ var pageHTML = template.Must(template.New("page").Parse(`<!doctype html><html la
 main{width:100%;max-width:440px;background:#fff;border:1px solid #e4e4e0;border-radius:14px;padding:32px}
 .site{display:flex;align-items:center;gap:10px;margin:0 0 20px;font-size:15px;color:#55554f}.site img{width:28px;height:28px;border-radius:6px}
 h1{margin:0 0 8px;font-size:25px;line-height:1.25;text-wrap:balance}p{margin:0 0 20px}label{display:block;margin:0 0 6px;font-size:15px}
-input[type=email]{width:100%;font:inherit;padding:12px 14px;border:1px solid #8a8a82;border-radius:9px;background:#fff;color:inherit;margin:0 0 14px}
+input.i{width:100%;font:inherit;padding:12px 14px;border:1px solid #8a8a82;border-radius:9px;background:#fff;color:inherit;margin:0 0 14px}
 .c{display:flex;gap:12px;align-items:flex-start;margin:0;padding:14px 0;border-top:1px solid #e4e4e0;font-size:17px;cursor:pointer}.c input{width:20px;height:20px;margin:3px 0 0;accent-color:{{.Color}}}.c small{display:block;font-size:15px;color:#55554f}.cs{margin:0 0 20px;border-bottom:1px solid #e4e4e0}
 button,.b{display:inline-block;width:100%;font:inherit;font-weight:600;text-align:center;text-decoration:none;padding:12px 18px;border:0;border-radius:9px;background:{{.Color}};color:{{.On}};cursor:pointer}
 .two{margin:12px 0 0}.two button{background:#fff;color:#1a1a1a;border:1px solid #8a8a82;font-weight:500}
 :focus-visible{outline:3px solid #6a9bff;outline-offset:2px}.e{color:#a3231a;font-size:15px;margin:0 0 14px}
 </style></head><body><main><p class="site">{{if .Icon}}<img src="{{.Icon}}" alt="">{{end}}<span>{{.Site}}</span></p><h1>{{.Title}}</h1>{{if .Text}}<p>{{.Text}}</p>{{end}}
 {{if .Form}}<form method="post" action="{{.Form}}">{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-{{if .Email}}<label for="email">Email address</label><input id="email" type="email" name="email" autocomplete="email" required maxlength="254">{{end}}
+{{if .Email}}<label for="email">Email address</label><input class="i" id="email" type="email" name="email" autocomplete="email" required maxlength="254">{{end}}
+{{range .Fields}}<label for="f-{{.Name}}">{{.Label}}</label><input class="i" id="f-{{.Name}}" name="{{.Name}}" maxlength="200" {{if eq .Kind "date"}}type="date"{{else if eq .Kind "number"}}type="text" inputmode="decimal"{{else}}type="text"{{end}}>{{end}}
 {{if .Checks}}<div class="cs">{{range .Checks}}<label class="c"><input type="checkbox" name="{{.Name}}" value="yes"{{if .On}} checked{{end}}><span>{{.Label}}{{if .About}}<small>{{.About}}</small>{{end}}</span></label>{{end}}</div>{{end}}
 {{if .Error}}<p class="e" role="alert">{{.Error}}</p>{{end}}<button>{{.Button}}</button></form>{{end}}
 {{with .Then}}<form class="two" method="post" action="{{.Form}}">{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}<button>{{.Button}}</button></form>{{end}}

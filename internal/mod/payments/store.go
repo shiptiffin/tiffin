@@ -69,18 +69,20 @@ type Order struct {
 	toldOpen  bool       // it was open when it last changed
 	nextCheck *time.Time
 	checks    int
+	remind    bool       // wants an email should it stay unpaid
+	lapsedAt  *time.Time // Stripe closed the checkout and nobody had paid
 
 	Open bool `json:"open" doc:"What it gives is open now"`
 }
 
 const orderColumns = `o.id, o.uid, o.source, o.live, o.offer, o.name, o.gives, o.price, o.every, o.every_count, o.lasts, o.until, o.quantity, o.amount, o.currency,
 	o.email, o.subject, o.ref, o.host, o.back, o.terms, o.session, o.session_url, o.session_ends, o.intent, o.subscription, o.customer,
-	o.status, o.created_at, o.paid_at, o.total, o.refunded, o.dispute, o.closes_at, o.ended_at, o.sub_status, o.paid_until, o.cancels_at, o.told_open, o.version, o.next_check, o.checks`
+	o.status, o.created_at, o.paid_at, o.total, o.refunded, o.dispute, o.closes_at, o.ended_at, o.sub_status, o.paid_until, o.cancels_at, o.told_open, o.version, o.next_check, o.checks, o.remind, o.lapsed_at`
 
 func (o *Order) fields() []any {
 	return []any{&o.id, &o.ID, &o.Account, &o.Live, &o.Offer, &o.Name, &o.Gives, &o.Price, &o.Every, &o.Count, &o.Lasts, &o.Until, &o.Quantity, &o.Amount, &o.Currency,
 		&o.Email, &o.For, &o.Ref, &o.Host, &o.back, &o.terms, &o.session, &o.sessionURL, &o.sessionEnds, &o.Intent, &o.Subscription, &o.Customer,
-		&o.Status, &o.CreatedAt, &o.PaidAt, &o.Total, &o.Refunded, &o.Dispute, &o.ClosesAt, &o.EndedAt, &o.SubStatus, &o.PaidUntil, &o.CancelsAt, &o.toldOpen, &o.Version, &o.nextCheck, &o.checks}
+		&o.Status, &o.CreatedAt, &o.PaidAt, &o.Total, &o.Refunded, &o.Dispute, &o.ClosesAt, &o.EndedAt, &o.SubStatus, &o.PaidUntil, &o.CancelsAt, &o.toldOpen, &o.Version, &o.nextCheck, &o.checks, &o.remind, &o.lapsedAt}
 }
 
 func scanOrder(row pgx.CollectableRow) (*Order, error) {
@@ -194,10 +196,10 @@ func (s *store) waiting(ctx context.Context, project string, a asker, terms stri
 func (s *store) create(ctx context.Context, project string, o *Order, browser string) error {
 	return s.db.In(ctx, project, func(tx platdb.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO sales.orders (project_id, uid, source, live, offer, name, gives, price, every, every_count, lasts, until, quantity, amount, currency,
-			email, subject, ref, host, back, terms, session, session_url, session_ends, intent, subscription, customer, status, created_at, paid_at, closes_at, next_check)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32) RETURNING id`,
+			email, subject, ref, host, back, terms, session, session_url, session_ends, intent, subscription, customer, status, created_at, paid_at, closes_at, next_check, remind)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33) RETURNING id`,
 			tx.Project, o.ID, o.Account, o.Live, o.Offer, o.Name, o.Gives, o.Price, o.Every, max(o.Count, 1), o.Lasts, o.Until, o.Quantity, o.Amount, o.Currency,
-			o.Email, o.For, o.Ref, o.Host, o.back, o.terms, o.session, o.sessionURL, o.sessionEnds, o.Intent, o.Subscription, o.Customer, o.Status, o.CreatedAt, o.PaidAt, o.ClosesAt, o.nextCheck).Scan(&o.id); err != nil {
+			o.Email, o.For, o.Ref, o.Host, o.back, o.terms, o.session, o.sessionURL, o.sessionEnds, o.Intent, o.Subscription, o.Customer, o.Status, o.CreatedAt, o.PaidAt, o.ClosesAt, o.nextCheck, o.remind).Scan(&o.id); err != nil {
 			return err
 		}
 		if browser == "" || o.For != "" {
@@ -260,9 +262,9 @@ func (s *store) change(ctx context.Context, project string, id int64, fn func(tx
 			o.Version++
 		}
 		if _, err := tx.Exec(ctx, `UPDATE sales.orders SET email=$3, intent=$4, subscription=$5, customer=$6, status=$7, paid_at=$8, total=$9, refunded=$10, dispute=$11, closes_at=$12,
-			ended_at=$13, sub_status=$14, paid_until=$15, cancels_at=$16, version=$17, next_check=$18, checks=$19, currency=$20, every=$21, offer=$22, gives=$23, price=$24, name=$25, every_count=$26, told_open=$27 WHERE project_id=$1 AND id=$2`,
+			ended_at=$13, sub_status=$14, paid_until=$15, cancels_at=$16, version=$17, next_check=$18, checks=$19, currency=$20, every=$21, offer=$22, gives=$23, price=$24, name=$25, every_count=$26, told_open=$27, remind=$28, lapsed_at=$29 WHERE project_id=$1 AND id=$2`,
 			tx.Project, o.id, o.Email, o.Intent, o.Subscription, o.Customer, o.Status, o.PaidAt, o.Total, o.Refunded, o.Dispute, o.ClosesAt, o.EndedAt, o.SubStatus, o.PaidUntil,
-			o.CancelsAt, o.Version, o.nextCheck, o.checks, o.Currency, o.Every, o.Offer, o.Gives, o.Price, o.Name, max(o.Count, 1), o.toldOpen); err != nil {
+			o.CancelsAt, o.Version, o.nextCheck, o.checks, o.Currency, o.Every, o.Offer, o.Gives, o.Price, o.Name, max(o.Count, 1), o.toldOpen, o.remind, o.lapsedAt); err != nil {
 			return err
 		}
 		for _, n := range notes {

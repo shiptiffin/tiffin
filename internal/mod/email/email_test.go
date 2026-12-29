@@ -128,11 +128,12 @@ type sink struct {
 	rcpts    [][]string
 	deferred map[string]int // address → times to answer 451 first
 	addr     string
+	cut      bool // take the message and hang up without a word
 }
 
 func newSink(t *testing.T) *sink {
 	s := &sink{deferred: map[string]int{}}
-	srv := smtp.NewServer(smtp.BackendFunc(func(*smtp.Conn) (smtp.Session, error) { return &sinkSession{s: s}, nil }))
+	srv := smtp.NewServer(smtp.BackendFunc(func(c *smtp.Conn) (smtp.Session, error) { return &sinkSession{s: s, c: c}, nil }))
 	srv.AllowInsecureAuth = true
 	srv.Domain = "sink.test"
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -147,6 +148,7 @@ func newSink(t *testing.T) *sink {
 
 type sinkSession struct {
 	s    *sink
+	c    *smtp.Conn
 	rcpt []string
 }
 
@@ -178,6 +180,9 @@ func (ss *sinkSession) Data(r io.Reader) error {
 	ss.s.mu.Lock()
 	ss.s.got = append(ss.s.got, string(b))
 	ss.s.rcpts = append(ss.s.rcpts, ss.rcpt)
+	if ss.s.cut {
+		_ = ss.c.Conn().Close()
+	}
 	ss.s.mu.Unlock()
 	return nil
 }

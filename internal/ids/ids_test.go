@@ -29,3 +29,11 @@ func TestFormatAndOrder(t *testing.T) {
 		t.Fatal("ids must be unique")
 	}
 }
+
+func TestFrom(t *testing.T) {
+	at := time.Date(2027, 1, 4, 12, 0, 0, 0, time.UTC)
+	a := From("msg", at, "x")
+	if a != From("msg", at, "x") || a == From("msg", at, "y") || a[:14] != NewAt("msg", at)[:14] || len(a) != len(NewAt("msg", at)) {
+		t.Error(a)
+	}
+}

@@ -93,8 +93,9 @@ type appRequest struct {
 	Cookie        string `json:"cookie"`
 	Authorization string `json:"authorization"`
 
-	Back  string `json:"back"`
-	Email string `json:"email"`
+	Back   string `json:"back"`
+	Email  string `json:"email"`
+	Remind bool   `json:"remind"` // they ticked it in the site's own form
 	Terms
 }
 
@@ -203,7 +204,7 @@ func (m *Module) appCheckout(_ http.ResponseWriter, r *http.Request, project str
 	if in.Email == "" {
 		in.Email = u.Email
 	}
-	out, err := m.sell(ctx, project, s, in.Offer, buyer{asker: a, Mail: cleanEmail(in.Email), Host: host, Back: in.Back}, in.Terms)
+	out, err := m.sell(ctx, project, s, in.Offer, buyer{asker: a, Mail: cleanEmail(in.Email), Host: host, Back: in.Back, Remind: in.Remind}, in.Terms)
 	if err != nil {
 		return nil, err
 	}

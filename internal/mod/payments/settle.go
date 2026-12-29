@@ -62,6 +62,9 @@ type (
 		} `json:"customer_details"`
 		Intent       *stripeIntent `json:"payment_intent"`
 		Subscription *stripeSub    `json:"subscription"`
+		Consent      *struct {
+			Promotions string `json:"promotions"`
+		} `json:"consent"`
 	}
 	stripeIntent struct {
 		ID       string        `json:"id"`
@@ -118,6 +121,8 @@ func (s *stripeSub) end() int64 {
 // facts is what Stripe says of an order now.
 type facts struct {
 	status   string // open, clearing, expired, paid
+	lapsed   bool   // the checkout ran out, rather than a payment failed
+	remind   bool
 	at       time.Time
 	total    int64
 	currency string
@@ -171,10 +176,10 @@ func (m *Module) ask(ctx context.Context, project string, o *Order) (*facts, err
 		if s.CustomerInfo != nil {
 			f.email = s.CustomerInfo.Email
 		}
-		pi, f.sub = s.Intent, s.Subscription
+		pi, f.sub, f.remind = s.Intent, s.Subscription, s.Consent != nil && s.Consent.Promotions == "opt_in"
 		switch {
 		case s.Status == "expired":
-			f.status = "expired"
+			f.status, f.lapsed = "expired", true
 		case s.Status == "complete" && s.PaymentStatus != "unpaid":
 			f.status = "paid" // also a free trial or a code for all of it: no_payment_required
 		case s.Status == "complete":
@@ -476,8 +481,8 @@ func (o *Order) until() *time.Time {
 // that anyone has to know).
 func (m *Module) take(ctx context.Context, tx platdb.Tx, o *Order, f *facts) (reason string, err error) {
 	now := m.now().UTC()
-	if o.Email == "" {
-		o.Email = cleanEmail(f.email)
+	if e := cleanEmail(f.email); o.Email == "" || e != "" && o.Status != "paid" { // before that it is what a form said
+		o.Email = e
 	}
 	if f.customer != "" {
 		o.Customer = f.customer
@@ -486,8 +491,11 @@ func (m *Module) take(ctx context.Context, tx platdb.Tx, o *Order, f *facts) (re
 		o.Intent = f.intent
 	}
 	if o.Status != "paid" {
-		o.Status = f.status
-		if o.Status != "paid" {
+		if o.Status = f.status; o.Status != "paid" {
+			o.remind = o.remind || f.remind
+			if f.lapsed && o.lapsedAt == nil {
+				o.lapsedAt = &now
+			}
 			return "", nil
 		}
 		at := f.at

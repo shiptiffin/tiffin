@@ -30,6 +30,8 @@ type fakeStripe struct {
 	down bool
 	deny string // a path prefix the key may not write
 	mute bool   // the key may not read its account
+
+	noConsent bool // may not ask buyers whether they want emails
 }
 
 func newFakeStripe(t *testing.T, at func() time.Time) *fakeStripe {
@@ -160,6 +162,8 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			o["recurring"] = obj{"interval": q.Get("recurring[interval]"), "interval_count": num(q.Get("recurring[interval_count]"))}
 		}
 		made(f.put(of, "price", o))
+	case path == "checkout/sessions" && f.noConsent && q.Has("consent_collection[promotions]"):
+		fail(w, 400, "parameter_invalid", "promotions is not available in your country")
 	case path == "checkout/sessions":
 		total, cur := num(q.Get("line_items[0][price_data][unit_amount]")), q.Get("line_items[0][price_data][currency]")
 		if id := q.Get("line_items[0][price]"); id != "" {

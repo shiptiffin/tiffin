@@ -150,9 +150,13 @@ func (m *Module) pay(w http.ResponseWriter, r *http.Request, v visit) {
 		back = sitepage.CameFrom(r)
 	}
 	a, u, err := m.askerOf(r.Context(), v.project, r.Header, r.Host, remember(w, r))
+	to := buyer{asker: a, Mail: u.Email, Host: v.host, Back: back, Remind: r.FormValue("remind") == "yes"}
+	if e := cleanEmail(r.FormValue("email")); e != "" {
+		to.Mail = e
+	}
 	var out *sale
 	if err == nil {
-		out, err = m.sell(context.WithoutCancel(r.Context()), v.project, v.s, key, buyer{asker: a, Mail: u.Email, Host: v.host, Back: back}, Terms{})
+		out, err = m.sell(context.WithoutCancel(r.Context()), v.project, v.s, key, to, Terms{})
 	}
 	if err != nil {
 		m.sorry(w, r, v, "checkout", err)

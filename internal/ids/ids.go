@@ -6,6 +6,7 @@ package ids
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"time"
 )
@@ -23,12 +24,25 @@ func NewAt(prefix string, t time.Time) string {
 	return prefix + "_" + ulid(t)
 }
 
+// From is NewAt for something that must get the same ID whenever it is made
+// again: the random part comes from seed.
+func From(prefix string, t time.Time, seed string) string {
+	h := sha256.Sum256([]byte(seed))
+	return prefix + "_" + encode(t, h[:10])
+}
+
 func ulid(t time.Time) string {
+	var r [10]byte
+	_, _ = rand.Read(r[:])
+	return encode(t, r[:])
+}
+
+func encode(t time.Time, rest []byte) string {
 	var b [16]byte
 	ms := uint64(t.UnixMilli())
 	binary.BigEndian.PutUint16(b[0:2], uint16(ms>>32))
 	binary.BigEndian.PutUint32(b[2:6], uint32(ms))
-	_, _ = rand.Read(b[6:])
+	copy(b[6:], rest)
 	// 128 bits -> 26 base32 chars (the first char carries 3 bits).
 	var out [26]byte
 	var acc uint64

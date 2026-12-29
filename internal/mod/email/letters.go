@@ -71,6 +71,22 @@ func (m *Module) sendOnce(ctx context.Context, p *platform.Platform, project, id
 	return m.sendAs(ctx, p, project, SourceMailroom, id, msg)
 }
 
+// Standing is how far a message got, and what was in its way. "": it is not
+// kept any more.
+func Standing(ctx context.Context, p *platform.Platform, project, id string) (status, why string) {
+	r, err := getRecord(ctx, p.DB.SQL(), project, id)
+	if errors.Is(err, errNotFound) {
+		return "", ""
+	}
+	if err != nil {
+		return StatusQueued, "" // not known right now
+	}
+	if why = r.Reason; r.Status == StatusBounced || r.Status == StatusFailed && r.LastError != "" {
+		why = r.LastError
+	}
+	return r.Status, why
+}
+
 // RatePerHour is how many messages a project may send an hour; 0: any number.
 func RatePerHour(ctx context.Context, p *platform.Platform, project string) (int, error) {
 	return ratePerHour(ctx, p, project)
