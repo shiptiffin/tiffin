@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { createElement } from "react";
-import { cancel, letters, MailroomError, schedule, subscribe, unsubscribe } from "../src/mailroom";
+import { cancel, forget, letters, MailroomError, schedule, subscribe, unsubscribe } from "../src/mailroom";
 
 type Call = { path: string; key: string | null; body: any };
 let calls: Call[] = [];
@@ -35,7 +35,8 @@ test("signs up, schedules and takes back", async () => {
   expect(calls[1]).toMatchObject({ path: "/v1/schedule", body: { send: "reminder", key: "booking-1", at: "1970-01-01T00:00:00.000Z" } });
   await cancel({ send: "reminder", key: "booking-1", email: "a@example.com" });
   await unsubscribe({ email: "a@example.com" });
-  expect(calls.slice(2).map((c) => c.path)).toEqual(["/v1/cancel", "/v1/unsubscribe"]);
+  await forget({ email: "a@example.com" });
+  expect(calls.slice(2).map((c) => c.path)).toEqual(["/v1/cancel", "/v1/unsubscribe", "/v1/forget"]);
 });
 
 test("asks again while the box starts, not when it says no", async () => {

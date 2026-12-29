@@ -178,6 +178,22 @@ func (m *Module) appUnsubscribe(ctx context.Context, s *shop, in appRequest) (an
 	return map[string]any{"ok": true}, err
 }
 
+// appForget is for a site whose visitor deletes their account.
+func (m *Module) appForget(ctx context.Context, s *shop, in appRequest) (any, error) {
+	address, ok := cleanAddress(in.Email)
+	if !ok {
+		return nil, bad(quote(in.Email) + " is not an email address")
+	}
+	p, err := m.personAt(ctx, s.project, address)
+	if err == nil {
+		err = m.forget(ctx, s.project, p.uid)
+	}
+	if errors.Is(err, errNobody) {
+		err = nil
+	}
+	return map[string]any{"ok": true}, err
+}
+
 // appSchedule plans an email of the app's own, or moves it.
 func (m *Module) appSchedule(ctx context.Context, s *shop, in appRequest) (any, error) {
 	spec, ok := s.room.Emails[in.Send]

@@ -6961,13 +6961,16 @@ the dashboard asks the same path, with `preview: true` and somebody made up.
 ## From your own code
 
 ```ts
-import { cancel, schedule, subscribe, unsubscribe } from "@shiptiffin/sdk/mailroom";
+import { cancel, forget, schedule, subscribe, unsubscribe } from "@shiptiffin/sdk/mailroom";
 
 await subscribe({ email, topic: "tips", about: { exam: "2027-03-01" } });
 
 // An email with app: true. The same key again moves it.
 await schedule({ send: "reminder", key: `booking-${id}`, email, at: dayBefore, data: { room: "4B" } });
 await cancel({ send: "reminder", key: `booking-${id}`, email });
+
+// They deleted their account with you: everything about them goes, for good.
+await forget({ email });
 ```
 
 `subscribe` sends the confirmation, as the form does. Pass `confirmed: true` only when you know

@@ -321,11 +321,12 @@ confirm, sends, and takes them off when they say so. A plain form signs somebody
 `<form method="post" action="/_tiffin/mail/tips">` with an `email` field.
 
 ```ts
-import { cancel, letters, schedule, subscribe, unsubscribe } from "@shiptiffin/sdk/mailroom";
+import { cancel, forget, letters, schedule, subscribe, unsubscribe } from "@shiptiffin/sdk/mailroom";
 
 await subscribe({ email, topic: "tips", about: { exam: "2027-03-01" } });
 await schedule({ send: "reminder", key: `booking-${id}`, email, at }); // an email with app: true
 await cancel({ send: "reminder", key: `booking-${id}`, email });
+await forget({ email }); // they deleted their account with you
 
 // The path in mailroom.write: emails that need your own data, or your own design.
 export const POST = letters({

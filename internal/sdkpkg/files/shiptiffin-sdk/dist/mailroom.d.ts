@@ -77,6 +77,13 @@ export declare function unsubscribe(who: {
     email: string;
     topic?: string;
 }): Promise<void>;
+/**
+ * Deletes somebody for good: what they agreed to, what they got, and what was
+ * planned. For when they delete their account with you. They can sign up again.
+ */
+export declare function forget(who: {
+    email: string;
+}): Promise<void>;
 /** Plans an email of your own, or moves it. "sent" and the like: it had left already. */
 export declare function schedule(email: Scheduled): Promise<{
     state: string;

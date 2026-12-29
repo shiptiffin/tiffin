@@ -37,6 +37,7 @@ func (m *Module) handler() http.Handler {
 	mux.HandleFunc(basePath+"/stop", m.site(m.stop))
 	mux.HandleFunc("POST /v1/subscribe", m.app(m.appSubscribe))
 	mux.HandleFunc("POST /v1/unsubscribe", m.app(m.appUnsubscribe))
+	mux.HandleFunc("POST /v1/forget", m.app(m.appForget))
 	mux.HandleFunc("POST /v1/schedule", m.app(m.appSchedule))
 	mux.HandleFunc("POST /v1/cancel", m.app(m.appCancel))
 	return mux

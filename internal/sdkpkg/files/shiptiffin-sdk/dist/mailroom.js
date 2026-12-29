@@ -60,6 +60,13 @@ export function subscribe(who) {
 export async function unsubscribe(who) {
     await ask("unsubscribe", who, {});
 }
+/**
+ * Deletes somebody for good: what they agreed to, what they got, and what was
+ * planned. For when they delete their account with you. They can sign up again.
+ */
+export async function forget(who) {
+    await ask("forget", who, {});
+}
 /** Plans an email of your own, or moves it. "sent" and the like: it had left already. */
 export function schedule(email) {
     return ask("schedule", email, { state: "planned", at: new Date(email.at ?? Date.now()).toISOString() });

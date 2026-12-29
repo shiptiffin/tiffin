@@ -775,6 +775,16 @@ func TestApp(t *testing.T) {
 	if c, _ := f.app("unsubscribe", obj{"email": "nobody@example.com"}); c != 200 {
 		t.Error("somebody not there")
 	}
+	f.app("subscribe", obj{"email": "gone@example.com", "topic": "tips", "confirmed": true})
+	for range 2 { // safe to repeat
+		if c, out := f.app("forget", obj{"email": "gone@example.com"}); c != 200 {
+			t.Errorf("%d %v", c, out)
+		}
+	}
+	f.eq("forgotten", f.one(`SELECT count(*) FROM mail.people WHERE project_id = $1 AND email = 'gone@example.com'`), "0")
+	f.app("subscribe", obj{"email": "gone@example.com", "topic": "tips", "confirmed": true})
+	f.eq("back by their own wish", f.one(`SELECT count(*) FROM mail.people WHERE project_id = $1 AND email = 'gone@example.com' AND stopped_at IS NULL`), "1")
+	f.app("forget", obj{"email": "gone@example.com"})
 	r := httptest.NewRequest("POST", "/v1/subscribe", strings.NewReader("{}"))
 	r.Header.Set("Authorization", "Bearer tmk_school_00")
 	w := httptest.NewRecorder()
