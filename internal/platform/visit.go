@@ -3,7 +3,8 @@ package platform
 import "context"
 
 // VisitNote is something a visitor of a project's site did that the box
-// itself saw, not their browser: a question to the front desk.
+// itself saw, not their browser: a question to the front desk, a checkout.
+// An Event that begins with $ is the box's own; others count like the site's.
 type VisitNote struct {
 	Project, App string
 	URL          string // the page they were on

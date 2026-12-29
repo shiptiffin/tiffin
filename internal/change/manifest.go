@@ -154,6 +154,9 @@ func ManifestFromResources(project string, res map[string]Resource) (*manifest.M
 			case "analytics":
 				s.Analytics = &manifest.Analytics{}
 				err = dec(s.Analytics)
+			case "payments":
+				s.Payments = &manifest.Payments{}
+				err = dec(s.Payments)
 			default:
 				return nil, fmt.Errorf("resource %s: unknown service", addr)
 			}

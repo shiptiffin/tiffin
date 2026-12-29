@@ -541,6 +541,50 @@ export interface DomainConfig {
  * Services are the box-provided backends. Leave a service out and it is not
  * provisioned.
  */
+/** Payments sells things on the project's site through Stripe (`tiffin payments connect` first). */
+export interface PaymentsConfig {
+  /** A connected Stripe account by name. Default: the box's first one. */
+  account?: string;
+  /** Sell in Stripe's test mode: no real card is charged. */
+  test?: boolean;
+  /** What buyers see on the payment page and in their email. Default: the project's title. */
+  name?: string;
+  /** A square picture on the site for the payment page, e.g. "/icon.png". */
+  icon?: string;
+  /** The payment page's button color, "#rrggbb". */
+  color?: string;
+  /** What a card statement shows after the account's own prefix, at most 12 characters. */
+  statement?: string;
+  /** Let buyers enter promotion codes. */
+  codes?: boolean;
+  /** Keep a subscription open while Stripe retries a failed card. Default true. */
+  grace?: boolean;
+  /** A path on the site told about every sale, change and end (verifyPaid in @shiptiffin/sdk/payments). */
+  notify?: string;
+  /** What is for sale, keyed by the name your code uses. */
+  offers: Record<string, OfferConfig>;
+}
+
+/** One thing for sale. */
+export interface OfferConfig {
+  /** "29 USD", "19 USD / month", "190 USD / year", a Stripe price id, or "any" (server code sets the amount). */
+  price: string;
+  /** What buyers see. Default: from the key. */
+  name?: string;
+  /** The line under the name on the payment page. */
+  description?: string;
+  /** How long one payment opens it: "90 days", "6 months", "1 year". Default: for good. */
+  lasts?: string;
+  /** What buying it opens. Default: the offer's own key. */
+  gives?: string | string[];
+  /** How long a subscription is free at first, e.g. "7 days". */
+  trial?: string;
+  /** Somebody who has it can buy it once more (credits). */
+  again?: boolean;
+  /** Only your server code may offer it (checkout()), not a plain form. */
+  server?: boolean;
+}
+
 export interface ServicesConfig {
   /** Database in the dashboard. Always there; list it to set options. */
   postgres?: PostgresConfig;
@@ -551,6 +595,7 @@ export interface ServicesConfig {
   auth?: AuthConfig;
   email?: EmailConfig;
   analytics?: AnalyticsConfig;
+  payments?: PaymentsConfig;
   /** The dashboard's name for `postgres`; stored (and pulled) as `postgres`. */
   database?: PostgresConfig;
   /** The dashboard's name for `valkey`; stored (and pulled) as `valkey`. */

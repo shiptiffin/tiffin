@@ -16,6 +16,7 @@ import (
 	_ "github.com/shiptiffin/tiffin/internal/mod/managed"
 	_ "github.com/shiptiffin/tiffin/internal/mod/monitor"
 	_ "github.com/shiptiffin/tiffin/internal/mod/observe"
+	_ "github.com/shiptiffin/tiffin/internal/mod/payments"
 	_ "github.com/shiptiffin/tiffin/internal/mod/platdb"
 	_ "github.com/shiptiffin/tiffin/internal/mod/portable"
 	_ "github.com/shiptiffin/tiffin/internal/mod/postgres"

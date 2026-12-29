@@ -47,6 +47,11 @@ type sourceState struct {
 	KeyAt    *time.Time `json:"keyAt,omitempty"`
 	KeyBy    string     `json:"keyBy,omitempty"`
 
+	// Account is the Stripe account the key belongs to (acct_...), and
+	// Endpoint the webhook endpoint the box made there itself.
+	Account  string `json:"account,omitempty"`
+	Endpoint string `json:"endpoint,omitempty"`
+
 	// Elsewhere lists routing keys and Stripe product or price ids that are
 	// handled outside this box (another box, another endpoint): their events
 	// stay unrouted without an alert.
@@ -96,6 +101,9 @@ func (m *Module) projectHooks(ctx context.Context, project string) (map[string]m
 		if json.Unmarshal(r.Spec, &h) == nil {
 			out[name] = h
 		}
+	}
+	if h, ok := m.paymentsHook(ctx, project, res); ok {
+		out[paymentsHook] = h
 	}
 	return out, nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/mod/analytics/enrich"
@@ -372,5 +373,9 @@ func (m *Module) NoteVisit(ctx context.Context, n platform.VisitNote) {
 	if !m.started.Load() || !m.sites.AnalyticsEnabled(ctx, n.Project) {
 		return
 	}
-	m.pipe.Add(ctx, Hit{Project: n.Project, App: n.App, Kind: kindAuto, Name: n.Event, URL: n.URL, IP: n.IP, UA: n.UA, Props: n.Props, Src: "server"})
+	kind := kindAuto
+	if !strings.HasPrefix(n.Event, "$") {
+		kind = "event" // a step the site itself would have named: checkout, purchase
+	}
+	m.pipe.Add(ctx, Hit{Project: n.Project, App: n.App, Kind: kind, Name: n.Event, URL: n.URL, IP: n.IP, UA: n.UA, Props: n.Props, Src: "server"})
 }

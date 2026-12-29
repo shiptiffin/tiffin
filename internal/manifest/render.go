@@ -445,6 +445,9 @@ func servicesNode(s Services) *node {
 		}
 		setUnlessEmpty(n, "analytics", p)
 	}
+	if s.Payments != nil {
+		n.set("payments", paymentsNode(s.Payments))
+	}
 	return n
 }
 

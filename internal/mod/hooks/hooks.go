@@ -193,6 +193,9 @@ func (m *Module) ProjectDeleted(ctx context.Context, p *platform.Platform, proje
 	if err != nil {
 		return err
 	}
+	if err := p.DB.KVDelete(ctx, nsPayments, project); err != nil {
+		return err
+	}
 	for name := range all {
 		if strings.HasPrefix(name, project+".") {
 			if err := p.DB.KVDelete(ctx, nsSources, name); err != nil {

@@ -383,6 +383,8 @@ func TestSchemaMatchesTypes(t *testing.T) {
 		{reflect.TypeOf(Email{}), get(defs, "services", "properties", "email")},
 		{reflect.TypeOf(Analytics{}), get(defs, "services", "properties", "analytics")},
 		{reflect.TypeOf(AnalyticsFunnel{}), get(defs, "services", "properties", "analytics", "properties", "funnel")},
+		{reflect.TypeOf(Payments{}), get(defs, "services", "properties", "payments")},
+		{reflect.TypeOf(Offer{}), get(defs, "services", "properties", "payments", "properties", "offers", "additionalProperties")},
 		{reflect.TypeOf(Cron{}), defs["cron"].(map[string]any)},
 		{reflect.TypeOf(Queue{}), defs["queue"].(map[string]any)},
 		{reflect.TypeOf(Topic{}), defs["topic"].(map[string]any)},

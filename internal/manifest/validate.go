@@ -102,6 +102,9 @@ func semanticErrors(m *Manifest) []FieldError {
 			errs = append(errs, FieldError{Path: "/sleepAfter", Message: fmt.Sprintf("must be between 1h and 30d (got %q)", m.SleepAfter)})
 		}
 	}
+	if p := m.Services.Payments; p != nil {
+		errs = append(errs, paymentsErrors(p)...)
+	}
 	if a := m.Services.Analytics; a != nil {
 		for i, name := range a.ExcludedEvents {
 			if name == "pageview" || strings.TrimSpace(name) != name {

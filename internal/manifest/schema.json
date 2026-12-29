@@ -673,6 +673,120 @@
             }
           }
         },
+        "payments": {
+          "description": "Payments: sell on the project's site through Stripe. The box makes the checkout, keeps the orders and answers whether somebody has paid. Connect a Stripe account first with `tiffin payments connect`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "offers"
+          ],
+          "properties": {
+            "account": {
+              "description": "A connected Stripe account by name. Default: the box's first one.",
+              "$ref": "#/$defs/slug"
+            },
+            "test": {
+              "description": "Sell in Stripe's test mode: no real card is charged. Default false.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "What buyers see on the payment page and in their email. Default: the project's title.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "icon": {
+              "description": "A square picture on the site for the payment page, such as \"/icon.png\".",
+              "type": "string",
+              "maxLength": 300
+            },
+            "color": {
+              "description": "The payment page's button color, #rrggbb.",
+              "type": "string",
+              "maxLength": 7
+            },
+            "statement": {
+              "description": "What a card statement shows after the Stripe account's own prefix: 2 to 12 letters, digits and spaces.",
+              "type": "string",
+              "maxLength": 12
+            },
+            "codes": {
+              "description": "Let buyers enter promotion codes. Default false.",
+              "type": "boolean"
+            },
+            "grace": {
+              "description": "Keep a subscription open while Stripe retries a failed card. Default true.",
+              "type": "boolean"
+            },
+            "notify": {
+              "description": "A path on the site told about every sale, change and end, such as \"/api/paid\", as a signed job with retries.",
+              "type": "string",
+              "maxLength": 300
+            },
+            "offers": {
+              "description": "What is for sale, keyed by the name used in the code: `<form method=\"post\" action=\"/_tiffin/pay/pack\">` and `hasPaid(request, \"pack\")`.",
+              "type": "object",
+              "maxProperties": 100,
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "price"
+                ],
+                "properties": {
+                  "price": {
+                    "description": "\"29 USD\", \"19 USD / month\", \"190 USD / year\", a price that exists in Stripe (\"price_...\"), or \"any\": server code sets the amount for each sale.",
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "name": {
+                    "description": "What buyers see. Default: from the key.",
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "description": {
+                    "description": "The line under the name on the payment page.",
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "lasts": {
+                    "description": "How long one payment opens it: \"90 days\", \"6 months\", \"1 year\". Default: for good.",
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "gives": {
+                    "description": "What buying it opens, one name or several. Default: the offer's own key.",
+                    "type": [
+                      "string",
+                      "array"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 40
+                    }
+                  },
+                  "trial": {
+                    "description": "How long a subscription is free at first, e.g. \"7 days\".",
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "again": {
+                    "description": "Somebody who has it can buy it once more (credits). Default false.",
+                    "type": "boolean"
+                  },
+                  "server": {
+                    "description": "Only the site's server code may offer it, not a plain form: for a price with a condition. Default false.",
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
         "analytics": {
           "description": "Analytics: cookieless, first-party web analytics, always there. List it only to set options.",
           "type": "object",

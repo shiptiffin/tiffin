@@ -185,6 +185,9 @@ func normalize(m *Manifest, onBox map[string][]string) []string {
 		}
 		a.Methods = methods
 	}
+	if p := m.Services.Payments; p != nil {
+		normalizePayments(p)
+	}
 	if a := m.Services.Analytics; a != nil {
 		if a.RetentionDays == 0 {
 			a.RetentionDays = DefaultAnalyticsRetentionDays

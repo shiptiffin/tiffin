@@ -41,6 +41,7 @@ type Error struct {
 	Type    string `json:"type"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Param   string `json:"param"`
 }
 
 func (e *Error) Error() string {
@@ -69,6 +70,27 @@ func Denied(err error) bool {
 
 // Do sends one request: form is the query of a GET, else the body.
 func (c *Client) Do(ctx context.Context, method, path string, form url.Values, out any) error {
+	return c.do(ctx, method, path, "", form, out)
+}
+
+// Once sends a POST that Stripe carries out one time however often it is
+// sent with the same key: the first answer comes back each time (for a day).
+// One that got no answer is sent again.
+func (c *Client) Once(ctx context.Context, path, key string, form url.Values, out any) error {
+	err := c.do(ctx, http.MethodPost, path, key, form, out)
+	var se *Error
+	if err == nil || ctx.Err() != nil || errors.As(err, &se) && se.Status < 500 && se.Status != http.StatusConflict {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return err
+	case <-time.After(400 * time.Millisecond):
+	}
+	return c.do(ctx, http.MethodPost, path, key, form, out)
+}
+
+func (c *Client) do(ctx context.Context, method, path, once string, form url.Values, out any) error {
 	var body io.Reader
 	u := Base + path
 	if method == http.MethodGet {
@@ -84,6 +106,9 @@ func (c *Client) Do(ctx context.Context, method, path string, form url.Values, o
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Stripe-Version", Version)
+	if once != "" {
+		req.Header.Set("Idempotency-Key", once)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}

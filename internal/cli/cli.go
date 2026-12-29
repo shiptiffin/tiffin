@@ -193,6 +193,7 @@ func (a *app) root() *cobra.Command {
 	for _, kind := range []string{"db", "kv"} {
 		subgroup(root, kind).AddCommand(a.tunnelCmd(kind)) // the generated db and kv commands join these groups
 	}
+	subgroup(root, "payments").AddCommand(a.paymentsConnectCmd())
 	a.generate(root, api.New(api.Deps{}))
 	if s := find(root, "storage"); s != nil {
 		if q := find(s, "quota"); q != nil {

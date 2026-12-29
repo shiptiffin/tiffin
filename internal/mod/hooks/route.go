@@ -182,6 +182,20 @@ func (m *Module) route(ctx context.Context, rec *record) (claim, error) {
 			}
 		}
 	}
+	if strings.HasPrefix(rec.RouteKey, SaleTag) {
+		// A sale names its project by its permanent id: one that no project
+		// here has was made by another box on the same Stripe account.
+		rec.Status, rec.RouteVia, rec.Error = StatusUnrouted, viaElsewhere, "a sale of another box on this Stripe account"
+		return claim{}, nil
+	}
+	if SoldTo != nil && src.Verify == manifest.VerifyStripe {
+		// News of a sale brought in from before: its tag is the old one's.
+		if project, err := SoldTo(ctx, src.Name, rec.Body); err == nil && project != "" {
+			cl := claim{Project: project, Hook: paymentsHook}
+			rec.Project, rec.Hook, rec.RouteVia, rec.Status = project, paymentsHook, "order", statusFor(cl)
+			return cl, nil
+		}
+	}
 	for _, cl := range claims {
 		for _, id := range cl.Products {
 			for _, have := range products {

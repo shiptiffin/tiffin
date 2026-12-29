@@ -43,6 +43,8 @@ func Classify(op Op) (Tier, string) {
 				return TierReversible, "stops collecting analytics; what was collected stays for its retention (tiffin analytics delete removes it)"
 			case "email":
 				return TierReversible, "removes the email service; undo restores it"
+			case "payments":
+				return TierReversible, "stops selling on the site and answers no more questions about who paid; orders are kept, running subscriptions go on in Stripe, and undo restores it"
 			}
 			if name == "postgres" {
 				return TierIrreversible, "deletes the database and all its data (a snapshot is kept for 7 days, then gone for good)"
