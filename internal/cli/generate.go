@@ -67,6 +67,7 @@ var groupShort = map[string]string{
 	"tokens":        "Create, list and revoke API keys",
 	"audit":         "See security events",
 	"schema":        "Print JSON Schemas",
+	"mailroom":      "People who signed up, the emails that go to them, announcements",
 	"payments":      "Sell on a project's site: Stripe accounts, orders, refunds",
 	"secrets":       "Set and remove a project's secret env vars",
 	"passkeys":      "List and remove the passkeys people sign in with",

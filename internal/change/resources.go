@@ -176,6 +176,11 @@ func Resources(m *manifest.Manifest) (map[string]Resource, error) {
 			return nil, err
 		}
 	}
+	if s.Mailroom != nil {
+		if err := add(KindService+"/mailroom", s.Mailroom); err != nil {
+			return nil, err
+		}
+	}
 	for name, q := range m.Queues {
 		if err := add(KindQueue+"/"+name, q); err != nil {
 			return nil, err

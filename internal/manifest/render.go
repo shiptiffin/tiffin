@@ -448,6 +448,9 @@ func servicesNode(s Services) *node {
 	if s.Payments != nil {
 		n.set("payments", paymentsNode(s.Payments))
 	}
+	if s.Mailroom != nil {
+		n.set("mailroom", mailroomNode(s.Mailroom))
+	}
 	return n
 }
 

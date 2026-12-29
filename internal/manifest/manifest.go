@@ -328,6 +328,7 @@ type Services struct {
 	Email     *Email     `json:"email,omitempty"`
 	Analytics *Analytics `json:"analytics,omitempty"`
 	Payments  *Payments  `json:"payments,omitempty"`
+	Mailroom  *Mailroom  `json:"mailroom,omitempty"`
 }
 
 // Postgres gives the project its own database.

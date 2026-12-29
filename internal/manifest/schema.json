@@ -787,6 +787,146 @@
             }
           }
         },
+        "mailroom": {
+          "description": "Mailroom: the people who gave the site their address, and the emails they can say no to. Every one carries an unsubscribe link, added by the box. Sign-in links and receipts go through email instead.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "What the emails call the site. Default: payments.name, then the project's title.",
+              "type": "string",
+              "maxLength": 60,
+              "minLength": 1
+            },
+            "icon": {
+              "description": "A square picture on the site for the top of the emails, such as \"/icon.png\". Default: payments.icon.",
+              "type": "string",
+              "maxLength": 300
+            },
+            "color": {
+              "description": "The color of the emails' buttons and links, #rrggbb. Default: payments.color.",
+              "type": "string",
+              "maxLength": 7
+            },
+            "address": {
+              "description": "The postal address at the end of every email, which US law asks for. Default: the box's.",
+              "type": "string",
+              "maxLength": 300
+            },
+            "write": {
+              "description": "The path on the site that writes the emails that have no words here, such as \"/api/mail\" (letters() of @shiptiffin/sdk/mailroom).",
+              "type": "string",
+              "maxLength": 300
+            },
+            "topics": {
+              "description": "What people sign up for, keyed by the name in the form: `<form method=\"post\" action=\"/_tiffin/mail/tips\">`.",
+              "type": "object",
+              "maxProperties": 50,
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "description": "What people see, in \"Get Study tips from The Shop\".",
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "about": {
+                    "description": "A line that says what they will get and how often.",
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "asks": {
+                    "description": "The form's other fields and their kind, e.g. { \"examDate\": \"date\" }.",
+                    "type": "object",
+                    "maxProperties": 20,
+                    "additionalProperties": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "date",
+                        "number"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "emails": {
+              "description": "Emails that go out by themselves, keyed by the name used in the code. Each has one start: joins, buys, abandons, ends, date or app.",
+              "type": "object",
+              "maxProperties": 100,
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "joins": {
+                    "description": "Starts when somebody joins this topic (and has confirmed).",
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "buys": {
+                    "description": "Starts when somebody buys this offer of payments; \"any\" for every one.",
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "abandons": {
+                    "description": "Starts when somebody who asked to be reminded leaves this offer's checkout unpaid.",
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "ends": {
+                    "description": "Starts when what this offer opened closes.",
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "date": {
+                    "description": "Starts on a date people gave: the name of a topic's field.",
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "app": {
+                    "description": "Goes out only when the site's code schedules it.",
+                    "type": "boolean"
+                  },
+                  "after": {
+                    "description": "How long after the start: \"30 minutes\", \"2 days\", \"1 week\". Default: at once.",
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "before": {
+                    "description": "How long before a date or an end: \"7 days\".",
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "unless": {
+                    "description": "Not to somebody who has bought this offer, or something that gives it.",
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "subject": {
+                    "description": "The subject line.",
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "preview": {
+                    "description": "What an inbox shows after the subject. Default: the first paragraph.",
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "words": {
+                    "description": "The email in plain words: paragraphs, **bold**, [links](/path), - lists, a link alone in its paragraph for a button, {name|there} for what is known about the person.",
+                    "type": "string",
+                    "maxLength": 20000
+                  }
+                }
+              }
+            }
+          }
+        },
         "analytics": {
           "description": "Analytics: cookieless, first-party web analytics, always there. List it only to set options.",
           "type": "object",

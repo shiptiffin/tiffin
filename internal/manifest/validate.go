@@ -105,6 +105,9 @@ func semanticErrors(m *Manifest) []FieldError {
 	if p := m.Services.Payments; p != nil {
 		errs = append(errs, paymentsErrors(p)...)
 	}
+	if r := m.Services.Mailroom; r != nil {
+		errs = append(errs, mailroomErrors(r, m.Services.Payments)...)
+	}
 	if a := m.Services.Analytics; a != nil {
 		for i, name := range a.ExcludedEvents {
 			if name == "pageview" || strings.TrimSpace(name) != name {
