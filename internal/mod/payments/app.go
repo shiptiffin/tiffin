@@ -240,10 +240,9 @@ func (m *Module) appCheckout(_ http.ResponseWriter, r *http.Request, project str
 	res := checkoutReply{URL: out.URL, State: out.State}
 	if out.Order != nil {
 		res.Order = out.Order.ID
-		if a.Subject == "" && a.Browser == "" {
-			if res.URL, err = m.goLink(ctx, out.Order); err != nil {
-				return nil, err
-			}
+		// By way of the box, which counts the checkout and knows the browser again.
+		if res.URL, err = m.goLink(ctx, out.Order); err != nil {
+			return nil, err
 		}
 	}
 	return res, nil

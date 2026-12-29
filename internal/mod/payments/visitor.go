@@ -168,8 +168,8 @@ func (m *Module) pay(w http.ResponseWriter, r *http.Request, v visit) {
 	sitepage.Leave(w, r, out.URL)
 }
 
-// goOn gives the browser its cookie on the way to a checkout that the site's
-// server made without knowing the browser. The first one there is the buyer.
+// goOn is on the way to a checkout that the site's server made: it counts, and
+// the browser gets its cookie. The first one there is the buyer.
 func (m *Module) goOn(w http.ResponseWriter, r *http.Request, v visit) {
 	uid, mac, _ := strings.Cut(r.PathValue("order"), ".")
 	want, err := m.goMAC(r.Context(), uid)
@@ -192,6 +192,8 @@ func (m *Module) goOn(w http.ResponseWriter, r *http.Request, v visit) {
 	to := o.sessionURL
 	if o.Status != "open" || o.sessionEnds != nil && m.now().After(*o.sessionEnds) || to == "" {
 		to = localPath(o.back)
+	} else {
+		m.note(r, v, "checkout", o)
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }

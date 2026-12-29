@@ -763,7 +763,7 @@ func TestServer(t *testing.T) {
 	if c != 200 {
 		t.Fatalf("%d %v", c, out)
 	}
-	s = strings.TrimPrefix(out["url"].(string), "https://checkout.stripe.test/")
+	s = strings.TrimPrefix(b.do("GET", out["url"].(string), nil).Header().Get("Location"), "https://checkout.stripe.test/")
 	f.st.pay(s, "boss@example.com", "")
 	b.back(s)
 	f.eq("the firm", f.open(obj{"for": "firm:12"}), "quote")
@@ -828,11 +828,7 @@ func TestServer(t *testing.T) {
 		if c, out = f.ask("checkout", obj{"offer": "launch", "ref": ref, "again": true, "host": "shop.test", "cookie": b.header()}); c != 200 {
 			t.Fatalf("%d %v", c, out)
 		}
-		to := out["url"].(string)
-		if strings.HasPrefix(to, "https://shop.test/") {
-			to = b.do("GET", to, nil).Header().Get("Location")
-		}
-		s = strings.TrimPrefix(to, "https://checkout.stripe.test/")
+		s = strings.TrimPrefix(b.do("GET", out["url"].(string), nil).Header().Get("Location"), "https://checkout.stripe.test/")
 		f.st.pay(s, "a@example.com", "")
 		b.back(s)
 	}

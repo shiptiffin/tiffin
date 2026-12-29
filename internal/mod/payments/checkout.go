@@ -365,8 +365,8 @@ func (m *Module) sessionForm(ctx context.Context, project, uid string, s *manife
 	return f, nil
 }
 
-// goLink is where a buyer whose browser is not known yet goes first: it gets
-// its cookie there and goes on to the payment page.
+// goLink is where a buyer whose checkout the site's server made goes first:
+// goOn counts it, gives the browser its cookie and sends it on.
 func (m *Module) goLink(ctx context.Context, o *Order) (string, error) {
 	mac, err := m.goMAC(ctx, o.ID)
 	return "https://" + o.Host + basePath + "/go/" + o.ID + "." + mac, err
