@@ -726,7 +726,7 @@ func TestServer(t *testing.T) {
 	// Sent again after the site's database went back a day.
 	f.flush()
 	n := len(f.told)
-	if out := f.must("POST", "/v1/projects/shop/payments/resend", obj{"since": f.now().Add(-time.Hour)}); out["Notices"] != 2.0 {
+	if out := f.must("POST", "/v1/projects/shop/payments/resend", obj{"since": f.now().Add(-time.Hour)}); out["notices"] != 2.0 {
 		t.Fatalf("%v", out)
 	}
 	f.flush()

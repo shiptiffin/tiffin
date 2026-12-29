@@ -624,6 +624,31 @@ export const hooksQ = {
   event: (id: string) => queryOptions({ queryKey: ["hook-event", id], queryFn: () => hooksApi.event(id), staleTime: Infinity }),
 };
 
+// ------------------------------------------------------------------ cash register (what a project sells, and its orders)
+
+export type PaymentsStatus = S["PaymentsStatus"];
+export type PaymentsOrder = S["PaymentsOrder"];
+export type PaymentsOffer = S["PaymentsOfferInfo"];
+export type PaymentsAccount = S["PaymentsAccountInfo"];
+
+export const paymentsApi = {
+  status: (p: string) => request<PaymentsStatus>("GET", `${P(p)}/payments`),
+  orders: (p: string, find: string) => request<PaymentsOrder[] | null>("GET", `${P(p)}/payments/orders${qs({ find: find || undefined, limit: 100 })}`).then((r) => r ?? []),
+  accounts: () => request<PaymentsAccount[] | null>("GET", "/v1/payments/accounts").then((r) => r ?? []),
+  /** Box admins only. The key is sealed on the box and never shown again. */
+  connect: (key: string, name?: string) => request<PaymentsAccount>("POST", "/v1/payments/accounts", { key, ...(name ? { name } : {}) }),
+  /** amount in the currency's smallest unit; none: all that is left. */
+  refund: (p: string, id: string, amount?: number) => request<PaymentsOrder>("POST", `${P(p)}/payments/orders/${e(id)}/refund`, amount ? { amount } : {}),
+  end: (p: string, id: string) => request<PaymentsOrder>("POST", `${P(p)}/payments/orders/${e(id)}/end`),
+  give: (p: string, offer: string, email: string) => request<PaymentsOrder>("POST", `${P(p)}/payments/orders`, { offer, email }),
+};
+
+export const paymentsQ = {
+  status: (p: string) => queryOptions({ queryKey: ["payments", p, "status"], queryFn: () => paymentsApi.status(p), staleTime: 30_000 }),
+  orders: (p: string, find = "") => queryOptions({ queryKey: ["payments", p, "orders", find], queryFn: () => paymentsApi.orders(p, find), staleTime: 15_000, refetchInterval: 30_000 }),
+  accounts: queryOptions({ queryKey: ["payments-accounts"], queryFn: paymentsApi.accounts, staleTime: 60_000 }),
+};
+
 // ------------------------------------------------------------------ sign-in providers (box-wide keys for every project's apps)
 
 export type BoxProviders = S["AuthBoxProviders"];

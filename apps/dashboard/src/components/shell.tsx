@@ -364,6 +364,7 @@ function ProjectNav({ project, path }: { project: string; path: string }) {
     email: at("email"),
     auth: at("users", "orgs"),
     jobs: at("jobs"),
+    payments: at("payments"),
     webhooks: at("webhooks"),
   };
   const services = SERVICES.filter((s) => !(noApps && s.app));

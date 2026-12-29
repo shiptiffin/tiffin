@@ -88,9 +88,10 @@ func (m *Module) putStripeConn(ctx context.Context, c *stripeConn) error {
 
 // The hooks module's answers; tests replace them.
 var (
-	stripeKeyOf = hooks.StripeKey
-	hasStripe   = hooks.HasStripe
-	stripeOwns  = hooks.Owns
+	stripeKeyOf  = hooks.StripeKey
+	hasStripe    = hooks.HasStripe
+	stripeOwns   = hooks.Owns
+	sellsThrough = hooks.SellsThrough
 )
 
 // stripeClient reads the project's Stripe account with its Stripe
@@ -216,6 +217,9 @@ func (m *Module) deleteLegacyEndpoint(ctx context.Context, c *stripeConn) string
 // disconnectStripe forgets the connection; the payments it brought stay.
 // warn says what could not be done.
 func (m *Module) disconnectStripe(ctx context.Context, project string) (warn string, err error) {
+	if sellsThrough(ctx, project) != "" {
+		return "", api.NewProblem(409, "precondition", project+" sells through the box (services.payments), so its sales always count")
+	}
 	c, ok := m.stripeConn(ctx, project)
 	if !ok {
 		return "", api.NewProblem(404, "not_found", "Stripe is not connected to project "+project)
@@ -236,13 +240,26 @@ func (m *Module) forgetStripe(ctx context.Context, c *stripeConn) {
 }
 
 // sweepStripe checks every connection: a project that is gone or turned
-// attribution off is disconnected.
+// attribution off is disconnected, and one that sells through the box is
+// connected.
 func (m *Module) sweepStripe(ctx context.Context) {
-	all, err := m.p.DB.KVList(ctx, stripeNS)
-	if err != nil || len(all) == 0 {
+	projects, err := m.p.DB.ListProjects(ctx)
+	if err != nil {
 		return
 	}
-	projects, err := m.p.DB.ListProjects(ctx)
+	for _, project := range projects {
+		if sellsThrough(ctx, project) == "" || !m.started.Load() || !m.Settings(ctx, project).Attribution {
+			continue
+		}
+		_, source, ok := stripeKeyOf(ctx, project)
+		if c, had := m.stripeConn(ctx, project); !ok || had && c.Source == source {
+			continue
+		}
+		if _, err := m.connectStripe(ctx, project, "payments"); err != nil && m.p.Log != nil {
+			m.p.Log.Warn("analytics: count the project's sales", "project", project, "err", err)
+		}
+	}
+	all, err := m.p.DB.KVList(ctx, stripeNS)
 	if err != nil {
 		return
 	}

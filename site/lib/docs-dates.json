@@ -48,8 +48,8 @@
     "updated": "2026-12-12"
   },
   "auth": {
-    "sha": "e74a099bfd5008b5",
-    "updated": "2026-12-12"
+    "sha": "2a0b14c96639e4d9",
+    "updated": "2026-12-29"
   },
   "queues": {
     "sha": "6df710d922369b4a",
@@ -58,6 +58,10 @@
   "hooks": {
     "sha": "138e719054efae8b",
     "updated": "2026-12-10"
+  },
+  "payments": {
+    "sha": "9b0d100e10c9245d",
+    "updated": "2026-12-29"
   },
   "domains": {
     "sha": "c8057e795ec68c69",
@@ -80,8 +84,8 @@
     "updated": "2026-12-23"
   },
   "analytics": {
-    "sha": "0a5c3fce9d4797e6",
-    "updated": "2026-12-24"
+    "sha": "f576445a78f31074",
+    "updated": "2026-12-29"
   },
   "protection": {
     "sha": "10390478c65fa0e2",

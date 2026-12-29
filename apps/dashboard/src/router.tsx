@@ -77,6 +77,7 @@ const DomainsPage = lz<{ project: string }>(() => import("@/routes/domains"), "D
 const DnsSettingsPage = lz(() => import("@/routes/dns-settings"), "DnsSettingsPage");
 const SearchSettingsPage = lz(() => import("@/routes/search-settings"), "SearchSettingsPage");
 const WebhooksSettingsPage = lz(() => import("@/routes/webhooks-settings"), "WebhooksSettingsPage");
+const PaymentsPage = lz<{ project: string }>(() => import("@/routes/payments"), "PaymentsPage");
 const ExperimentsPage = lz<{ project: string }>(() => import("@/routes/experiments"), "ExperimentsPage");
 const ExperimentPage = lz<{ project: string; k: string }>(() => import("@/routes/experiments"), "ExperimentPage");
 const FrontDeskPage = lz<{ project: string; tab: "conversations" | "topics" | "settings"; search: DeskSearch }>(() => import("@/routes/front-desk"), "FrontDeskPage");
@@ -766,6 +767,15 @@ const projectWebhooks = createRoute({
     return <WebhooksPage key={p} project={p} />;
   },
 });
+const projectPayments = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/payments",
+  loader: () => void PaymentsPage.preload(),
+  component: function Payments() {
+    const { project: p } = projectPayments.useParams();
+    return <PaymentsPage key={p} project={p} />;
+  },
+});
 const experiments = createRoute({
   getParentRoute: () => app,
   path: "/projects/$project/experiments",
@@ -1144,6 +1154,7 @@ const tree = root.addChildren([
     experiments,
     experiment,
     projectWebhooks,
+    projectPayments,
     boxFrontDesk,
     frontDesk,
     frontDeskTopics,

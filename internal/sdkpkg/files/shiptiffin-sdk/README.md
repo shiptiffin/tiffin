@@ -86,6 +86,7 @@ needs is already in the environment.
 | [`/storage`](#storage) | Buckets from server code: uploads, signed and public links, image resizing, browser upload tickets |
 | [`/queue`](#queues) | Background jobs the box pushes to your app, with retries, delays, dedupe and per-key limits |
 | [`/workflow`](#workflows) | Durable workflows: steps, sleeps, events and approvals that survive restarts and deploys |
+| [`/payments`](#payments) | Has this visitor paid? Checkouts, memberships and sale notices |
 | [`/verify`](#verify) | Checks that a cron or queue call came from your box |
 | [`/hooks`](#webhooks) | Reads a webhook event the box verified, stored and delivered |
 | [`/auth`](#sign-in) | Sessions, roles, users by email and organization-scoped SQL on the server, for any framework |
@@ -288,6 +289,29 @@ export async function POST(req: Request) {
   return new Response(null, { status: 204 });
 }
 ```
+
+## Payments
+
+Say what is for sale in `tiffin.config.ts`; the box makes the Stripe checkout, keeps the orders
+and lets buyers in. A plain form sells: `<form method="post" action="/_tiffin/pay/pack">`.
+
+```ts
+import { access, checkout, hasPaid, manage, verifySale } from "@shiptiffin/sdk/payments";
+
+if (!(await hasPaid(request, "pack"))) return Response.redirect(new URL("/pricing", request.url), 303);
+
+// From your own code: an amount of its own, for something of yours.
+const { url } = await checkout(request, "quote", { amount: "149.50 USD", for: { firm: 12 }, ref: "q-7" });
+await hasPaid({ firm: 12 }, "quote");
+
+// The path in payments.notify: act on each sale.id once.
+const sale = await verifySale(request);
+```
+
+`access` lists everything that is open, and `manage` gives the address of Stripe's page to change
+a card or cancel. When the box can't answer they throw `PaymentsUnavailable`: say "please try
+again", never "please pay". In `bun dev`, `TIFFIN_PAYMENTS_DEV=pack` opens what it names.
+[The guide](https://github.com/shiptiffin/tiffin/blob/main/docs/guide/payments.md) has the rest.
 
 ## Sign-in
 

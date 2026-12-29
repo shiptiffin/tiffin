@@ -77,6 +77,19 @@ func AccountOf(ctx context.Context, project string) string {
 	return string(b)
 }
 
+// SellsThrough is the source of the account a project sells through ("": it
+// sells nothing, or in Stripe's test mode).
+func SellsThrough(ctx context.Context, project string) string {
+	if mod.p == nil {
+		return ""
+	}
+	hs, err := mod.projectHooks(ctx, project)
+	if err != nil || strings.HasSuffix(hs[paymentsHook].Source, TestSuffix) {
+		return ""
+	}
+	return hs[paymentsHook].Source
+}
+
 // SettleAccount decides which connected account a project sells through:
 // the one its config names, else the one it has, else the box's first.
 func SettleAccount(ctx context.Context, project, named string, test bool) (StripeAccount, error) {

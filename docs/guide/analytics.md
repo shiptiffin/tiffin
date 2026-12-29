@@ -244,7 +244,10 @@ Connect Stripe and every payment is linked to the account, or the visit, that pa
 revenue, new customers, conversion rate and revenue per visitor break down by source,
 campaign, first page and country. It needs attribution on.
 
-Revenue reads Stripe through the project's Stripe [hook](hooks.md): its own source, or
+**A project that sells with [payments](payments.md)** needs none of the steps below: its sales
+count by themselves, except those in Stripe's test mode.
+
+With Stripe code of your own, revenue reads Stripe through the project's Stripe [hook](hooks.md): its own source, or
 its share of a box-wide one.
 
 1. Add a Stripe hook to `tiffin.config.ts` and apply. Without a `path`, events stay on

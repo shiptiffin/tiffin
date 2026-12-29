@@ -1,4 +1,4 @@
-import { Clock, Database, FolderOpen, Mail, UserRound, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Clock, Database, FolderOpen, Mail, Store, UserRound, Webhook, Zap, type LucideIcon } from "lucide-react";
 import type { Service } from "@/lib/services";
 
 /** Each service's mark, the same in the sidebar, its Add menu and the Overview. */
@@ -9,5 +9,6 @@ export const SERVICE_ICON: Record<Service, LucideIcon> = {
   email: Mail,
   auth: UserRound,
   jobs: Clock,
+  payments: Store,
   webhooks: Webhook,
 };

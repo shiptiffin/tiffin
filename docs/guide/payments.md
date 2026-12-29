@@ -1,240 +1,261 @@
-# Taking payments with Stripe
+# Payments (Cash Register)
 
-Tiffin has no payments module. Stripe Checkout takes the payment, the box's
-[webhook inbox](hooks.md) takes Stripe's event and hands it to your app, a route
-records it in your Postgres, and your app reads that table. Nothing here needs more
-than a route handler, a SQL file and two secrets. The examples use Web `Request` and
-`Response`, so they fit Next route handlers, Astro endpoints and Hono alike.
+Say what is for sale in `tiffin.config.ts`, put a button on the page and ask one question:
+has this person paid? The box makes the Stripe checkout, records the sale, lets the buyer
+in, emails them a way back, and follows refunds, disputes, renewals and cancellations. You
+write no webhook, no table and no Stripe code.
 
 ```
-buyer -> POST /api/checkout -> Stripe Checkout -> buyer pays
-Stripe -> /_tiffin/hooks/shop.stripe -> POST /api/stripe/event -> row in `access` -> app checks `access`
+buyer -> the button -> Stripe's payment page -> back on your page, open
 ```
 
-## Secrets
+## Sell something
 
-Make a restricted key in Stripe (Developers › API keys › Create restricted key) with
-only these permissions: Checkout Sessions write, Customers write, Products read,
-Prices read, PaymentIntents read, Charges read. Make the prices in Stripe and note
-their ids. The webhook's signing secret goes to the box, not to your app (see
-[Webhook](#webhook)).
+**1. Connect Stripe, once per box.** Every project on the box can then sell.
 
-```bash
-tiffin secrets set shop STRIPE_SECRET_KEY --value "$(pbpaste)"      # rk_live_... on the clipboard
-tiffin secrets set shop STRIPE_PRICE_PRO --value price_1Abc...      # ids are not secret
+```sh
+tiffin payments connect
 ```
 
-Copy the value to your clipboard in the Stripe dashboard and run the command. The
-value never appears in a transcript or in shell history, and an agent can run the same
-line without seeing the key. For a second app on the same Stripe account, move the
-values inside the box:
+It asks for an API key and makes the webhook endpoint in Stripe itself. The key is kept
+encrypted and never shown again. In the dashboard: a project › **Cash Register** ›
+**Connect Stripe**. [Which permissions the key needs](#the-stripe-key).
 
-```bash
-tiffin secrets copy blog --from shop --names STRIPE_SECRET_KEY
-```
-
-Use `rk_test_` keys and test prices until you go live. See [secrets in agents](agents.md#starting-a-new-project-from-what-you-have).
+**2. Say what is for sale.**
 
 ```ts
-// lib/stripe.ts
-import Stripe from "stripe";
-export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "<the version your stripe package pins>", maxNetworkRetries: 2 });
+// tiffin.config.ts
+services: {
+  payments: {
+    offers: {
+      pack: { price: "29 USD", lasts: "90 days" },
+    },
+  },
+},
 ```
 
-Pin the API version so a Stripe-side default change never alters what your app reads.
+`tiffin apply` makes the product and price in Stripe. To change a price, change the line:
+old buyers keep what they bought.
 
-## Checkout
+**3. Add the button.** It works on any page, finished (static) ones included, without JavaScript.
 
-Send the buyer to a Checkout Session. No account is needed first: the email they type
-at Checkout is their access, and they sign in with it afterwards.
+```html
+<form method="post" action="/_tiffin/pay/pack">
+  <button>Get the pack, $29</button>
+</form>
+```
+
+The buyer comes back to the page they were on. Add `<input type="hidden" name="back" value="/start">`
+to send them elsewhere.
+
+**4. Ask.**
 
 ```ts
-// POST /api/checkout
+import { hasPaid } from "@shiptiffin/sdk/payments";
+
+if (!(await hasPaid(request, "pack"))) return Response.redirect(new URL("/pricing", request.url), 303);
+```
+
+Pass the request or its headers: `await headers()` in Next.js, `Astro.request` in Astro
+(the page must be rendered on demand). A static page can ask from the browser instead:
+
+```js
+const { open } = await (await fetch("/_tiffin/pay/access")).json();   // [{ name: "pack", until: "..." }]
+```
+
+Use that to show or hide things. What is worth paying for should come from the server,
+after `hasPaid`.
+
+## Who has paid
+
+- **Without accounts**, the browser that paid is let in at once. The buyer gets an email
+  with a link that opens it on one more device, and `/_tiffin/pay/restore` sends another
+  link to the address they paid with. Link to that page from yours ("Already bought?").
+- **With [sign-in](auth.md)**, a signed-in buyer's purchase belongs to their account and is
+  there on every device. Something bought before signing up is theirs too once they sign in
+  with the same, verified address.
+- **For something of your own**, such as a firm, a team or a document, name it. Check
+  yourself that the visitor may act for it:
+
+  ```ts
+  const { url } = await checkout(request, "pro", { for: { firm: firm.id } });
+  await hasPaid({ firm: firm.id }, "pro");
+  ```
+
+Emails go through the project's own [email](email.md), so set up its sending domain first:
+`tiffin payments status` says when they can't leave the box.
+
+## Memberships
+
+A price that repeats is a subscription:
+
+```ts
+offers: {
+  monthly: { price: "19 USD / month", gives: "pro", trial: "7 days" },
+  yearly:  { price: "190 USD / year", gives: "pro" },
+}
+```
+
+Both open `pro`, so the code asks `hasPaid(request, "pro")` and never has to know the plan.
+`gives` takes a list too: `gives: ["pack", "book"]` for a bundle.
+
+Link members to `/_tiffin/pay/manage`: Stripe's page to change the card, see invoices, switch
+between the plans that give the same thing, or cancel. Somebody who subscribes already and
+presses another plan's button lands there too, so nobody pays twice.
+
+It stays open to the end of what was paid. When a card fails, it stays open while Stripe
+tries again (`grace: false` closes it at once). A trial is given once per buyer.
+
+## Options
+
+`services.payments`:
+
+| | |
+|---|---|
+| `name`, `icon`, `color` | What the payment page shows: a name, a square picture on your site (`"/icon.png"`) and the button's color. Default: the project's title |
+| `statement` | What card statements show after the account's own prefix, at most 12 characters |
+| `codes` | `true`: buyers can enter promotion codes made in Stripe |
+| `grace` | `false`: a failed renewal closes at once |
+| `notify` | A path [told about every sale](#do-something-when-a-sale-happens) |
+| `account` | [Another Stripe account](#several-stripe-accounts) by name |
+| `test` | `true`: [Stripe's test mode](#test-it) |
+
+Each offer:
+
+| | |
+|---|---|
+| `price` | `"29 USD"`, `"19 USD / month"`, `"25 USD / 3 months"`, a Stripe price's id, or `"any"`: your code sets it |
+| `name`, `description` | What buyers see. Default: from the key |
+| `lasts` | `"90 days"`, `"6 months"`, `"1 year"`. Default: for good. Bought again while open, the time is added on |
+| `gives` | What it opens. Default: its own key |
+| `trial` | `"7 days"` free at the start of a subscription |
+| `again` | `true`: somebody who has it can buy it once more (credits) |
+| `server` | `true`: only your code can sell it, not a plain form |
+
+## Sell from your own code
+
+For a price worked out per sale, something bought for a firm, or a reference of your own:
+
+```ts
+import { checkout } from "@shiptiffin/sdk/payments";
+
+const { url } = await checkout(request, "quote", {   // quote: { price: "any" }
+  amount: "149.50 USD",
+  name: "Parcel report, 12 Main St",
+  ref: report.id,                                    // comes back in access() and notices
+  back: `/reports/${report.id}`,
+});
+return Response.redirect(url, 303);
+```
+
+Also `until`, `quantity`, `email`, `trialEnd`, `again`, `codes`, `tax`, `address`, `locale` and
+`message`. The answer's `state` is `"checkout"`, `"have"` (they have it already; `url` goes
+back to your page) or `"manage"` (they subscribe already).
+
+`access(request)` gives everything that is open, with `until`, `renews`, `failing`, `quantity` and
+`ref`. `manage(request, { for })` gives the address of Stripe's page for a holder of your own.
+
+If the box can't answer for a moment, the SDK tries again, then trusts a yes it got in the
+last ten minutes, then throws `PaymentsUnavailable`. Show "please try again" for that, never
+"please pay".
+
+## Do something when a sale happens
+
+Most sites need nothing here: `hasPaid` is enough. To add credits, ship a box or write to your
+own table, give a path. The box posts to it, signed, and keeps trying until it answers `2xx`:
+
+```ts
+// tiffin.config.ts: payments: { notify: "/api/paid", ... }
+import { verifySale } from "@shiptiffin/sdk/payments";
+
 export async function POST(request: Request) {
-  const { plan } = await request.json();                      // validate against your own list
-  const price = { once: process.env.STRIPE_PRICE_ONCE, pro: process.env.STRIPE_PRICE_PRO }[plan as string];
-  if (!price) return Response.json({ error: "unknown_plan" }, { status: 400 });
-
-  const origin = new URL(process.env.TIFFIN_URL!).origin;     // this deploy's own address
-  const session = await stripe.checkout.sessions.create({
-    mode: plan === "pro" ? "subscription" : "payment",        // one-time or recurring
-    line_items: [{ price, quantity: 1 }],
-    allow_promotion_codes: true,
-    metadata: { app: "shop", plan },                          // read again in the webhook
-    ...(plan === "pro"
-      ? { subscription_data: { metadata: { app: "shop", plan } } }
-      : { customer_creation: "always", payment_intent_data: { metadata: { app: "shop", plan } } }),
-    success_url: `${origin}/welcome?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${origin}/pricing`,
-  });
-  return Response.json({ url: session.url });                 // the browser goes to session.url
+  const sale = await verifySale(request);
+  if (!sale) return new Response(null, { status: 401 });
+  if (sale.event === "paid" && sale.offer === "credits") await addCredits(sale.for, sale.quantity, sale.id);
+  return new Response(null, { status: 204 });
 }
 ```
 
-`TIFFIN_URL` is the public URL of the deploy that handles the request, production or
-preview, so the buyer comes back to the host they started on. A plain HTML form can post
-to the route too; answer `303` with `Location: session.url`.
+`event` is `paid`, `changed` or `ended`, with a `reason`. A notice can arrive twice, so act on
+each `id` once, and ignore a `version` lower than the last one you saw for that order. After
+restoring your database to an earlier day, `tiffin payments resend shop --since ...` sends
+the notices again with the ids they had.
 
-If the buyer is already signed in with a verified email, pass `customer_email` so
-Checkout fills it in. Never trust the success page as proof of payment: it only says
-the buyer came back. The webhook grants access.
+## Look after buyers
 
-`metadata.app` on the session, its payment intent and its subscription lets every later
-event (a refund, a renewal) find this app when one Stripe account serves several.
+The dashboard's **Cash Register** page lists orders and finds them by email. The same from a
+terminal or an agent:
 
-## Webhook
-
-Declare a Stripe hook in `tiffin.config.ts`. The box checks Stripe's signature, keeps
-each event once and POSTs it to your route as a signed job, retried until it answers
-`2xx`.
-
-```ts
-hooks: { stripe: { verify: "stripe", path: "/api/stripe/event" } }
+```sh
+tiffin payments status shop                       # what is on sale, and anything in the way
+tiffin payments orders shop --find ann@example.com
+tiffin payments refund shop order_...             # all of it; --amount 500 gives back $5
+tiffin payments end shop order_...                # close it now, and cancel the subscription
+tiffin payments give shop --offer pack --email ann@example.com
 ```
 
-Apply, then add the endpoint in Stripe (Developers › Webhooks) at
-`https://<your box>/_tiffin/hooks/shop.stripe` and subscribe it to the events below.
-`tiffin hooks status` prints the URL. Give the box the endpoint's `whsec_`:
+Refunding or cancelling in Stripe works as well: the box follows. A full refund or a lost
+dispute closes what was bought, and part of a refund leaves it open.
 
-```bash
-tiffin hooks sources set-secret shop.stripe --value "$(pbpaste)"
-```
+## Test it
 
-Until it is set, the box answers Stripe `503` and Stripe retries, so nothing is lost.
-Several apps on one Stripe account share one endpoint instead: see
-[one source for many projects](hooks.md#one-source-for-many-projects).
+In `bun dev` nobody has paid. `TIFFIN_PAYMENTS_DEV=pack` opens what it names.
 
-Keep the route **outside `/api/auth/`**. The box reserves that path and requests under it
-never reach your app.
+For the whole way through, connect the account's test mode beside the live one
+(`tiffin payments connect` with a key that starts with `rk_test_`) and set `test: true` in a
+second project. Card `4242 4242 4242 4242` pays. Test and live orders never mix: a test
+purchase opens nothing once `test` is gone.
 
-```ts
-// POST /api/stripe/event
-import type Stripe from "stripe";
-import { verifyHook } from "@shiptiffin/sdk/hooks";
+Previews can't sell, and they see nobody's purchases.
 
-export async function POST(request: Request) {
-  const hook = await verifyHook<Stripe.Event>(request, process.env.TIFFIN_QUEUE_SIGNING_SECRET!);
-  if (!hook) return new Response("bad signature", { status: 401 });
-  const event = hook.event;                                   // Stripe's event, as Stripe sent it
+## Several Stripe accounts
 
-  switch (event.type) {
-    case "checkout.session.completed":
-    case "checkout.session.async_payment_succeeded": {
-      const s = event.data.object;
-      if (s.metadata?.app !== "shop") break;                  // the Stripe account may serve other products
-      if (s.payment_status !== "paid" && s.payment_status !== "no_payment_required") break; // bank debits finish later
-      const email = (s.customer_details?.email ?? s.customer_email ?? "").trim().toLowerCase();
-      if (!email) break;
-      const pi = typeof s.payment_intent === "string" ? s.payment_intent : s.payment_intent?.id ?? null;
-      await sql`
-        insert into access (email, plan, stripe_session_id, stripe_payment_intent, amount, currency)
-        values (${email}, ${s.metadata.plan}, ${s.id}, ${pi}, ${s.amount_total ?? 0}, ${s.currency ?? "usd"})
-        on conflict (stripe_session_id) do nothing`;           // deliveries repeat: safe to run twice
-      break;
-    }
-    case "charge.refunded": {
-      const c = event.data.object;
-      const pi = typeof c.payment_intent === "string" ? c.payment_intent : c.payment_intent?.id;
-      if (pi && c.refunded) await sql`update access set refunded_at = now() where stripe_payment_intent = ${pi} and refunded_at is null`;
-      break;                                                  // a partial refund (c.refunded false) keeps access
-    }
-  }
-  return new Response(null, { status: 204 });                 // a throw above answers 500: the box retries
-}
-```
+One account is the usual case, however many projects sell through it: each project's
+orders, prices and events stay apart by themselves, and several boxes can share an account.
+For another account, connect it under a name and use that name:
 
-Answer `2xx` for events you ignore and `489` for one you never want again. Any other
-answer, or a crash, retries with backoff; an event that runs out of retries is
-dead-lettered and `tiffin hooks replay <id>` sends it again.
-
-**Recurring plans** need more events. Add `customer.subscription.updated`,
-`customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed`, and store the
-subscription id and its `current_period_end`. Access then lasts until the period end
-you last saw, and each `invoice.paid` moves it forward.
-
-## The access table
-
-A plain SQL migration, run by the app's `release` command, which gets
-`DIRECT_DATABASE_URL` (see [Migrations and preview databases](apps.md#migrations-and-preview-databases)).
-
-```sql
--- db/migrations/001_access.sql
-create table if not exists access (
-  id bigserial primary key,
-  email text not null check (email = lower(email)),
-  plan text not null,
-  stripe_session_id text not null unique,        -- the idempotency key
-  stripe_payment_intent text,
-  amount integer not null default 0,             -- smallest currency unit
-  currency text not null default 'usd',
-  expires_at timestamptz,                        -- null: never expires
-  refunded_at timestamptz,
-  created_at timestamptz not null default now()
-);
-create index if not exists access_email_idx on access (email);
-create index if not exists access_payment_intent_idx on access (stripe_payment_intent);
+```sh
+tiffin payments connect --name studio
 ```
 
 ```ts
-apps: { web: { framework: "next", release: "node scripts/migrate.mjs" } }
+payments: { account: "studio", offers: { ... } }
 ```
 
-`scripts/migrate.mjs` reads `db/migrations/*.sql` in name order and applies each file
-once in a transaction, recording it in a table of your own (`schema_migrations`). Use
-any migration tool you like instead; the table is the part that matters.
+Moving a project to another account changes new sales only. Old ones stay where they were
+made, and refund and renew there.
 
-Connect from the app through the pooled `DATABASE_URL` with postgres.js and
-`prepare: false`, as in [Connecting from your app](data.md#connecting-from-your-app).
-Never create objects in the `tiffin_auth` schema or with a `tiffin` prefix: they belong to the box.
+## Coming from your own Stripe code
 
-## Linking a payment to a signed-in user
+A shared Stripe [webhook source](hooks.md#one-source-for-many-projects) with a key can sell as it
+is, with nothing to reconnect: `tiffin payments connect --existing <source>`. Bring each old sale
+in by its id in Stripe, and it opens for that buyer as if it was sold here:
 
-The webhook does not need a user. It records the buyer's verified, lowercased email.
-At request time, the rule is: the signed-in user's **verified** email has a row that is
-not refunded and not expired.
-
-```ts
-import { getSession } from "@shiptiffin/sdk/auth";
-
-export async function hasAccess(request: Request) {
-  const s = await getSession(request);
-  if (!s?.user?.emailVerified) return false;                   // an unverified address proves nothing
-  const rows = await sql`
-    select 1 from access
-    where email = ${String(s.user.email).toLowerCase()} and refunded_at is null
-      and (expires_at is null or expires_at > now()) limit 1`;
-  return rows.length > 0;
-}
+```sh
+tiffin payments import shop --offer pack --session cs_live_...      # or --payment-intent, --subscription
 ```
 
-The buyer pays, then signs in (or signs up) with the same address, and the row is
-found. Checking the verified flag matters: otherwise anyone could sign up with someone
-else's address and claim their purchase.
+Buyers aren't written to. They get in by signing in, or from the restore page. Then delete
+the checkout route, the webhook route, the table and the Stripe secrets.
 
-If you would rather create the account when the payment arrives, so the buyer gets a
-sign-in email straight away, `@shiptiffin/sdk/auth` has `getUserByEmail(email)` and
-`createUser({ email, name?, emailVerified? })` for calling from the webhook. This is
-new; see [sign-in](auth.md) for how accounts work before relying on it. Matching by
-email at request time needs neither and is the simpler default.
+To keep code of your own, take Stripe's events through a [webhook](hooks.md).
 
-## Organizations and seats
+## The Stripe key
 
-For per-seat plans, make the subscription belong to an organization (see
-[sign-in](auth.md), `organizations: true`). Store the organization id in the Checkout
-metadata, set `quantity` to the member count, and when members join or leave call
-`stripe.subscriptions.update` with the new quantity. Check access by the user's
-active organization, not by email.
+Make a restricted key in Stripe (Developers › API keys) with:
 
-## Testing
+- **Write:** Checkout Sessions, Customers, Customer portal, Products, Prices, Subscriptions,
+  Charges and Refunds, Webhook Endpoints
+- **Read:** PaymentIntents, Disputes, Invoices, Events, Balance Transactions
 
-- Preview builds and instances do not receive production secrets. Test payments in a separate project with test keys and synthetic users. A database branch alone can contain production data.
-- **Test a live price** with a 100% promotion code (a coupon that makes the total zero). Checkout then reports `payment_status: "no_payment_required"` and the webhook grants access, which the handler above allows for.
-- **Webhook events go to production**, not to previews. The URL is the box's, so it stays the same when the app's domain changes. To try the handler first, send a test event from Stripe and read it with `tiffin hooks events show <id>`.
+Without write access to Charges and Refunds everything works but the refund button, which
+then says where to refund in Stripe.
 
-## What the box does not do
+## What it leaves to Stripe
 
-- No tax. Turn on Stripe Tax and set `automatic_tax: { enabled: true }` on the session if you must collect it.
-- No invoices, receipts or dunning beyond what Stripe sends. Configure them in Stripe.
-- No refund button. Refund in the Stripe dashboard; the `charge.refunded` event reaches your webhook and closes access.
-- No customer portal. Create a Stripe billing portal session yourself if buyers need to manage a subscription.
-- No stored card data. It never touches the box.
+- **Receipts and invoices.** Turn on Stripe's own emails for them.
+- **Tax.** Set up Stripe Tax, then pass `tax: true` to `checkout`.
+- **Seats that change midway.** Sell a `quantity`; members change it on the manage page.
+- **Card details** never touch the box.
+
+Where buyers came from and what they brought in is in [analytics](analytics.md#revenue-with-stripe).

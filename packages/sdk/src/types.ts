@@ -559,7 +559,7 @@ export interface PaymentsConfig {
   codes?: boolean;
   /** Keep a subscription open while Stripe retries a failed card. Default true. */
   grace?: boolean;
-  /** A path on the site told about every sale, change and end (verifyPaid in @shiptiffin/sdk/payments). */
+  /** A path on the site told about every sale, change and end (verifySale in @shiptiffin/sdk/payments). */
   notify?: string;
   /** What is for sale, keyed by the name your code uses. */
   offers: Record<string, OfferConfig>;

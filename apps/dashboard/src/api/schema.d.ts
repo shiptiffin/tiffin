@@ -2616,6 +2616,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connected Stripe accounts
+         * @description The Stripe accounts projects can sell through, live and test mode apart, and which projects do.
+         */
+        get: operations["payments-accounts-list"];
+        put?: never;
+        /**
+         * Connect a Stripe account
+         * @description Keeps a Stripe API key on the box, encrypted, and makes the webhook endpoint in Stripe itself. Do this once: every project on the box can then sell. The command asks for the key, so it stays out of your shell's history. A key that starts with rk_test_ or sk_test_ connects the account's test mode beside it. Another key for the same account replaces the old one. A second Stripe account needs a --name, which a project's config gives as payments.account. A restricted key needs Checkout Sessions: Write, Customers: Write, Customer portal: Write, Products: Write, Prices: Write, Subscriptions: Write, Webhook Endpoints: Write, Charges and Refunds: Write, PaymentIntents: Read, Disputes: Read, Invoices: Read, Events: Read, Balance Transactions: Read. Needs a key for the whole box.
+         */
+        post: operations["payments-connect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/people": {
         parameters: {
             query?: never;
@@ -4698,6 +4722,150 @@ export interface paths {
         get: operations["project-manifest"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show what a project sells
+         * @description The offers, the Stripe account they are sold through, whether real cards are charged, how much was sold, and what is in the way.
+         */
+        get: operations["payments-status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/payments/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring in a sale made before
+         * @description For a site that sold through its own code: takes over a Checkout Session, payment or subscription that Stripe has, on the account the project sells through. The buyer keeps what they paid for and nobody is written to. Safe to run again.
+         */
+        post: operations["payments-import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/payments/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a project's orders
+         * @description The latest orders, newest first. --find takes an email address, who it is for, the site's own ref, an order id or a Stripe id. Checkouts nobody paid are left out unless --all.
+         */
+        get: operations["payments-orders"];
+        put?: never;
+        /**
+         * Open an offer for somebody without a payment
+         * @description For a friend, a reviewer or a mistake put right. With --email, whoever has that address gets in with a link from the restore page or by signing in with it.
+         */
+        post: operations["payments-give"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/payments/orders/{order}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare an order with Stripe now
+         * @description Reads the sale from Stripe and writes the order as it is there. The box does this by itself after every event and once a day.
+         */
+        post: operations["payments-check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/payments/orders/{order}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close an order now
+         * @description What the order opened closes at once. A subscription is cancelled in Stripe too. No money goes back: tiffin payments refund does that.
+         */
+        post: operations["payments-end"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/payments/orders/{order}/refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refund an order
+         * @description Gives the buyer their money back through the Stripe account that took it. All of it closes what the order opened; a part (--amount) leaves it open. For a subscription it is the latest payment, and the subscription goes on: tiffin payments end stops it.
+         */
+        post: operations["payments-refund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project}/payments/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tell the site about its sales again
+         * @description Sends the notices of --since (or one --order) to the site's notify path once more, each with the id it had. For after its database was restored to an earlier day.
+         */
+        post: operations["payments-resend"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12082,6 +12250,30 @@ export interface components {
             source?: string;
             verify?: string;
         };
+        ManifestOffer: {
+            again?: boolean;
+            description?: string;
+            gives?: string[] | null;
+            lasts?: string;
+            name?: string;
+            price: string;
+            server?: boolean;
+            trial?: string;
+        };
+        ManifestPayments: {
+            account?: string;
+            codes?: boolean;
+            color?: string;
+            grace?: boolean;
+            icon?: string;
+            name?: string;
+            notify?: string;
+            offers: {
+                [key: string]: components["schemas"]["ManifestOffer"];
+            };
+            statement?: string;
+            test?: boolean;
+        };
         ManifestPostgres: {
             extensions?: string[] | null;
             previews?: string;
@@ -12117,6 +12309,7 @@ export interface components {
             analytics?: components["schemas"]["ManifestAnalytics"];
             auth?: components["schemas"]["ManifestAuth"];
             email?: components["schemas"]["ManifestEmail"];
+            payments?: components["schemas"]["ManifestPayments"];
             postgres?: components["schemas"]["ManifestPostgres"];
             storage?: components["schemas"]["ManifestStorage"];
             valkey?: components["schemas"]["ManifestValkey"];
@@ -12825,6 +13018,198 @@ export interface components {
              * @enum {string}
              */
             role: "owner" | "admin" | "member" | "viewer";
+        };
+        "Payments-connectRequest": {
+            /** @description Instead of key: sell through this shared Stripe source, which has its key and webhook endpoint already */
+            existing?: string;
+            /** @description Instead of key: copy it from this project's secret named fromSecret, inside the box */
+            fromProject?: string;
+            /** @description The secret's name in fromProject */
+            fromSecret?: string;
+            /** @description The API key */
+            key?: string;
+            /** @description What to call the account. Default: the first one's name, or stripe */
+            name?: string;
+        };
+        "Payments-giveRequest": {
+            email?: string;
+            /** @description user:<id>, or the site's own, such as firm:12 */
+            for?: string;
+            offer: string;
+            /**
+             * Format: date-time
+             * @description When it closes. Default: as if it was bought now
+             */
+            until?: string;
+        };
+        "Payments-refundRequest": {
+            /**
+             * Format: int64
+             * @description In the currency's smallest unit: 500 is $5. Default: all that is left
+             */
+            amount?: number;
+        };
+        "Payments-resendRequest": {
+            /** @description One order's only */
+            order?: string;
+            /**
+             * Format: date-time
+             * @description From when
+             */
+            since?: string;
+        };
+        "Payments-resendResponse": {
+            /** Format: int64 */
+            notices: number;
+        };
+        PaymentsAccountInfo: {
+            /** @description Stripe's id: acct_... */
+            account?: string;
+            /** @description Projects that name no account sell through this one */
+            first: boolean;
+            /** @description The key's kind and last four characters */
+            key: string;
+            /** @description false: Stripe's test mode */
+            live: boolean;
+            /** @description What a project's config calls it; none is needed for the first */
+            name: string;
+            /** @description Projects that sell through it */
+            projects: string[] | null;
+        };
+        PaymentsImport: {
+            /** @description Default: the one Stripe has */
+            email?: string;
+            /** @description Who it is for: user:<id> or the site's own, such as firm:12. Default: whoever paid */
+            for?: string;
+            /** @description What it counts as now */
+            offer: string;
+            paymentIntent?: string;
+            ref?: string;
+            /** @description The Checkout Session */
+            session?: string;
+            subscription?: string;
+            /**
+             * Format: date-time
+             * @description When it closes. Default: the offer's lasts from when it was paid
+             */
+            until?: string;
+        };
+        PaymentsOfferInfo: {
+            gives: string[] | null;
+            key: string;
+            lasts?: string;
+            name: string;
+            price: string;
+            /** @description Only the site's server may offer it */
+            server?: boolean;
+            stripePrice?: string;
+        };
+        PaymentsOrder: {
+            /** @description The Stripe account it was sold through; empty for access given by hand */
+            account?: string;
+            /**
+             * Format: int64
+             * @description To pay, before discounts, in the currency's smallest unit
+             */
+            amount?: number;
+            /**
+             * Format: date-time
+             * @description The subscription is told to end then
+             */
+            cancelsAt?: string;
+            /**
+             * Format: date-time
+             * @description When what it opens closes. None: never, or when the subscription ends
+             */
+            closesAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            currency?: string;
+            customer?: string;
+            /** @enum {string} */
+            dispute?: "" | "open" | "won" | "lost";
+            /** @description Of whoever paid */
+            email?: string;
+            /**
+             * Format: date-time
+             * @description Closed by hand
+             */
+            endedAt?: string;
+            /** @description day, week, month or year for a subscription */
+            every?: string;
+            /** @description Who it is for: user:<id>, or what the site said, such as firm:12. Empty: whoever paid */
+            for?: string;
+            /** @description What it opens */
+            gives: string[] | null;
+            host?: string;
+            /** @description order_... */
+            id: string;
+            lasts?: string;
+            /** @description false: a sale in Stripe's test mode */
+            live: boolean;
+            /** @description What the buyer saw */
+            name?: string;
+            offer: string;
+            /** @description What it gives is open now */
+            open: boolean;
+            /** Format: date-time */
+            paidAt?: string;
+            /**
+             * Format: date-time
+             * @description The end of the subscription's period
+             */
+            paidUntil?: string;
+            paymentIntent?: string;
+            /** @description Stripe's id for the price */
+            price?: string;
+            /** Format: int64 */
+            quantity: number;
+            /** @description The site's own id for it */
+            ref?: string;
+            /** Format: int64 */
+            refunded: number;
+            /**
+             * @description open: not paid yet
+             * @enum {string}
+             */
+            status: "open" | "paid" | "expired";
+            subscription?: string;
+            /** @description Stripe's word: trialing, active, past_due, canceled, ... */
+            subscriptionStatus?: string;
+            /**
+             * Format: int64
+             * @description What was paid at first
+             */
+            total: number;
+            /**
+             * Format: date-time
+             * @description The end the site set for this sale
+             */
+            until?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        PaymentsStatus: {
+            account?: string;
+            /** @description Real cards are charged */
+            live: boolean;
+            /**
+             * Format: int64
+             * @description Subscriptions running
+             */
+            members: number;
+            notify?: string;
+            offers: components["schemas"]["PaymentsOfferInfo"][] | null;
+            /** @description What is in the way of selling */
+            problems: string[] | null;
+            /** @description Where a buyer gets a new link */
+            restore?: string;
+            selling: boolean;
+            /**
+             * Format: int64
+             * @description Paid orders
+             */
+            sold: number;
         };
         Person: {
             /** Format: date-time */
@@ -28738,6 +29123,158 @@ export interface operations {
             };
         };
     };
+    "payments-accounts-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsAccountInfo"][] | null;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "payments-connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Payments-connectRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsAccountInfo"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "people-list": {
         parameters: {
             query?: never;
@@ -38646,6 +39183,578 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "payments-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsStatus"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "payments-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentsImport"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsOrder"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "payments-orders": {
+        parameters: {
+            query?: {
+                /** @description An email address, for, ref, order id or Stripe id */
+                find?: string;
+                /** @description Unpaid checkouts too */
+                all?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsOrder"][] | null;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "payments-give": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Payments-giveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsOrder"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "payments-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+                /** @description Order id (order_...) */
+                order: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsOrder"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "payments-end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+                /** @description Order id (order_...) */
+                order: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsOrder"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "payments-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+                /** @description Order id (order_...) */
+                order: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Payments-refundRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentsOrder"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "payments-resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Payments-resendRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payments-resendResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

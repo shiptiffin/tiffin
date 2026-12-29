@@ -997,3 +997,22 @@ func TestMRRDiscounts(t *testing.T) {
 		t.Fatalf("MRR after the discount went %d, want 2100", got)
 	}
 }
+
+// A project that sells through the box counts its sales with nothing to
+// connect, and can't be disconnected.
+func TestRevenueOfBoxSales(t *testing.T) {
+	h := newRevHarness(t)
+	ctx := context.Background()
+	applyManifest(t, h.db, `{"project":"shop","apps":{"web":{"routes":["shop"]}},"services":{"analytics":{"attribution":{}}}}`)
+	newFakeStripe(t, "rk_"+"test_"+"fake0000000000000000000004321")
+	old := sellsThrough
+	t.Cleanup(func() { sellsThrough = old })
+	sellsThrough = func(_ context.Context, project string) string { return map[string]string{"shop": "pay"}[project] }
+	h.m.sweepStripe(ctx)
+	if c, ok := h.m.stripeConn(ctx, "shop"); !ok || c.Source != "pay" || c.ConnectedBy != "payments" {
+		t.Fatalf("not connected: %+v", c)
+	}
+	if c := h.call("DELETE", "/v1/analytics/stripe?project=shop", nil, nil); c != 409 {
+		t.Fatalf("disconnected a selling project: %d", c)
+	}
+}

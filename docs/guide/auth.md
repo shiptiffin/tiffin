@@ -314,23 +314,8 @@ It makes the account and nothing else:
 - A new account gets its personal organization, as one made by sign-up does. It isn't counted
   as a sign-up in analytics (there is no visit behind it).
 
-**Sell access before sign-up.** A payment webhook can give the buyer an account before
-they have ever signed in, so the purchase waits for them:
-
-```ts
-// src/pages/api/stripe/webhook.ts (or app/api/stripe/webhook/route.ts)
-import { createUser } from "@shiptiffin/sdk/auth";
-
-export async function POST(request: Request) {
-  const event = stripe.webhooks.constructEvent(await request.text(), request.headers.get("stripe-signature")!, secret);
-  if (event.type === "checkout.session.completed") {
-    const email = event.data.object.customer_details!.email!;
-    const { user } = await createUser({ email, name: event.data.object.customer_details!.name ?? undefined });
-    await sql`insert into access (user_id, product) values (${user.id}, 'pack') on conflict do nothing`;
-  }
-  return new Response("ok");
-}
-```
+**Sell access before sign-up.** [Payments](payments.md#who-has-paid) does this by itself:
+a purchase waits for whoever signs in with the address it was paid with, once it is confirmed.
 
 The thank-you page then asks for the email and sends a magic link
 (`authClient.signIn.magicLink({ email, callbackURL: "/app/" })`); opening it signs the buyer

@@ -98,6 +98,7 @@ const pages: Array<{ label: string; to: string; part?: Part; kw: string[]; keys?
   { label: "Jobs: queues", to: "/projects/$project/jobs/queues", part: "jobs", kw: ["queues", "topics", "concurrency", "rate limit"] },
   { label: "Jobs: failed", to: "/projects/$project/jobs/failed", part: "jobs", kw: ["dead letter", "dlq", "retry", "failed"] },
   { label: "Jobs: workers", to: "/projects/$project/jobs/workers", part: "jobs", kw: ["workers", "apps", "alive", "instances"] },
+  { label: "Cash Register", to: "/projects/$project/payments", kw: ["payments", "stripe", "orders", "refund", "subscriptions", "offers", "sell", "checkout", "buyers"] },
   { label: "Webhooks", to: "/projects/$project/webhooks", kw: ["hooks", "inbox", "stripe", "github", "signing secret", "events", "replay", "address"], keys: "g w" },
   { label: "Monitoring", to: "/projects/$project/monitoring", kw: ["observability", "health", "metrics", "charts", "requests", "latency"], keys: "g m" },
   { label: "Monitoring: errors", to: "/projects/$project/monitoring/errors", kw: ["issues", "exceptions", "sentry"] },

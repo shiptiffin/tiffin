@@ -444,7 +444,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				Since *time.Time `json:"since,omitempty" doc:"From when"`
 				Order string     `json:"order,omitempty" doc:"One order's only"`
 			}
-		}) (*struct{ Body struct{ Notices int64 } }, error) {
+		}) (*struct{ Body struct{ Notices int64 `json:"notices"` } }, error) {
 			s, err := must(ctx, tokens.ScopeApplyReversible, in.Project)
 			if err != nil {
 				return nil, err
@@ -459,7 +459,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			if in.Body.Since != nil {
 				since = *in.Body.Since
 			}
-			out := &struct{ Body struct{ Notices int64 } }{}
+			out := &struct{ Body struct{ Notices int64 `json:"notices"` } }{}
 			if out.Body.Notices, err = m.store.again(ctx, in.Project, since, in.Body.Order, m.now()); err != nil {
 				return nil, err
 			}

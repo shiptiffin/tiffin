@@ -16,7 +16,7 @@ import { PART_PAGE, partsOf, type ProjectPage } from "./sections";
  * first paint and only changes when the project does. One that can't be
  * read counts as in use: a fault is never hidden.
  */
-export type Service = "postgres" | "valkey" | "storage" | "email" | "auth" | "jobs" | "webhooks";
+export type Service = "postgres" | "valkey" | "storage" | "email" | "auth" | "jobs" | "payments" | "webhooks";
 
 export const SERVICES: ReadonlyArray<{ id: Service; to: ProjectPage; label: string; sub: string; /** Only useful with an app. */ app?: boolean }> = [
   { id: "postgres", to: PART_PAGE.postgres.to, label: PARTS.postgres.name, sub: "Postgres tables and SQL" },
@@ -25,6 +25,7 @@ export const SERVICES: ReadonlyArray<{ id: Service; to: ProjectPage; label: stri
   { id: "email", to: PART_PAGE.email.to, label: PARTS.email.name, sub: "Send email from your app", app: true },
   { id: "auth", to: PART_PAGE.auth.to, label: PARTS.auth.name, sub: "Accounts and sign-in for your users", app: true },
   { id: "jobs", to: PART_PAGE.jobs.to, label: PARTS.jobs.name, sub: "Background work and schedules" },
+  { id: "payments", to: "/projects/$project/payments", label: "Cash Register", sub: "Sell passes and memberships", app: true },
   { id: "webhooks", to: "/projects/$project/webhooks", label: "Webhooks", sub: "Events from Stripe, GitHub and others" },
 ];
 
@@ -79,6 +80,7 @@ export function useServices(project: string): { inUse: Set<Service>; ready: bool
     email: used(mail, (mail.data?.length ?? 0) > 0),
     auth: used(state, partsOf(state.data).has("auth")),
     jobs: has("cron/") || has("queue/") || (used(stats, (stats.data?.length ?? 0) > 0) || used(runs, (runs.data?.length ?? 0) > 0) || (stats.isPending || runs.isPending ? undefined : false)),
+    payments: used(state, res.some((r) => r.address === "service/payments")),
     webhooks: used(hooks, projectHooks(hooks.data ?? [], project).length > 0),
   };
   const [seen] = useState(() => readSeen()[project]);

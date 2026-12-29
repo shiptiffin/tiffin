@@ -29,7 +29,10 @@ func (m *Module) hookEvent(ctx context.Context, e hooks.Event) error {
 	if _, ok := m.stripeConn(ctx, e.Project); !ok || !m.Settings(ctx, e.Project).Attribution {
 		return hooks.Skip
 	}
-	err := m.processEvent(ctx, e.Project, &ev)
+	if strings.HasSuffix(e.Source, hooks.TestSuffix) {
+		return hooks.Skip // a sale in Stripe's test mode
+	}
+	err := m.processEvent(ctx, e.Project, e.Source, &ev)
 	if permanent(err) {
 		return hooks.GiveUp(err)
 	}
@@ -84,12 +87,15 @@ func permanent(err error) bool {
 }
 
 // processEvent applies one event.
-func (m *Module) processEvent(ctx context.Context, project string, ev *stEvent) error {
+func (m *Module) processEvent(ctx context.Context, project, source string, ev *stEvent) error {
 	c, ok := m.stripeConn(ctx, project)
 	if !ok || !m.Settings(ctx, project).Attribution {
 		return nil
 	}
 	sa, err := m.stripeClient(ctx, c)
+	if a, aerr := hooks.Account(ctx, source); aerr == nil && source != c.Source {
+		sa, err = newStripe(a.Key), nil // sold before the project moved to another account
+	}
 	if err != nil {
 		return err
 	}
@@ -100,7 +106,7 @@ func (m *Module) processEvent(ctx context.Context, project string, ev *stEvent) 
 		if err := json.Unmarshal(obj, &d); err != nil {
 			return err
 		}
-		return m.recordDispute(ctx, project, &d, time.Unix(ev.Created, 0))
+		return m.recordDispute(ctx, project, sa, &d, time.Unix(ev.Created, 0))
 	case strings.HasPrefix(ev.Type, "charge."):
 		var o struct {
 			ID string `json:"id"`
@@ -240,9 +246,19 @@ func (m *Module) recordInvoice(ctx context.Context, project string, sa *stripeAP
 	return nil
 }
 
-// recordDispute keeps a dispute of a payment the project has.
-func (m *Module) recordDispute(ctx context.Context, project string, d *stDispute, at time.Time) error {
+// recordDispute keeps a dispute, and its payment first when it is not known yet.
+func (m *Module) recordDispute(ctx context.Context, project string, sa *stripeAPI, d *stDispute, at time.Time) error {
 	p, err := m.attr.getPayment(ctx, project, d.Charge.ID)
+	if err == nil && p == nil && d.Charge.ID != "" {
+		var ch *stCharge
+		if ch, err = sa.charge(ctx, d.Charge.ID); err == nil {
+			p, err = m.recordCharge(ctx, project, sa, ch, hints{}, nil)
+		}
+		var se *stripeError
+		if errors.As(err, &se) && se.Missing() {
+			return nil // another account's
+		}
+	}
 	if err != nil || p == nil {
 		return err
 	}
