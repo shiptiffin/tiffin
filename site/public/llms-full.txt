@@ -6090,7 +6090,8 @@ Also `until`, `quantity`, `email`, `trialEnd`, `again`, `codes`, `tax`, `address
 back to your page) or `"manage"` (they subscribe already).
 
 `access(request)` gives everything that is open, with `until`, `renews`, `failing`, `quantity` and
-`ref`. `manage(request, { for })` gives the address of Stripe's page for a holder of your own.
+`ref`. Things sold one by one, such as reports, each come with their own `ref`, the latest first:
+sell them with `again: true`, or the second one is refused as already bought. `manage(request, { for })` gives the address of Stripe's page for a holder of your own.
 
 If the box can't answer for a moment, the SDK tries again, then trusts a yes it got in the
 last ten minutes, then throws `PaymentsUnavailable`. Show "please try again" for that, never
