@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, ChevronDown, ChevronUp, Trash2, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { mod2, type DeskChat } from "@/api/modules";
+import { mailroomApi, mailroomQ, mod2, type DeskChat } from "@/api/modules";
 import { Confirm } from "@/components/confirm";
 import { MAIL_STATUS, MailStatus } from "@/components/email-parts";
 import { Skeleton } from "@/components/page";
@@ -105,6 +105,7 @@ export function ChatPanel({ id, first, onClose, onStep }: { id: string; first?: 
             )}
           </p>
         )}
+        {c?.email && <Known project={c.project} email={c.email} />}
         {wait.isError && <ProblemNote className="mt-3" error={wait.error} />}
       </header>
 
@@ -131,6 +132,24 @@ export function ChatPanel({ id, first, onClose, onStep }: { id: string; first?: 
         }}
       />
     </section>
+  );
+}
+
+/** What else the project knows about somebody who writes: what they bought and signed up for. */
+function Known({ project, email }: { project: string; email: string }) {
+  const found = useQuery({ queryKey: ["mailroom", project, "known", email], queryFn: () => mailroomApi.people({ project, search: email, limit: 5 }), staleTime: 60_000, retry: false });
+  const status = useQuery({ ...mailroomQ.status(project), retry: false });
+  const p = found.data?.items.find((x) => x.email === email.toLowerCase());
+  if (!p) return null;
+  const on = (p.topics ?? []).map((k) => status.data?.topics?.find((t) => t.key === k)?.name ?? k);
+  const about = [p.bought?.length ? `Bought ${p.bought.join(", ")}` : "", on.length ? `Signed up for ${on.join(", ")}` : "", p.stopped ? "Unsubscribed" : ""].filter(Boolean).join(" · ");
+  return (
+    <p className="mt-1 text-[0.8125rem] text-ink-3">
+      {about && `${about}. `}
+      <Link to="/projects/$project/mailroom/people" params={{ project }} search={{ person: p.id }} className="text-ink-2 underline decoration-rule-3 underline-offset-[3px] hover:decoration-ink">
+        See this person
+      </Link>
+    </p>
   );
 }
 

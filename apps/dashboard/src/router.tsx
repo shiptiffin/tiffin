@@ -14,11 +14,12 @@ import { observeSearch, type ObserveSearch } from "@/components/observe-search";
 import { analyticsSearch, searchPageSearch, type AnalyticsSearch } from "@/routes/analytics-search";
 import { boxAnalyticsSearch, type BoxPeriod } from "@/routes/box-analytics-search";
 import { deskSearch, type DeskSearch } from "@/routes/front-desk-search";
+import { peopleSearch, type PeopleSearch } from "@/routes/mailroom-search";
 import { journeySearch, type JourneyPeriod, type JourneySearch } from "@/routes/journeys-search";
 import { HomePage } from "@/routes/home";
 import { Page } from "@/components/page";
 import { q } from "@/api/queries";
-import { mq } from "@/api/modules";
+import { mailroomQ, mq } from "@/api/modules";
 import { lazy, Suspense, type ComponentType, type ReactElement } from "react";
 import { Skeleton } from "@/components/page";
 
@@ -82,6 +83,10 @@ const ExperimentsPage = lz<{ project: string }>(() => import("@/routes/experimen
 const ExperimentPage = lz<{ project: string; k: string }>(() => import("@/routes/experiments"), "ExperimentPage");
 const FrontDeskPage = lz<{ project: string; tab: "conversations" | "topics" | "settings"; search: DeskSearch }>(() => import("@/routes/front-desk"), "FrontDeskPage");
 const BoxFrontDeskPage = lz<{ search: DeskSearch }>(() => import("@/routes/front-desk"), "BoxFrontDeskPage");
+const MailroomPage = lz<{ project: string; tab: "emails" | "people" | "announcements"; search: PeopleSearch }>(() => import("@/routes/mailroom"), "MailroomPage");
+const BoxMailroomPage = lz<{ search: PeopleSearch }>(() => import("@/routes/mailroom"), "BoxMailroomPage");
+const MailroomEmailPage = lz<{ project: string; name: string }>(() => import("@/routes/mailroom-email"), "MailroomEmailPage");
+const AnnouncementPage = lz<{ project: string; id: string }>(() => import("@/routes/mailroom-announcement"), "AnnouncementPage");
 const JourneysPage = lz<{ project: string; search: JourneySearch }>(() => import("@/routes/journeys"), "JourneysPage");
 const BoxJourneysPage = lz<{ period?: JourneyPeriod }>(() => import("@/routes/box-journeys"), "BoxJourneysPage");
 const WebhooksPage = lz<{ project: string }>(() => import("@/routes/webhooks"), "WebhooksPage");
@@ -834,6 +839,64 @@ const frontDeskSettings = createRoute({
     return <FrontDeskPage key={p} project={p} tab="settings" search={{}} />;
   },
 });
+const boxMailroom = createRoute({
+  getParentRoute: () => app,
+  path: "/mailroom",
+  validateSearch: peopleSearch,
+  loader: () => void BoxMailroomPage.preload(),
+  component: function BoxMailroom() {
+    return <BoxMailroomPage search={boxMailroom.useSearch()} />;
+  },
+});
+const mailroom = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/mailroom",
+  loader: ({ params, context }) => {
+    void MailroomPage.preload();
+    void context.queryClient.prefetchQuery(mailroomQ.status(params.project));
+  },
+  component: function Mailroom() {
+    const { project: p } = mailroom.useParams();
+    return <MailroomPage key={p} project={p} tab="emails" search={{}} />;
+  },
+});
+const mailroomPeople = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/mailroom/people",
+  validateSearch: peopleSearch,
+  loader: () => void MailroomPage.preload(),
+  component: function MailroomPeople() {
+    const { project: p } = mailroomPeople.useParams();
+    return <MailroomPage key={p} project={p} tab="people" search={mailroomPeople.useSearch()} />;
+  },
+});
+const mailroomAnnouncements = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/mailroom/announcements",
+  loader: () => void MailroomPage.preload(),
+  component: function MailroomAnnouncements() {
+    const { project: p } = mailroomAnnouncements.useParams();
+    return <MailroomPage key={p} project={p} tab="announcements" search={{}} />;
+  },
+});
+const mailroomEmail = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/mailroom/emails/$email",
+  loader: () => void MailroomEmailPage.preload(),
+  component: function MailroomEmail() {
+    const { project: p, email } = mailroomEmail.useParams();
+    return <MailroomEmailPage key={`${p}/${email}`} project={p} name={email} />;
+  },
+});
+const mailroomAnnouncement = createRoute({
+  getParentRoute: () => app,
+  path: "/projects/$project/mailroom/announcements/$announcement",
+  loader: () => void AnnouncementPage.preload(),
+  component: function MailroomAnnouncement() {
+    const { project: p, announcement } = mailroomAnnouncement.useParams();
+    return <AnnouncementPage key={p} project={p} id={announcement} />;
+  },
+});
 const journeys = createRoute({
   getParentRoute: () => app,
   path: "/projects/$project/analytics/journeys",
@@ -1159,6 +1222,12 @@ const tree = root.addChildren([
     frontDesk,
     frontDeskTopics,
     frontDeskSettings,
+    boxMailroom,
+    mailroom,
+    mailroomPeople,
+    mailroomAnnouncements,
+    mailroomAnnouncement,
+    mailroomEmail,
     journeys,
     boxJourneys,
     protect,

@@ -428,6 +428,13 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				return nil, err
 			}
 			w := in.Body.written()
+			whole := w // still being written: only the subject may be missing
+			if whole.Subject == "" {
+				whole.Subject = "-"
+			}
+			if err := s.checkWords(whole, in.Body.Topic); err != nil {
+				return nil, told(err)
+			}
 			v, err := m.preview(ctx, s, "", &w, in.Body.Topic)
 			if err != nil {
 				return nil, told(err)

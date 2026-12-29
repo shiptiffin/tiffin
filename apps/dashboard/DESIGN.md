@@ -32,7 +32,7 @@ Newsreader for the occasional sentence, Instrument Sans for the interface, Commi
   Your box: General, Machine, Git, DNS, Shield, People, Server access (the owner's SSH keys); You: Sign-ins, Touch ID / Face ID), so the sidebar
   never goes three levels deep. Inside a project: "← All projects", then only that project's sections,
   each with its icon: Overview; **Grow**: Analytics (Traffic, Journeys, Funnels), Search (Google, AI, Indexing), Revenue
-  (Sales, Where they came from), Experiments (verdict first; a running one never shows who leads), Front Desk; **Run**: Deployments, Monitoring (Health, Errors, Logs, Requests, Page speed,
+  (Sales, Where they came from), Experiments (verdict first; a running one never shows who leads), Front Desk, Mailroom (Emails, People, Announcements); **Run**: Deployments, Monitoring (Health, Errors, Logs, Requests, Page speed,
   Resources), Domains, Environment variables; **Services**: the ones with something in them, and "Add a service" for the rest
   (`lib/services.ts`; what was in use is remembered, so the list doesn't jump; one that can't be read is shown);
   then Activity (the same changes as the box's Activity, for this project) and Settings. A section's views are pages of

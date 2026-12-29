@@ -649,6 +649,56 @@ export const paymentsQ = {
   accounts: queryOptions({ queryKey: ["payments-accounts"], queryFn: paymentsApi.accounts, staleTime: 60_000 }),
 };
 
+// ------------------------------------------------------------------ mailroom (people who signed up, and the emails they can say no to)
+
+export type MailroomStatus = S["MailroomStatus"];
+export type MailTopic = S["MailroomTopicInfo"];
+export type MailEmail = S["MailroomEmailInfo"];
+export type MailSend = S["MailroomSendInfo"];
+export type MailPreview = S["MailroomPreview"];
+export type MailPerson = S["MailroomPersonInfo"];
+export type MailPersonView = S["MailroomPersonView"];
+export type MailHappened = S["MailroomHappened"];
+export type Announcement = S["MailroomAnnouncement"];
+export type MailLetter = S["MailroomLetter"];
+export type PeopleFilter = { project?: string; search?: string; topic?: string; show?: string };
+
+const M = (p: string) => `${P(p)}/mailroom`;
+export const mailroomApi = {
+  status: (p: string) => request<MailroomStatus>("GET", M(p)),
+  email: (p: string, name: string) => request<S["MailroomEmailView"]>("GET", `${M(p)}/emails/${e(name)}`),
+  preview: (p: string, name: string) => request<MailPreview>("GET", `${M(p)}/emails/${e(name)}/preview`),
+  test: (p: string, name: string, to: string) => request<void>("POST", `${M(p)}/emails/${e(name)}/test`, { to }),
+  /** Holds one email, or everything the project's mailroom sends. */
+  pause: (p: string, on: boolean, name?: string) => request<MailroomStatus>("POST", `${M(p)}/${on ? "pause" : "resume"}${qs({ email: name })}`),
+  cancel: (p: string, send: string) => request<void>("DELETE", `${M(p)}/sends/${e(send)}`),
+  people: (f: PeopleFilter & { cursor?: string; limit?: number }, signal?: AbortSignal) => request<S["PageMailroomPersonInfo"]>("GET", `/v1/mailroom/people${qs(f)}`, undefined, signal),
+  person: (p: string, id: string) => request<MailPersonView>("GET", `${M(p)}/people/${e(id)}`),
+  stop: (p: string, id: string) => request<MailPersonView>("POST", `${M(p)}/people/${e(id)}/stop`),
+  forget: (p: string, id: string) => request<void>("DELETE", `${M(p)}/people/${e(id)}`),
+  announcements: (p: string) => request<Announcement[] | null>("GET", `${M(p)}/announcements`).then((r) => r ?? []),
+  announcement: (p: string, id: string) => request<Announcement>("GET", `${M(p)}/announcements/${e(id)}`),
+  save: (p: string, id: string | undefined, l: MailLetter) => (id ? request<Announcement>("PUT", `${M(p)}/announcements/${e(id)}`, l) : request<Announcement>("POST", `${M(p)}/announcements`, l)),
+  /** An announcement as people would get it; nothing is kept. */
+  look: (p: string, l: MailLetter) => request<MailPreview>("POST", `${M(p)}/look`, l),
+  tryOut: (p: string, id: string, to: string) => request<void>("POST", `${M(p)}/announcements/${e(id)}/test`, { to }),
+  send: (p: string, id: string, people: number, at?: string) => request<Announcement>("POST", `${M(p)}/announcements/${e(id)}/send`, { people, ...(at ? { at } : {}) }),
+  halt: (p: string, id: string) => request<Announcement>("POST", `${M(p)}/announcements/${e(id)}/stop`),
+  discard: (p: string, id: string) => request<void>("DELETE", `${M(p)}/announcements/${e(id)}`),
+  box: () => request<S["MailroomBoxInfo"]>("GET", "/v1/mailroom/box"),
+  setAddress: (address: string) => request<S["MailroomBoxInfo"]>("PUT", "/v1/mailroom/box", { address }),
+  release: () => request<S["MailroomBoxInfo"]>("POST", "/v1/mailroom/release"),
+};
+
+export const mailroomQ = {
+  status: (p: string) => queryOptions({ queryKey: ["mailroom", p, "status"], queryFn: () => mailroomApi.status(p), staleTime: 15_000, refetchInterval: 60_000 }),
+  email: (p: string, name: string) => queryOptions({ queryKey: ["mailroom", p, "email", name], queryFn: () => mailroomApi.email(p, name), staleTime: 15_000, refetchInterval: 30_000 }),
+  preview: (p: string, name: string) => queryOptions({ queryKey: ["mailroom", p, "preview", name], queryFn: () => mailroomApi.preview(p, name), staleTime: 5 * 60_000, retry: false }),
+  person: (p: string, id: string) => queryOptions({ queryKey: ["mailroom", p, "person", id], queryFn: () => mailroomApi.person(p, id), staleTime: 10_000 }),
+  announcements: (p: string) => queryOptions({ queryKey: ["mailroom", p, "announcements"], queryFn: () => mailroomApi.announcements(p), staleTime: 10_000, refetchInterval: 30_000 }),
+  box: queryOptions({ queryKey: ["mailroom-box"], queryFn: mailroomApi.box, staleTime: 60_000 }),
+};
+
 // ------------------------------------------------------------------ sign-in providers (box-wide keys for every project's apps)
 
 export type BoxProviders = S["AuthBoxProviders"];

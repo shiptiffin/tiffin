@@ -892,6 +892,9 @@ func TestAnnouncements(t *testing.T) {
 	}
 	for words, want := range map[string]string{"Hi {name}": "Not everybody gave their name", "{color}": "Nothing is known as {color}", "[x](javascript:1)": "is not a link"} {
 		body["words"] = words
+		if c, b := f.call("POST", base+"look", body); c != 422 || !strings.Contains(string(b), want) {
+			t.Errorf("look at %s: %d %s", words, c, b)
+		}
 		get[Announcement](f, "PUT", base+"announcements/"+x.ID, body)
 		if c, b := f.call("POST", base+"announcements/"+x.ID+"/send", obj{"people": 130}); c != 422 || !strings.Contains(string(b), want) {
 			t.Errorf("%s: %d %s", words, c, b)

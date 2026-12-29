@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Activity as ActivityIcon, ArchiveRestore, ArrowLeft, BarChart3, Braces, ChevronsUpDown, CircleDollarSign, FlaskConical, Gauge, Globe, HeartPulse, House, KeyRound, LayoutGrid, Menu as MenuIcon, MessageCircle, Rocket, Search, Settings as SettingsIcon, TextSearch } from "lucide-react";
+import { Activity as ActivityIcon, ArchiveRestore, ArrowLeft, BarChart3, Braces, ChevronsUpDown, CircleDollarSign, FlaskConical, Gauge, Globe, HeartPulse, House, KeyRound, LayoutGrid, Mailbox, Menu as MenuIcon, MessageCircle, Rocket, Search, Settings as SettingsIcon, TextSearch } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { notOnBox } from "@/api/client";
 import { mq } from "@/api/modules";
@@ -324,6 +324,7 @@ function Sidebar({ onSearch, switcher }: { onSearch: () => void; switcher?: Reac
           {onBox && <NavItem to="/domains" label="Domains" lead={<Globe className={icon} />} />}
           {onBox && <NavItem to="/analytics" label="Analytics" lead={<BarChart3 className={icon} />} />}
           {onBox && <NavItem to="/front-desk" label="Front Desk" lead={<MessageCircle className={icon} />} aside={<Waiting />} />}
+          {onBox && <NavItem to="/mailroom" label="Mailroom" lead={<Mailbox className={icon} />} />}
           <NavItem to="/usage" label="Usage" lead={<Gauge className={icon} />} />
           <NavItem to="/ledger" label="Activity" active={under(activityPaths)} lead={<ActivityIcon className={icon} />} />
           <NavItem to="/status" label="Health" active={under(healthPaths)} lead={<HeartPulse className={icon} />} aside={<Trouble />} />
@@ -381,6 +382,7 @@ function ProjectNav({ project, path }: { project: string; path: string }) {
           <NavItem to="/projects/$project/revenue" params={params} label="Revenue" lead={<CircleDollarSign className={icon} />} />
           <NavItem to="/projects/$project/experiments" params={params} label="Experiments" lead={<FlaskConical className={icon} />} />
           <NavItem to="/projects/$project/front-desk" params={params} label="Front Desk" lead={<MessageCircle className={icon} />} aside={<Waiting project={project} />} />
+          <NavItem to="/projects/$project/mailroom" params={params} label="Mailroom" lead={<Mailbox className={icon} />} />
           <NavHeading>Run</NavHeading>
           <NavItem to="/projects/$project/deployments" params={params} label="Deployments" active={at("deployments", "apps")} lead={<Rocket className={icon} />} />
           <NavItem to="/projects/$project/monitoring" params={params} label="Monitoring" lead={<HeartPulse className={icon} />} />
