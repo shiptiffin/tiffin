@@ -430,3 +430,15 @@ func Append(htm, text string, foot []string, home string) (string, string) {
 	}
 	return htm, text
 }
+
+// Plain makes words of text that somebody typed: nothing in it is markup.
+func Plain(s string) string {
+	return strings.Join(strings.Fields(plainer.Replace(s)), " ")
+}
+
+var plainer = strings.NewReplacer("[", "(", "]", ")", "{", "(", "}", ")", "*", "", "|", "/")
+
+// Button is a link on its own, drawn as a button.
+func Button(label, to string) string {
+	return "[" + Plain(label) + "](" + strings.NewReplacer("(", "%28", ")", "%29", " ", "%20", "{", "%7B", "}", "%7D").Replace(to) + ")"
+}

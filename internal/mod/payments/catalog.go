@@ -12,11 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
-	"github.com/shiptiffin/tiffin/internal/change"
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/hooks"
+	"github.com/shiptiffin/tiffin/internal/mod/sitepage"
 	"github.com/shiptiffin/tiffin/internal/stripeapi"
 )
 
@@ -94,9 +93,7 @@ func offerName(key string, o manifest.Offer) string {
 	if o.Name != "" {
 		return o.Name
 	}
-	r := []rune(strings.ReplaceAll(key, "-", " "))
-	r[0] = unicode.ToUpper(r[0])
-	return string(r)
+	return sitepage.Words(key)
 }
 
 func offerGives(key string, o manifest.Offer) []string {
@@ -136,13 +133,13 @@ func (m *Module) catalog(ctx context.Context, project string, s *manifest.Paymen
 		if price.Every != "" {
 			statement = brand.Statement
 		}
-		of := hashOf(o.Price, offerName(key, o), o.Description, brand.Icon, statement)
+		of := hashOf(o.Price, offerName(key, o), o.Description, brand.icon(), statement)
 		got, ok := st.Items[key]
 		if !ok || got.Of != of {
 			if price.Stripe != "" {
 				got, err = readPrice(ctx, c, price.Stripe)
 			} else {
-				got, err = makeOffer(ctx, c, uid, key, o, price, brand.Icon, statement)
+				got, err = makeOffer(ctx, c, uid, key, o, price, brand.icon(), statement)
 			}
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", key, err)
@@ -268,26 +265,23 @@ func everyText(every string, count int) string {
 
 // brand is how the project looks to a buyer.
 type brand struct {
-	Name, Icon, Color, Statement string
-	Host                         string
+	sitepage.Brand
+	Statement string
 }
 
+// icon is the picture's full address, "" without one.
+func (b brand) icon() string { return b.Letter().Icon }
+
 func (m *Module) brand(ctx context.Context, project string, s *manifest.Payments) brand {
-	b := brand{Name: s.Name, Color: s.Color, Statement: strings.ToUpper(s.Statement), Host: m.mainHost(ctx, project)}
-	if b.Name == "" {
-		if _, res, err := m.p.DB.Load(ctx, project); err == nil {
-			var t struct {
-				Title string `json:"title"`
-			}
-			_ = json.Unmarshal(res[change.KindProject].Spec, &t)
-			b.Name = t.Title
-		}
+	b := brand{sitepage.BrandOf(ctx, m.p, m.sites, project), strings.ToUpper(s.Statement)}
+	if s.Name != "" {
+		b.Name = s.Name
 	}
-	if b.Name == "" {
-		b.Name = offerName(project, manifest.Offer{})
+	if s.Icon != "" {
+		b.Icon = s.Icon
 	}
-	if s.Icon != "" && b.Host != "" {
-		b.Icon = "https://" + b.Host + s.Icon
+	if s.Color != "" {
+		b.Color = s.Color
 	}
 	return b
 }

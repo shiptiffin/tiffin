@@ -65,13 +65,20 @@ func (m *Module) worker(ctx context.Context, p *platform.Platform) {
 		_, local := m.queue.(*localQueue)
 		m.mu.Unlock()
 		if local {
-			for _, id := range dueIDs(ctx, p.DB.SQL(), time.Now()) {
+			due, letters := dueIDs(ctx, p.DB.SQL(), time.Now())
+			moving := false
+			for _, id := range due {
 				if ctx.Err() != nil {
 					return
 				}
-				if _, err := m.deliverOne(ctx, p, id); err != nil {
+				_, err := m.deliverOne(ctx, p, id)
+				if err != nil {
 					p.Log.Warn("email: delivery attempt failed", "id", id, "err", err)
 				}
+				moving = moving || err == nil
+			}
+			if letters && moving { // the next few, unless something urgent came in
+				m.kick()
 			}
 		}
 		select {
@@ -83,20 +90,28 @@ func (m *Module) worker(ctx context.Context, p *platform.Platform) {
 	}
 }
 
-func dueIDs(ctx context.Context, db *sql.DB, now time.Time) []string {
-	rows, err := db.QueryContext(ctx, `SELECT id FROM email_messages WHERE status = ? AND next_at <= ? ORDER BY next_at LIMIT 50`, StatusQueued, ts(now))
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			out = append(out, id)
+// dueIDs are the messages to try now. The mailroom's (letters) only go when
+// nothing else waits, a few at a time: a sign-in link never stands behind an
+// announcement.
+func dueIDs(ctx context.Context, db *sql.DB, now time.Time) (out []string, letters bool) {
+	for _, q := range []string{"source <> ? ORDER BY next_at LIMIT 50", "source = ? ORDER BY next_at LIMIT 5"} {
+		rows, err := db.QueryContext(ctx, `SELECT id FROM email_messages WHERE status = ? AND next_at <= ? AND `+q, StatusQueued, ts(now), SourceMailroom)
+		if err != nil {
+			return nil, false
 		}
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				out = append(out, id)
+			}
+		}
+		rows.Close()
+		if len(out) > 0 {
+			return out, letters
+		}
+		letters = true
 	}
-	return out
+	return nil, false
 }
 
 // Deliver makes one relay attempt for a queued message and records the
@@ -124,6 +139,11 @@ func (m *Module) deliverOne(ctx context.Context, p *platform.Platform, id string
 		return time.Time{}, err
 	}
 	attempt := rec.Attempts + 1
+	if rec.Source == SourceMailroom {
+		if next, on, err := m.gate(ctx, p, rec); !on {
+			return next, err
+		}
+	}
 	fail := func(cause error, permanent bool) (time.Time, error) {
 		next := time.Now().Add(m.backoffFor(attempt))
 		status := StatusQueued
@@ -141,7 +161,7 @@ func (m *Module) deliverOne(ctx context.Context, p *platform.Platform, id string
 		}
 		if status == StatusQueued {
 			m.enqueue(ctx, id, next)
-		} else {
+		} else if rec.Source != SourceMailroom || !errors.As(cause, new(*unsureError)) { // the mailroom shows those
 			m.reportFailed(ctx, p, rec.Project, cause.Error(), errors.Is(cause, errAllRefused))
 		}
 		return next, cause
@@ -166,11 +186,17 @@ func (m *Module) deliverOne(ctx context.Context, p *platform.Platform, id string
 	if err := track(ctx, db, id, rec.Project, relay.provider(), headerID); err != nil {
 		return time.Time{}, err
 	}
+	if rec.Source == SourceMailroom {
+		if err := markTrying(ctx, db, id); err != nil {
+			return time.Time{}, err
+		}
+	}
 	actx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	res, err := deliver(actx, relay, pw, p.Domain, rec.MailFrom, rec.Rcpt, raw)
 	cancel()
 	if err != nil {
-		return fail(err, !isTemporary(err))
+		var maybe *unsureError
+		return fail(err, !isTemporary(err) || rec.Source == SourceMailroom && errors.As(err, &maybe))
 	}
 	// Permanent per-recipient refusals are hard bounces: suppress them.
 	var bounced []string

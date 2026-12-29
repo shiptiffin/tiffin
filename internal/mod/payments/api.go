@@ -16,6 +16,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/email"
 	"github.com/shiptiffin/tiffin/internal/mod/hooks"
+	"github.com/shiptiffin/tiffin/internal/mod/sitepage"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/stripeapi"
 	"github.com/shiptiffin/tiffin/internal/tokens"
@@ -87,7 +88,7 @@ func (m *Module) problems(ctx context.Context, project string, s *manifest.Payme
 	if leaves, err := email.Leaves(ctx, m.p, project); err == nil && !leaves {
 		out = append(out, "the project's email does not leave the box yet, so buyers get no link: tiffin email sending-domain set")
 	}
-	if m.mainHost(ctx, project) == "" {
+	if sitepage.MainHost(ctx, m.p, m.sites, project) == "" {
 		out = append(out, "no app of the project has an address to sell on")
 	}
 	return a, out
@@ -133,7 +134,7 @@ func (m *Module) bring(ctx context.Context, project string, s *manifest.Payments
 	}
 	now := m.now().UTC()
 	o := &Order{ID: ids.NewAt("order", now), Account: a.Source, Live: a.Live, Offer: in.Offer, Name: offerName(in.Offer, of), Gives: offerGives(in.Offer, of), Lasts: of.Lasts, Until: in.Until,
-		Quantity: 1, Email: cleanEmail(in.Email), For: in.For, Ref: in.Ref, Host: m.mainHost(ctx, project), back: "/", Status: "open", CreatedAt: now,
+		Quantity: 1, Email: cleanEmail(in.Email), For: in.For, Ref: in.Ref, Host: sitepage.MainHost(ctx, m.p, m.sites, project), back: "/", Status: "open", CreatedAt: now,
 		session: in.Session, Intent: in.PaymentIntent, Subscription: in.Subscription}
 	if _, err := m.ask(ctx, project, o); err != nil { // before anything is written
 		return nil, err
@@ -321,7 +322,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			out.Problems, out.Live, out.Notify = problems, acct.Live, s.Notify
 			out.Account = strings.TrimSuffix(acct.Source, hooks.TestSuffix)
 			out.Selling = acct.Source != ""
-			if h := m.mainHost(ctx, in.Project); h != "" {
+			if h := sitepage.MainHost(ctx, m.p, m.sites, in.Project); h != "" {
 				out.Restore = "https://" + h + basePath + "/restore"
 			}
 			st, _ := m.catalogState(ctx, in.Project, acct)

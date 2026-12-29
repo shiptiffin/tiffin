@@ -108,6 +108,13 @@ type tempError struct{ err error }
 func (e *tempError) Error() string { return e.err.Error() }
 func (e *tempError) Unwrap() error { return e.err }
 
+// unsureError: the whole message was handed over and no answer came. It may
+// have been taken.
+type unsureError struct{ err error }
+
+func (e *unsureError) Error() string { return "no answer, so it may have arrived: " + e.err.Error() }
+func (e *unsureError) Unwrap() error { return e.err }
+
 func isTemporary(err error) bool {
 	var te *tempError
 	return errors.As(err, &te)
@@ -198,6 +205,10 @@ func deliver(ctx context.Context, r *Relay, password, helo, from string, rcpt []
 	}
 	resp, err := w.CloseWithResponse()
 	if err != nil {
+		var se *smtp.SMTPError
+		if !errors.As(err, &se) {
+			err = &unsureError{err}
+		}
 		return nil, classify(fmt.Errorf("relay %s refused the message: %w", addr, err))
 	}
 	if resp != nil {

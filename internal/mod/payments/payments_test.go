@@ -116,6 +116,12 @@ func setup(t *testing.T) *fixture {
 	f.m.mail = func(_ context.Context, _ string, msg email.Message) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if msg.Letter != nil {
+			var err error
+			if msg.HTML, msg.Text, err = msg.Letter.Render(); err != nil {
+				return err
+			}
+		}
 		f.mails = append(f.mails, msg)
 		return nil
 	}

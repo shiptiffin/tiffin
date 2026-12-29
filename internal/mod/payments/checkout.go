@@ -19,6 +19,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/hooks"
 	"github.com/shiptiffin/tiffin/internal/mod/platdb"
+	"github.com/shiptiffin/tiffin/internal/mod/sitepage"
 	"github.com/shiptiffin/tiffin/internal/stripeapi"
 )
 
@@ -59,13 +60,7 @@ func refuse(format string, a ...any) error {
 }
 
 // localPath keeps a path on the site itself, "/" for anything else.
-func localPath(s string) string {
-	u, err := url.Parse(s)
-	if err != nil || u.Host != "" || u.Scheme != "" || !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.ContainsAny(s, "\\\r\n\t") || len(s) > 1000 || strings.HasPrefix(u.Path, basePath) {
-		return "/"
-	}
-	return s
-}
+func localPath(s string) string { return sitepage.Path(s, basePath) }
 
 // sell starts a checkout, or finds that there is nothing to sell.
 func (m *Module) sell(ctx context.Context, project string, s *manifest.Payments, key string, b buyer, t Terms) (*sale, error) {
@@ -232,9 +227,9 @@ func (m *Module) sessionForm(ctx context.Context, project, uid string, s *manife
 		"branding_settings[display_name]": {look.Name},
 		"adaptive_pricing[enabled]":       {"false"},
 	}
-	if look.Icon != "" {
+	if look.icon() != "" {
 		f.Set("branding_settings[icon][type]", "url")
-		f.Set("branding_settings[icon][url]", look.Icon)
+		f.Set("branding_settings[icon][url]", look.icon())
 	}
 	if look.Color != "" {
 		f.Set("branding_settings[button_color]", look.Color)
@@ -356,7 +351,7 @@ func (m *Module) give(ctx context.Context, project string, s *manifest.Payments,
 	}
 	now := m.now().UTC()
 	o := &Order{ID: ids.NewAt("order", now), Live: !s.Test, Offer: key, Name: offerName(key, of), Gives: offerGives(key, of), Lasts: of.Lasts, Until: until, Quantity: 1,
-		Email: cleanEmail(email), For: subject, Host: m.mainHost(ctx, project), back: "/", Status: "open", CreatedAt: now}
+		Email: cleanEmail(email), For: subject, Host: sitepage.MainHost(ctx, m.p, m.sites, project), back: "/", Status: "open", CreatedAt: now}
 	if err := m.store.create(ctx, project, o, ""); err != nil {
 		return nil, err
 	}

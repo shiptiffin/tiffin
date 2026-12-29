@@ -40,6 +40,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/mod/observe"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 	"github.com/shiptiffin/tiffin/internal/mod/platdb"
+	"github.com/shiptiffin/tiffin/internal/mod/sitepage"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
@@ -66,7 +67,7 @@ type Module struct {
 	store   *store
 	sites   *edgelog.Sites
 	now     func() time.Time
-	limit   limiter
+	limit   sitepage.Limiter
 	kick    chan struct{}
 	listErr atomic.Value
 
@@ -102,7 +103,7 @@ func (m *Module) setup(p *platform.Platform, st *store) {
 		return err
 	}
 	m.tell = m.tellApp
-	m.limit.reset(m.now())
+	m.limit.Reset(m.now())
 }
 
 // Start serves buyers and apps, and keeps orders up to date.

@@ -91,7 +91,7 @@ func TestFailedCheckouts(t *testing.T) {
 	down(true)
 	for range 50 {
 		f.browser().do("POST", basePath+"/book", url.Values{})
-		f.m.limit.reset(f.now())
+		f.m.limit.Reset(f.now())
 	}
 	down(false)
 	f.pass(time.Minute)

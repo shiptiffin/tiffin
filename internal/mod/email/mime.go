@@ -18,6 +18,7 @@ import (
 	_ "github.com/emersion/go-message/charset" // decode non-UTF-8 parts
 	"github.com/emersion/go-message/mail"
 	"github.com/microcosm-cc/bluemonday"
+	"github.com/shiptiffin/tiffin/internal/letter"
 )
 
 // Message is an email to send.
@@ -32,6 +33,11 @@ type Message struct {
 	HTML        string            `json:"html,omitempty" doc:"HTML body (render react-email templates with @shiptiffin/sdk/email render())"`
 	Headers     map[string]string `json:"headers,omitempty" doc:"Extra headers, e.g. List-Unsubscribe. Structural headers (From, To, Subject, Content-*, ...) are refused"`
 	Attachments []Attachment      `json:"attachments,omitempty" maxItems:"20"`
+	Words       string            `json:"words,omitempty" maxLength:"20000" doc:"Instead of text and html: plain words the box lays out in the project's look. Paragraphs, **bold**, [links](/path), - lists, a link alone in its paragraph for a button"`
+	Values      map[string]string `json:"values,omitempty" doc:"Fills {name} and {name|there} in subject and words"`
+
+	// Letter is Words by another module that has the look already.
+	Letter *letter.Letter `json:"-"`
 
 	private bool // box mail only: hide its body from box mail history (see privateHeader)
 }

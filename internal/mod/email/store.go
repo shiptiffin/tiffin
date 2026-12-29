@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/shiptiffin/tiffin/internal/page"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/shiptiffin/tiffin/internal/page"
 
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
@@ -120,7 +121,7 @@ type Summary struct {
 	ID          string    `json:"id"`
 	Project     string    `json:"project"`
 	CreatedAt   time.Time `json:"createdAt"`
-	Source      string    `json:"source" enum:"api,smtp,box" doc:"How it arrived: the send API, SMTP submission, or the box itself (invites, sign-in links)"`
+	Source      string    `json:"source" enum:"api,smtp,box,mailroom" doc:"How it arrived: the send API, SMTP submission, the box itself (invites, sign-in links), or the mailroom"`
 	From        string    `json:"from" doc:"The From header"`
 	To          []string  `json:"to" doc:"To and Cc header addresses"`
 	Subject     string    `json:"subject"`

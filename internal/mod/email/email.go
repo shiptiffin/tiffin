@@ -35,6 +35,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/ids"
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/backup"
+	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
@@ -71,6 +72,9 @@ type Module struct {
 	hookMu  sync.Mutex // serialises webhook state updates
 
 	sendMu sync.Mutex // serialises sending-domain setups and checks
+
+	letters Mailroom
+	sites   *edgelog.Sites
 
 	// Tests override these.
 	clock    func() time.Time
@@ -476,6 +480,10 @@ func StatusOf(ctx context.Context, p *platform.Platform, project, id string) str
 }
 
 func (m *Module) send(ctx context.Context, p *platform.Platform, project, source string, msg Message) (*Result, error) {
+	return m.sendAs(ctx, p, project, source, ids.New("msg"), msg)
+}
+
+func (m *Module) sendAs(ctx context.Context, p *platform.Platform, project, source, id string, msg Message) (*Result, error) {
 	s, err := m.settings(ctx, p, project)
 	if err != nil {
 		return nil, err
@@ -483,7 +491,9 @@ func (m *Module) send(ctx context.Context, p *platform.Platform, project, source
 	if s == nil {
 		return nil, errNoProject
 	}
-	id := ids.New("msg")
+	if err := m.layOut(ctx, p, project, &msg); err != nil {
+		return nil, err
+	}
 	raw, from, rcpt, err := compose(msg, s.From, id, p.Domain, time.Now())
 	if err != nil {
 		return nil, err

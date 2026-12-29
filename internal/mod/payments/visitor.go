@@ -6,20 +6,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"html/template"
-	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/edge"
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/hooks"
+	"github.com/shiptiffin/tiffin/internal/mod/sitepage"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/stripeapi"
 )
@@ -42,25 +39,6 @@ const (
 	restoreGood = 30 * time.Minute
 	mailGood    = 7 * 24 * time.Hour // the link in the purchase email
 )
-
-// limiter counts per key in memory, over an hour.
-type limiter struct {
-	mu   sync.Mutex
-	from time.Time
-	n    map[string]int
-}
-
-func (l *limiter) reset(now time.Time) { l.from, l.n = now, map[string]int{} }
-
-func (l *limiter) allow(now time.Time, key string, most int) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if now.Sub(l.from) >= time.Hour {
-		l.reset(now)
-	}
-	l.n[key]++
-	return l.n[key] <= most
-}
 
 func (m *Module) handler() http.Handler {
 	mux := http.NewServeMux()
@@ -88,9 +66,7 @@ type visit struct {
 // are known here, so a preview can't sell.
 func (m *Module) site(h func(http.ResponseWriter, *http.Request, visit)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Robots-Tag", "noindex")
-		w.Header().Set("Referrer-Policy", "same-origin")
+		sitepage.Headers(w)
 		site, ok := m.sites.Lookup(r.Context(), r.Host, "/")
 		if !ok {
 			http.NotFound(w, r)
@@ -107,16 +83,6 @@ func (m *Module) site(h func(http.ResponseWriter, *http.Request, visit)) http.Ha
 		}
 		h(w, r, visit{site.Project, site.App, strings.ToLower(r.Host), s, m.brand(r.Context(), site.Project, s)})
 	}
-}
-
-// ownPage: the request comes from a page of the same site. A browser that
-// hides the address still says so in Sec-Fetch-Site.
-func ownPage(r *http.Request) bool {
-	if s := r.Header.Get("Sec-Fetch-Site"); s != "" {
-		return s == "same-origin"
-	}
-	o, err := url.Parse(r.Header.Get("Origin"))
-	return err == nil && o.Host != "" && strings.EqualFold(o.Host, r.Host)
 }
 
 func secret() string {
@@ -162,28 +128,26 @@ func (m *Module) pay(w http.ResponseWriter, r *http.Request, v visit) {
 	key := r.PathValue("offer")
 	o, ok := v.s.Offers[key]
 	if !ok || o.Server || o.Price == manifest.PriceAny {
-		m.page(w, v, http.StatusNotFound, page{Title: "This isn't for sale", Text: "The offer you're looking for isn't available. Please go back to the site and try again.", Link: "/", LinkText: "Back to " + v.brand.Name})
+		sitepage.Write(w, v.brand.Brand, http.StatusNotFound, sitepage.Page{Title: "This isn't for sale", Text: "The offer you're looking for isn't available. Please go back to the site and try again.", Link: "/", LinkText: "Back to " + v.brand.Name})
 		return
 	}
 	if r.Method != http.MethodPost {
 		back := localPath(r.URL.Query().Get("back"))
-		m.page(w, v, http.StatusOK, page{Title: offerName(key, o), Text: o.Description, Form: basePath + "/" + key, Hidden: map[string]string{"back": back}, Button: "Continue to payment"})
+		sitepage.Write(w, v.brand.Brand, http.StatusOK, sitepage.Page{Title: offerName(key, o), Text: o.Description, Form: basePath + "/" + key, Hidden: map[string]string{"back": back}, Button: "Continue to payment"})
 		return
 	}
-	if !ownPage(r) {
-		m.page(w, v, http.StatusForbidden, page{Title: "Please try that again", Text: "Go back to the site and press the button there.", Link: "/", LinkText: "Back to " + v.brand.Name})
+	if !sitepage.Own(r) {
+		sitepage.Write(w, v.brand.Brand, http.StatusForbidden, sitepage.Page{Title: "Please try that again", Text: "Go back to the site and press the button there.", Link: "/", LinkText: "Back to " + v.brand.Name})
 		return
 	}
-	if !m.limit.allow(m.now(), "pay:"+clientIP(r), 60) {
-		m.page(w, v, http.StatusTooManyRequests, page{Title: "Please wait a little", Text: "You've opened quite a few checkouts. Please try again in an hour.", Link: "/", LinkText: "Back to " + v.brand.Name})
+	if !m.limit.Allow(m.now(), "pay:"+sitepage.ClientIP(r), 60) {
+		sitepage.Write(w, v.brand.Brand, http.StatusTooManyRequests, sitepage.Page{Title: "Please wait a little", Text: "You've opened quite a few checkouts. Please try again in an hour.", Link: "/", LinkText: "Back to " + v.brand.Name})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	back := r.FormValue("back")
 	if back == "" {
-		if ref, err := url.Parse(r.Referer()); err == nil && strings.EqualFold(ref.Host, r.Host) {
-			back = ref.RequestURI()
-		}
+		back = sitepage.CameFrom(r)
 	}
 	a, u, err := m.askerOf(r.Context(), v.project, r.Header, r.Host, remember(w, r))
 	var out *sale
@@ -197,24 +161,8 @@ func (m *Module) pay(w http.ResponseWriter, r *http.Request, v visit) {
 	if out.State == "checkout" {
 		m.note(r, v, "checkout", out.Order)
 	}
-	m.leave(w, r, out.URL)
+	sitepage.Leave(w, r, out.URL)
 }
-
-// leave sends the buyer on. Not with a redirect: a site whose
-// Content-Security-Policy says form-action 'self' has the browser block the
-// one that follows a form.
-func (m *Module) leave(w http.ResponseWriter, r *http.Request, to string) {
-	if strings.Contains(r.Header.Get("Accept"), "application/json") {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"url": to})
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = leaveHTML.Execute(w, to)
-}
-
-var leaveHTML = template.Must(template.New("leave").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>One moment</title>
-<meta http-equiv="refresh" content="0;url={{.}}"><style>body{font:16px/1.5 system-ui,sans-serif;margin:20vh auto;text-align:center;color:#555}a{color:inherit}</style></head><body><a href="{{.}}">Continue</a></body></html>`))
 
 // goOn gives the browser its cookie on the way to a checkout that the site's
 // server made without knowing the browser. The first one there is the buyer.
@@ -262,19 +210,19 @@ func (m *Module) done(w http.ResponseWriter, r *http.Request, v visit) {
 		if n < 5 {
 			q.Set("n", strconv.Itoa(n+1))
 			w.Header().Set("Refresh", "3;url="+basePath+"/done?"+q.Encode())
-			m.page(w, v, http.StatusOK, page{Title: "Checking your payment", Text: "One moment, please. This page goes on by itself."})
+			sitepage.Write(w, v.brand.Brand, http.StatusOK, sitepage.Page{Title: "Checking your payment", Text: "One moment, please. This page goes on by itself."})
 			return
 		}
 		m.failed(r.Context(), v.project, "settle", "A sale could not be checked with Stripe", err)
-		m.page(w, v, http.StatusOK, page{Title: "Thank you", Text: "We're still confirming your payment with the bank. We'll email you as soon as it's through, usually within a few minutes. There's no need to pay again.", Link: localPath("/"), LinkText: "Back to " + v.brand.Name})
+		sitepage.Write(w, v.brand.Brand, http.StatusOK, sitepage.Page{Title: "Thank you", Text: "We're still confirming your payment with the bank. We'll email you as soon as it's through, usually within a few minutes. There's no need to pay again.", Link: localPath("/"), LinkText: "Back to " + v.brand.Name})
 		return
 	}
 	if o.Status == "expired" {
-		m.page(w, v, http.StatusOK, page{Title: "The payment didn't go through", Text: "You haven't been charged. Please go back and try again, or use another way to pay.", Link: localPath(o.back), LinkText: "Back to " + v.brand.Name})
+		sitepage.Write(w, v.brand.Brand, http.StatusOK, sitepage.Page{Title: "The payment didn't go through", Text: "You haven't been charged. Please go back and try again, or use another way to pay.", Link: localPath(o.back), LinkText: "Back to " + v.brand.Name})
 		return
 	}
 	if o.Status != "paid" {
-		m.page(w, v, http.StatusOK, page{Title: "Thank you", Text: "Your bank is still working on the payment, which can take a few days. We'll email you as soon as it's through. There's no need to pay again.", Link: localPath(o.back), LinkText: "Back to " + v.brand.Name})
+		sitepage.Write(w, v.brand.Brand, http.StatusOK, sitepage.Page{Title: "Thank you", Text: "Your bank is still working on the payment, which can take a few days. We'll email you as soon as it's through. There's no need to pay again.", Link: localPath(o.back), LinkText: "Back to " + v.brand.Name})
 		return
 	}
 	m.note(r, v, "purchase", o)
@@ -297,54 +245,54 @@ func withQuery(path, k, v string) string {
 func (m *Module) note(r *http.Request, v visit, event string, o *Order) {
 	c, err := r.Cookie(edge.ConsentCookie)
 	rec := m.p.Visits()
-	if rec == nil || o == nil || r.Header.Get("Sec-GPC") == "1" || r.Header.Get("DNT") == "1" || err == nil && c.Value == "no" || !m.limit.allow(m.now(), event+":"+o.ID, 1) {
+	if rec == nil || o == nil || r.Header.Get("Sec-GPC") == "1" || r.Header.Get("DNT") == "1" || err == nil && c.Value == "no" || !m.limit.Allow(m.now(), event+":"+o.ID, 1) {
 		return
 	}
-	rec.NoteVisit(context.WithoutCancel(r.Context()), platform.VisitNote{Project: v.project, App: v.app, URL: "https://" + v.host + strings.SplitN(localPath(o.back), "?", 2)[0], IP: clientIP(r), UA: r.UserAgent(),
+	rec.NoteVisit(context.WithoutCancel(r.Context()), platform.VisitNote{Project: v.project, App: v.app, URL: "https://" + v.host + strings.SplitN(localPath(o.back), "?", 2)[0], IP: sitepage.ClientIP(r), UA: r.UserAgent(),
 		Event: event, Props: map[string]any{"offer": o.Offer}})
 }
 
 const restoreSent = "If anything was bought with that address, a link is on its way. It works once, for 30 minutes. Remember to look in your spam folder too."
 
 func (m *Module) restore(w http.ResponseWriter, r *http.Request, v visit) {
-	form := page{Title: "Get back in", Text: "Type the email address you paid with. We'll send you a link that opens your purchase on this device.", Form: basePath + "/restore", Email: true, Button: "Email me a link"}
+	form := sitepage.Page{Title: "Get back in", Text: "Type the email address you paid with. We'll send you a link that opens your purchase on this device.", Form: basePath + "/restore", Email: true, Button: "Email me a link"}
 	if r.Method != http.MethodPost {
-		m.page(w, v, http.StatusOK, form)
+		sitepage.Write(w, v.brand.Brand, http.StatusOK, form)
 		return
 	}
-	if !ownPage(r) {
-		m.page(w, v, http.StatusForbidden, form)
+	if !sitepage.Own(r) {
+		sitepage.Write(w, v.brand.Brand, http.StatusForbidden, form)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	a, err := mail.ParseAddress(r.FormValue("email"))
 	if err != nil || len(a.Address) > 254 {
 		form.Error = "That doesn't look like an email address."
-		m.page(w, v, http.StatusBadRequest, form)
+		sitepage.Write(w, v.brand.Brand, http.StatusBadRequest, form)
 		return
 	}
-	if !m.limit.allow(m.now(), "restore:"+clientIP(r), 12) {
+	if !m.limit.Allow(m.now(), "restore:"+sitepage.ClientIP(r), 12) {
 		form.Error = "Please wait a while before asking for another link."
-		m.page(w, v, http.StatusTooManyRequests, form)
+		sitepage.Write(w, v.brand.Brand, http.StatusTooManyRequests, form)
 		return
 	}
 	// The same answer whether the address bought something, in the same time.
-	if to := cleanEmail(a.Address); m.limit.allow(m.now(), "restore:"+v.project+":"+to, 4) {
+	if to := cleanEmail(a.Address); m.limit.Allow(m.now(), "restore:"+v.project+":"+to, 4) {
 		go m.sendLink(context.WithoutCancel(r.Context()), v.project, v.s, v.host, to)
 	}
-	m.page(w, v, http.StatusOK, page{Title: "Check your email", Text: restoreSent, Link: "/", LinkText: "Back to " + v.brand.Name})
+	sitepage.Write(w, v.brand.Brand, http.StatusOK, sitepage.Page{Title: "Check your email", Text: restoreSent, Link: "/", LinkText: "Back to " + v.brand.Name})
 }
 
 // openLink is the emailed link. Mail scanners open links, so it takes a press
 // of the button to spend one.
 func (m *Module) openLink(w http.ResponseWriter, r *http.Request, v visit) {
 	if r.Method != http.MethodPost {
-		m.page(w, v, http.StatusOK, page{Title: "Welcome back", Text: "Press the button to open your purchase on this device.", Form: basePath + "/open", Hidden: map[string]string{"key": r.URL.Query().Get("key")}, Button: "Open on this device"})
+		sitepage.Write(w, v.brand.Brand, http.StatusOK, sitepage.Page{Title: "Welcome back", Text: "Press the button to open your purchase on this device.", Form: basePath + "/open", Hidden: map[string]string{"key": r.URL.Query().Get("key")}, Button: "Open on this device"})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	if !ownPage(r) || !m.limit.allow(m.now(), "open:"+clientIP(r), 60) {
-		m.page(w, v, http.StatusForbidden, page{Title: "Please try that again", Text: "Open the link in your email once more.", Link: basePath + "/restore", LinkText: "Get a new link"})
+	if !sitepage.Own(r) || !m.limit.Allow(m.now(), "open:"+sitepage.ClientIP(r), 60) {
+		sitepage.Write(w, v.brand.Brand, http.StatusForbidden, sitepage.Page{Title: "Please try that again", Text: "Open the link in your email once more.", Link: basePath + "/restore", LinkText: "Get a new link"})
 		return
 	}
 	ok, orders, err := m.store.useLink(r.Context(), v.project, r.FormValue("key"), remember(w, r), m.now())
@@ -360,7 +308,7 @@ func (m *Module) openLink(w http.ResponseWriter, r *http.Request, v visit) {
 		}
 	}
 	if !ok {
-		m.page(w, v, http.StatusOK, page{Title: "That link has been used", Text: "Links work once. Type the email address you paid with and we'll send you a new one.", Form: basePath + "/restore", Email: true, Button: "Email me a link"})
+		sitepage.Write(w, v.brand.Brand, http.StatusOK, sitepage.Page{Title: "That link has been used", Text: "Links work once. Type the email address you paid with and we'll send you a new one.", Form: basePath + "/restore", Email: true, Button: "Email me a link"})
 		return
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
@@ -378,7 +326,7 @@ func (m *Module) manage(w http.ResponseWriter, r *http.Request, v visit) {
 		return
 	}
 	if to == "" {
-		m.page(w, v, http.StatusOK, page{Title: "Get back in", Text: "We don't see a subscription on this device. If you have an account, sign in first. If not, type the email address you paid with and we'll send you a link.", Form: basePath + "/restore", Email: true, Button: "Email me a link"})
+		sitepage.Write(w, v.brand.Brand, http.StatusOK, sitepage.Page{Title: "Get back in", Text: "We don't see a subscription on this device. If you have an account, sign in first. If not, type the email address you paid with and we'll send you a link.", Form: basePath + "/restore", Email: true, Button: "Email me a link"})
 		return
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
@@ -439,7 +387,7 @@ func (m *Module) sorry(w http.ResponseWriter, r *http.Request, v visit, what str
 	if !errors.Is(err, platform.ErrDatabaseStarting) {
 		m.failed(r.Context(), v.project, what, map[string]string{"checkout": "A buyer could not get to the payment page", "manage": "A subscriber could not get to their billing page"}[what], err)
 	}
-	m.page(w, v, http.StatusServiceUnavailable, page{Title: "Sorry, that didn't work", Text: "Something went wrong on our side and nothing was charged. Please try again in a minute.", Link: "/", LinkText: "Back to " + v.brand.Name})
+	sitepage.Write(w, v.brand.Brand, http.StatusServiceUnavailable, sitepage.Page{Title: "Sorry, that didn't work", Text: "Something went wrong on our side and nothing was charged. Please try again in a minute.", Link: "/", LinkText: "Back to " + v.brand.Name})
 }
 
 func (m *Module) failed(ctx context.Context, project, group, title string, err error) {
@@ -451,84 +399,4 @@ func (m *Module) failed(ctx context.Context, project, group, title string, err e
 		detail += "\nThe Stripe key lacks a permission; tiffin payments connect takes a new one for the same account."
 	}
 	m.p.Report(context.WithoutCancel(ctx), m.problem(project, group, title, detail))
-}
-
-// clientIP is the visitor's address: the edge appends it to X-Forwarded-For.
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[len(parts)-1])
-	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
-}
-
-// ---- the pages ----
-
-type page struct {
-	Title, Text, Error string
-	Form, Button       string
-	Email              bool
-	Hidden             map[string]string
-	Link, LinkText     string
-
-	Site, Icon   string
-	Color, Text2 template.CSS
-}
-
-func (m *Module) page(w http.ResponseWriter, v visit, status int, p page) {
-	p.Site, p.Color, p.Text2 = v.brand.Name, "#1a1a1a", "#fff"
-	if v.brand.Icon != "" {
-		p.Icon = v.s.Icon
-	}
-	if v.brand.Color != "" { // checked to be #rrggbb
-		p.Color = template.CSS(v.brand.Color)
-		if light(v.brand.Color) {
-			p.Text2 = "#111"
-		}
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'")
-	w.WriteHeader(status)
-	_ = pageHTML.Execute(w, p)
-}
-
-// light reports whether dark text reads better on a color.
-func light(hex string) bool {
-	n, err := strconv.ParseUint(strings.TrimPrefix(hex, "#"), 16, 32)
-	return err == nil && 299*(n>>16&255)+587*(n>>8&255)+114*(n&255) > 160_000
-}
-
-var pageHTML = template.Must(template.New("page").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>{{.Title}} · {{.Site}}</title><style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f6f6f4;color:#1a1a1a;font:17px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{width:100%;max-width:440px;background:#fff;border:1px solid #e4e4e0;border-radius:14px;padding:32px}
-.site{display:flex;align-items:center;gap:10px;margin:0 0 20px;font-size:15px;color:#55554f}.site img{width:28px;height:28px;border-radius:6px}
-h1{margin:0 0 8px;font-size:25px;line-height:1.25;text-wrap:balance}p{margin:0 0 20px}label{display:block;margin:0 0 6px;font-size:15px}
-input[type=email]{width:100%;font:inherit;padding:12px 14px;border:1px solid #8a8a82;border-radius:9px;background:#fff;color:inherit;margin:0 0 14px}
-button,.b{display:inline-block;width:100%;font:inherit;font-weight:600;text-align:center;text-decoration:none;padding:12px 18px;border:0;border-radius:9px;background:{{.Color}};color:{{.Text2}};cursor:pointer}
-:focus-visible{outline:3px solid #6a9bff;outline-offset:2px}.e{color:#a3231a;font-size:15px;margin:0 0 14px}
-</style></head><body><main><p class="site">{{if .Icon}}<img src="{{.Icon}}" alt="">{{end}}<span>{{.Site}}</span></p><h1>{{.Title}}</h1>{{if .Text}}<p>{{.Text}}</p>{{end}}
-{{if .Form}}<form method="post" action="{{.Form}}">{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-{{if .Email}}<label for="email">Email address</label><input id="email" type="email" name="email" autocomplete="email" required maxlength="254">{{end}}
-{{if .Error}}<p class="e" role="alert">{{.Error}}</p>{{end}}<button>{{.Button}}</button></form>{{end}}
-{{if .Link}}<a class="b" href="{{.Link}}">{{.LinkText}}</a>{{end}}</main></body></html>`))
-
-// mainHost is the address people know a project by: its own domain first.
-func (m *Module) mainHost(ctx context.Context, project string) string {
-	hosts := m.sites.Hosts(ctx, project, "")
-	own := func(h string) bool { return !strings.HasSuffix(h, "."+m.p.AppsDomain()) && !strings.HasPrefix(h, "*") }
-	sort.Slice(hosts, func(i, j int) bool {
-		if a, b := own(hosts[i]), own(hosts[j]); a != b {
-			return a
-		}
-		if len(hosts[i]) != len(hosts[j]) {
-			return len(hosts[i]) < len(hosts[j])
-		}
-		return hosts[i] < hosts[j]
-	})
-	if len(hosts) == 0 {
-		return ""
-	}
-	return hosts[0]
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/manifest"
+	"github.com/shiptiffin/tiffin/internal/mod/sitepage"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/stripeapi"
 )
@@ -169,7 +170,7 @@ func (m *Module) appAccess(_ http.ResponseWriter, r *http.Request, project strin
 // is one of the project's live ones.
 func (m *Module) siteHost(ctx context.Context, project, host string) (string, error) {
 	if host == "" {
-		if h := m.mainHost(ctx, project); h != "" {
+		if h := sitepage.MainHost(ctx, m.p, m.sites, project); h != "" {
 			return h, nil
 		}
 		return "", refuse("the project has no address to come back to")

@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/shiptiffin/tiffin/internal/change"
+	"github.com/shiptiffin/tiffin/internal/letter"
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/email"
+	"github.com/shiptiffin/tiffin/internal/mod/sitepage"
 	"github.com/shiptiffin/tiffin/internal/platform"
 	"github.com/shiptiffin/tiffin/internal/state"
 )
@@ -178,7 +179,7 @@ func (m *Module) send(ctx context.Context, n waitingNotice) error {
 
 // notifyApp is the app that serves the site.
 func (m *Module) notifyApp(ctx context.Context, project string) (string, error) {
-	if site, ok := m.sites.Lookup(ctx, m.mainHost(ctx, project), "/"); ok {
+	if site, ok := m.sites.Lookup(ctx, sitepage.MainHost(ctx, m.p, m.sites, project), "/"); ok {
 		return site.App, nil
 	}
 	_, res, err := m.p.DB.Load(ctx, project)
@@ -200,32 +201,37 @@ func (m *Module) notifyApp(ctx context.Context, project string) (string, error) 
 func (m *Module) mailBuyer(ctx context.Context, project string, s *manifest.Payments, o *Order) error {
 	host := o.Host
 	if host == "" {
-		host = m.mainHost(ctx, project)
+		host = sitepage.MainHost(ctx, m.p, m.sites, project)
 	}
 	b := m.brand(ctx, project, s)
-	lines := []string{"Thank you for your purchase! Here is what you bought:", o.Name + paidText(o)}
+	at := "https://" + host
+	words := "Thank you for your purchase! Here is what you bought:\n\n> " + letter.Plain(o.Name) + paidText(o)
 	if u := o.until(); u != nil && o.Subscription == "" {
-		lines = append(lines, "It is open until "+u.Format("January 2, 2006")+".")
+		words += "\n\nIt is open until " + u.Format("January 2, 2006") + "."
 	}
-	button, link := "Go to "+b.Name, "https://"+host+localPath(o.back)
+	button, link := "Go to "+b.Name, at+localPath(o.back)
 	if o.For == "" {
 		key := secret()
 		if err := m.store.addLink(ctx, project, key, o.Email, m.now().Add(mailGood), m.now()); err != nil {
 			return err
 		}
-		lines = append(lines, "It is already open in the browser you paid in. To open it on another device, use the button below there. The link works once, for 7 days.")
-		button, link = "Open it on this device", "https://"+host+basePath+"/open?key="+key
+		words += "\n\nIt is already open in the browser you paid in. To open it on another device, use the button below there. The link works once, for 7 days."
+		button, link = "Open it on this device", at+basePath+"/open?key="+key
 	} else {
-		lines = append(lines, "Sign in to your account to use it.")
+		words += "\n\nSign in to your account to use it."
 	}
 	foot := []string{}
 	if o.For == "" {
-		foot = append(foot, "Need another link later? Get one at https://"+host+basePath+"/restore")
+		foot = append(foot, "Need another link later? [Get one here]("+at+basePath+"/restore).")
 	}
 	if o.Subscription != "" {
-		foot = append(foot, "Change your card, see invoices or cancel at https://"+host+basePath+"/manage")
+		foot = append(foot, "[Change your card, see invoices or cancel]("+at+basePath+"/manage).")
 	}
-	return m.mail(ctx, project, message(o.Email, "Your purchase from "+b.Name, b, lines, button, link, foot))
+	return m.mail(ctx, project, message(o.Email, "Your purchase from "+b.Name, b, words, button, link, foot))
+}
+
+func message(to, subject string, b brand, words, button, link string, foot []string) email.Message {
+	return email.Message{To: []string{to}, Subject: subject, Letter: &letter.Letter{Brand: b.Letter(), Words: words + "\n\n" + letter.Button(button, link), Foot: foot}}
 }
 
 func paidText(o *Order) string {
@@ -276,41 +282,15 @@ func (m *Module) sendLink(ctx context.Context, project string, s *manifest.Payme
 	case guest:
 		key := secret()
 		if err = m.store.addLink(ctx, project, key, to, m.now().Add(restoreGood), m.now()); err == nil {
-			err = m.mail(ctx, project, message(to, "Your link to "+b.Name, b, []string{"Here is the link you asked for. Use it on the device you want to open your purchase on. It works once, for 30 minutes."},
+			err = m.mail(ctx, project, message(to, "Your link to "+b.Name, b, "Here is the link you asked for. Use it on the device you want to open your purchase on. It works once, for 30 minutes.",
 				"Open it on this device", "https://"+host+basePath+"/open?key="+key, []string{"Didn't ask for this? You can ignore this email."}))
 		}
 	case account:
-		err = m.mail(ctx, project, message(to, "Your purchase from "+b.Name, b, []string{"You asked for a link to your purchase. It belongs to your account with us, so all you need to do is sign in."},
+		err = m.mail(ctx, project, message(to, "Your purchase from "+b.Name, b, "You asked for a link to your purchase. It belongs to your account with us, so all you need to do is sign in.",
 			"Go to "+b.Name, "https://"+host+"/", []string{"Didn't ask for this? You can ignore this email."}))
 	}
 	if err != nil {
 		m.p.Log.Error("payments: send a link", "project", project, "err", err)
 		m.failed(ctx, project, "notice-email", "A buyer's email could not be sent", err)
 	}
-}
-
-func message(to, subject string, b brand, lines []string, button, link string, foot []string) email.Message {
-	color, on := "#1a1a1a", "#ffffff"
-	if b.Color != "" {
-		if color = b.Color; light(color) {
-			on = "#111111"
-		}
-	}
-	esc := html.EscapeString
-	var h strings.Builder
-	h.WriteString(`<!doctype html><html><body style="margin:0;padding:24px;background:#f6f6f4;font:16px/1.55 -apple-system,Segoe UI,Arial,sans-serif;color:#1a1a1a"><div style="max-width:480px;margin:0 auto;background:#fff;border:1px solid #e4e4e0;border-radius:12px;padding:28px">`)
-	h.WriteString(`<p style="margin:0 0 18px;color:#55554f;font-size:14px">` + esc(b.Name) + `</p>`)
-	for _, l := range lines {
-		h.WriteString(`<p style="margin:0 0 14px">` + esc(l) + `</p>`)
-	}
-	h.WriteString(`<p style="margin:20px 0"><a href="` + esc(link) + `" style="display:inline-block;padding:12px 20px;border-radius:8px;background:` + color + `;color:` + on + `;text-decoration:none;font-weight:600">` + esc(button) + `</a></p>`)
-	for _, l := range foot {
-		h.WriteString(`<p style="margin:0 0 8px;color:#55554f;font-size:14px">` + esc(l) + `</p>`)
-	}
-	h.WriteString(`</div></body></html>`)
-	text := strings.Join(lines, "\n\n") + "\n\n" + button + ":\n" + link + "\n"
-	if len(foot) > 0 {
-		text += "\n" + strings.Join(foot, "\n") + "\n"
-	}
-	return email.Message{To: []string{to}, Subject: subject, Text: text, HTML: h.String()}
 }

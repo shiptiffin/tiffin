@@ -259,6 +259,23 @@ func (m *Module) applyEvents(ctx context.Context, p *platform.Platform, provider
 		if id == "" {
 			continue
 		}
+		if ev.suppress == "complaint" || ev.suppress == "unsubscribe" {
+			// Of mail a person can say no to: that is a no to it, and only a
+			// complaint is one to everything else. Told before the event
+			// counts as seen, so a failure has the provider send it again.
+			if r, err := getRecord(ctx, db, project, id); err == nil && r.Source == SourceMailroom {
+				room := m.mailroom()
+				if room == nil {
+					return matched, errors.New("the mailroom is not running")
+				}
+				if err := room.Heard(ctx, project, id, ev.Recipient, ev.suppress); err != nil {
+					return matched, err
+				}
+				if ev.suppress == "unsubscribe" {
+					ev.suppress = ""
+				}
+			}
+		}
 		isNew, err := applyEvent(ctx, db, name, provider, ev, id, project)
 		if err != nil {
 			return matched, err
