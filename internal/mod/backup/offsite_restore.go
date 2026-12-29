@@ -361,7 +361,7 @@ func adoptState(ctx context.Context, p *platform.Platform, path, keyPath string,
 	}
 
 	// The mailroom has to know that its record of what went out is old.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO kv(ns, key, value) SELECT 'mailroom', 'restored', CAST('yes' AS BLOB) WHERE EXISTS (SELECT 1 FROM kv WHERE ns = 'mailroom' AND key = 'mark') ON CONFLICT(ns, key) DO NOTHING`); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO kv(ns, key, value) SELECT 'mailroom', 'restored', CAST('yes' AS BLOB) WHERE EXISTS (SELECT 1 FROM kv WHERE ns = 'mailroom') ON CONFLICT(ns, key) DO NOTHING`); err != nil {
 		return err
 	}
 

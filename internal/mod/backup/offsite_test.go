@@ -257,7 +257,7 @@ func TestAdoptState(t *testing.T) {
 	_ = in.KVPut(ctx, "box", "domain", []byte(`{"domain":"old.example"}`))
 	_ = in.KVPut(ctx, "postgres.password", "shop", []byte("sealed-old"))
 	_ = in.KVPut(ctx, "managed", "offsite-key", []byte("original box check-in key"))
-	_ = in.KVPut(ctx, "mailroom", "mark", []byte(`{}`))
+	_ = in.KVPut(ctx, "mailroom", "secret", []byte("x"))
 	_ = in.KVPut(ctx, "runtime/state", "shop/web", []byte(`{"instances":[{"id":"c1"}],"hash":"abc","live":"dep_1"}`))
 	_ = in.SetResourceStatus(ctx, "shop", "service/postgres", "ready", "ok")
 	_ = in.SetResourceStatus(ctx, "shop", "secret/API_KEY", "ready", "")

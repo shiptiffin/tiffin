@@ -10,7 +10,7 @@ import (
 // login codes, analytics keys, and the keys apps get as <kind>_<project>_<mac>),
 // so logs, reported errors and traces never keep one, even when a process
 // prints it.
-var secretRe = regexp.MustCompile(`\b(?:(tfn|tfl|tak)_[a-z0-9]{16,}|(tak|tpk|tmk|tvk)_[a-z][a-z0-9-]{0,39}_[a-f0-9]{16,})`)
+var secretRe = regexp.MustCompile(`\b(?:(tak|tpk|tmk|tvk)_[a-z][a-z0-9-]{0,39}_[a-f0-9]{16,}|(tfn|tfl|tak)_[a-z0-9]{16,})`)
 
 var secretStarts = []string{"tfn_", "tfl_", "tak_", "tpk_", "tmk_", "tvk_"}
 

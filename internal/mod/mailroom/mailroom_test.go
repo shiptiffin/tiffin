@@ -598,6 +598,15 @@ func TestStop(t *testing.T) {
 		t.Fatal(s)
 	}
 
+	f.join("two@example.com", "news", nil)
+	later(time.Minute)
+	undo = regexp.MustCompile(`name="undo" value="([^"]+)"`).FindStringSubmatch(f.do("POST", basePath+"/stop", url.Values{"k": {k}, "do": {"all"}}).Body.String())
+	later(time.Minute)
+	get[PersonView](f, "POST", "/v1/projects/school/mailroom/people/"+f.person("two@example.com").ID+"/stop", nil)
+	if s := back(undo[1]); strings.Contains(s, "Welcome back") {
+		t.Fatal("the owner's stop was undone")
+	}
+
 	// Another site can't press the buttons, nor a made-up key.
 	if w := f.do("POST", basePath+"/stop", url.Values{"k": {k}, "do": {"all"}}, "Origin", "https://evil.test"); w.Code != 403 {
 		t.Fatal(w.Code)
@@ -823,6 +832,16 @@ func TestApp(t *testing.T) {
 	f.app("schedule", q4)
 	f.round()
 	f.eq("the newer one", f.went(), "s: Score 2")
+	q5 := obj{"send": "score", "email": "s@example.com", "key": "q5"}
+	f.writes = func(a asked) (Written, error) {
+		q5["at"] = f.now().Add(24 * time.Hour)
+		f.app("schedule", q5)
+		return Written{Skip: "Not today."}, nil
+	}
+	f.app("schedule", q5)
+	f.round()
+	f.eq("put off while it was skipped", f.one(`SELECT state || ' ' || (next_try = $2)::text FROM mail.sends WHERE project_id = $1 AND cause = 'app:q5'`, f.now().Add(24*time.Hour)), "planned true")
+	f.app("cancel", q5)
 
 	// A no from somebody not known here holds when they turn up.
 	f.app("unsubscribe", obj{"email": "never@example.com"})
@@ -862,6 +881,17 @@ func TestConfirmsOne(t *testing.T) {
 		t.Fatal(s)
 	}
 	f.eq("the date of that email", f.person("v@example.com").Facts["examDate"], "2027-04-01")
+	// They leave, and the platform database comes back without that.
+	f.mu.Lock()
+	f.at = f.at.Add(time.Minute)
+	f.mu.Unlock()
+	f.app("unsubscribe", obj{"email": "v@example.com"})
+	f.sql(`UPDATE mail.people SET stopped_at = NULL WHERE project_id = $1`)
+	if s := press(3); !strings.Contains(s, "too old") {
+		t.Fatal(s)
+	}
+	f.round()
+	f.eq("the no holds", f.went(), "")
 
 	// An email that could not be sent does not keep them waiting.
 	send := f.m.send
@@ -1021,6 +1051,12 @@ func TestHeld(t *testing.T) {
 			t.Fatalf("%+v", b)
 		}
 	}
+	if err := f.p.DB.KVPut(context.Background(), kvNS, "mark", []byte(`{"home":"two","word":"x"}`)); err != nil {
+		t.Fatal(err)
+	}
+	f.sql(`DELETE FROM mail.mark WHERE $1::uuid IS NOT NULL`) // from before the first one
+	box("restored from a backup")
+	get[BoxInfo](f, "POST", "/v1/mailroom/release", nil)
 	// The platform database comes back as it was before the last emails.
 	word := f.one(`SELECT word FROM mail.mark WHERE $1::uuid IS NOT NULL`)
 	f.join("c@example.com", "tips", nil)

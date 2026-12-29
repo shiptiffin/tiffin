@@ -155,7 +155,7 @@ func (m *Module) work(ctx context.Context, s *shop) error {
 			if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE done_at > $2), count(*) FROM mail.sends WHERE project_id = $1 AND state IN ('handed', 'sent') AND done_at > $3`, tx.Project, now.Add(-time.Minute), now.Add(-time.Hour)).Scan(&minute, &hour); err != nil {
 				return err
 			}
-			d, err = oneSend(ctx, tx, `d.state = 'planned' AND d.next_try <= $2 AND CASE WHEN d.about ? 'atOnce' THEN $4::boolean ELSE $3::boolean END
+			d, err = oneSend(ctx, tx, `d.state = 'planned' AND d.next_try <= $2 AND $4::boolean AND (d.about ? 'atOnce' OR $3::boolean)
 				AND NOT EXISTS (SELECT 1 FROM mail.pauses x WHERE x.project_id = $1 AND x.name IN ('', d.email) AND (x.name = '' OR d.email <> ''))
 				ORDER BY NOT d.about ? 'atOnce', d.email = '', d.next_try, d.id LIMIT 1`, now, minute < perMinute, hour < perHour)
 			return err
@@ -229,6 +229,12 @@ func (m *Module) one(ctx context.Context, s *shop, d *send) error {
 			return err
 		}
 		m.going = true
+		if !m.marked { // the first one ever: a backup from before it has to be known as one
+			if _, ok, err := m.p.DB.KVGet(ctx, kvNS, "mark"); err != nil || !ok && m.keepMark(ctx) != nil {
+				return m.again(ctx, d, now.Add(time.Minute), 0, "")
+			}
+			m.marked = true
+		}
 		if _, err = m.once(ctx, s.project, d.uid, *msg); err == nil {
 			// A crash before this line sends nothing twice: email knows the
 			// id, and follow asks it.
@@ -261,14 +267,14 @@ func (m *Module) took(ctx context.Context, d *send) error {
 // again plans it for later. What email took is not planned any more.
 func (m *Module) again(ctx context.Context, d *send, at time.Time, tries int, failure string) error {
 	return m.db.In(ctx, d.project, func(tx platdb.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'planned', done_at = NULL, next_try = $3, tries = tries + $4, error = $5 WHERE project_id = $1 AND id = $2 AND (state = 'planned' OR state = 'handed' AND NOT taken)`, tx.Project, d.id, at, tries, platdb.Text(failure))
+		_, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'planned', done_at = NULL, next_try = $3, tries = tries + $4, error = $5 WHERE project_id = $1 AND id = $2 AND version = $6 AND (state = 'planned' OR state = 'handed' AND NOT taken)`, tx.Project, d.id, at, tries, platdb.Text(failure), d.version)
 		return err
 	})
 }
 
 func (m *Module) leftOut(ctx context.Context, d *send, why string) error {
 	return m.db.In(ctx, d.project, func(tx platdb.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'skipped', why = $3, done_at = $4 WHERE project_id = $1 AND id = $2 AND state IN ('planned', 'handed')`, tx.Project, d.id, platdb.Text(why), platdb.MS(m.now()))
+		_, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'skipped', why = $3, done_at = $4 WHERE project_id = $1 AND id = $2 AND version = $5 AND state IN ('planned', 'handed')`, tx.Project, d.id, platdb.Text(why), platdb.MS(m.now()), d.version)
 		return err
 	})
 }
@@ -438,6 +444,8 @@ func (m *Module) follow(ctx context.Context, s *shop) error {
 			switch {
 			case st == "" && !d.taken: // the box stopped before email had it
 				err = m.again(ctx, d, now, 0, "")
+			case st == "": // it came back from a backup without the message
+				err = m.leftOut(ctx, d, "Whether it went is not known: this server has no record of it any more.")
 			case st == email.StatusQueued:
 				err = m.db.In(ctx, s.project, func(tx platdb.Tx) error {
 					_, err := tx.Exec(ctx, `UPDATE mail.sends SET next_try = $3, taken = true WHERE project_id = $1 AND id = $2`, tx.Project, d.id, now.Add(time.Minute))
@@ -567,6 +575,8 @@ const cameBack = "It was restored from a backup, so emails sent since then might
 // that was restored from a backup, or is a copy of another, does not know
 // what went out since; its owner has to say that it is the one.
 func (m *Module) held(ctx context.Context) (string, error) {
+	m.markMu.Lock()
+	defer m.markMu.Unlock()
 	why, _, err := m.p.DB.KVGet(ctx, kvNS, "held")
 	if err != nil || len(why) > 0 {
 		return string(why), err
@@ -595,7 +605,7 @@ func (m *Module) held(ctx context.Context) (string, error) {
 	switch {
 	case known && was.Home != m.home():
 		reason = "This server has the data of another one. If the other still runs, both would send the same emails."
-	case restored, word != was.Word && word != was.Next:
+	case restored, word != was.Word && (word != was.Next || word == ""):
 		reason = cameBack
 	default:
 		return "", nil
@@ -614,6 +624,8 @@ func (m *Module) word(ctx context.Context) (word string, err error) {
 // keepMark changes the word in both databases, so that a copy of either from
 // before what just went out is known as one.
 func (m *Module) keepMark(ctx context.Context) error {
+	m.markMu.Lock()
+	defer m.markMu.Unlock()
 	word, err := m.word(ctx)
 	if err != nil {
 		return err

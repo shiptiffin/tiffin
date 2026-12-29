@@ -71,6 +71,8 @@ type Module struct {
 	secret  atomic.Value // []byte: what links and app keys are made with
 	planMu  sync.Mutex
 	going   bool // something went out since the mark was changed; only round's
+	marked  bool // there is a mark; only round's
+	markMu  sync.Mutex
 
 	// Replaced in tests.
 	once   func(ctx context.Context, project, id string, msg email.Message) (*email.Result, error)
@@ -220,6 +222,10 @@ func (m *Module) Reconcile(ctx context.Context, _ *platform.Platform, project, a
 			if _, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'skipped', why = 'The mailroom was taken out of the project.', done_at = $2 WHERE project_id = $1 AND email = '' AND state = 'planned'`, tx.Project, now); err != nil {
 				return err
 			}
+			// What was being handed over when the box stopped.
+			if _, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'skipped', why = 'The mailroom was taken out of the project.', done_at = $2 WHERE project_id = $1 AND state = 'handed' AND NOT taken`, tx.Project, now); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `UPDATE mail.announcements SET state = CASE state WHEN 'scheduled' THEN 'draft' ELSE 'stopped' END, done_at = CASE state WHEN 'sending' THEN $2::timestamptz END,
 				at = CASE state WHEN 'sending' THEN at END WHERE project_id = $1 AND state IN ('scheduled', 'sending')`, tx.Project, now); err != nil {
 				return err
@@ -230,7 +236,7 @@ func (m *Module) Reconcile(ctx context.Context, _ *platform.Platform, project, a
 	if errors.Is(err, state.ErrNoProject) && spec == nil { // it goes as a whole
 		return nil
 	}
-	if errors.Is(err, platform.ErrDatabaseStarting) {
+	if errors.Is(err, platform.ErrDatabaseStarting) && spec != nil {
 		err = nil // plan does it too
 	}
 	m.wake()
@@ -391,9 +397,23 @@ func (m *Module) saidNo(ctx context.Context, projectUID, address, topic string) 
 	return false, nil
 }
 
+// noSince is when they said no to a topic or to everything; zero: they didn't.
+func (m *Module) noSince(ctx context.Context, projectUID, address, topic string) (last time.Time, err error) {
+	for _, t := range []string{"", topic} {
+		b, no, err := m.p.DB.KVGet(ctx, kvNS, noKey(projectUID, address, t))
+		if err != nil {
+			return last, err
+		}
+		if at, _ := time.Parse(time.RFC3339Nano, string(b)); no && !at.Before(last) {
+			last = at
+		}
+	}
+	return last, nil
+}
+
 func (m *Module) keepNo(ctx context.Context, projectUID, address, topic string, no bool) error {
 	if !no {
 		return m.p.DB.KVDelete(ctx, kvNS, noKey(projectUID, address, topic))
 	}
-	return m.p.DB.KVPut(ctx, kvNS, noKey(projectUID, address, topic), []byte(m.now().UTC().Format(time.RFC3339)))
+	return m.p.DB.KVPut(ctx, kvNS, noKey(projectUID, address, topic), []byte(m.now().UTC().Format(time.RFC3339Nano)))
 }

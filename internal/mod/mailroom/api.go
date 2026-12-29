@@ -396,10 +396,14 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 		if by == "" {
 			by = pr.Name
 		}
-		if uid, err = m.saveAnnouncement(ctx, project, uid, l.written(), l.Topic, by); err != nil {
+		uid, changed, err := m.saveAnnouncement(ctx, project, uid, l.written(), l.Topic, by)
+		if err != nil {
 			return nil, told(err)
 		}
 		x, err := m.announcement(ctx, project, uid)
+		if err == nil && !x.ChangedAt.Equal(changed) { // somebody else was quick: this is what these words were
+			x.Topic, x.Subject, x.Preview, x.Words, x.ChangedAt = l.Topic, l.Subject, l.Preview, l.Words, changed
+		}
 		return &annOut{x}, told(err)
 	}
 	huma.Register(a, api.Op("mailroom-write", http.MethodPost, "/v1/projects/{project}/mailroom/announcements", "mailroom write", api.RiskWrite, "Write an announcement",
@@ -495,7 +499,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			if err := s.checkWords(Written{Subject: x.Subject, Preview: x.Preview, Words: x.Words}, x.Topic); err != nil {
 				return nil, told(err)
 			}
-			now := m.now()
+			now := platdb.MS(m.now())
 			at := now
 			if in.Body.At != nil {
 				if at = *in.Body.At; at.Before(now.Add(-time.Minute)) || at.After(now.AddDate(1, 0, 0)) {

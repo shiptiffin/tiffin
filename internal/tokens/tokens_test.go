@@ -331,6 +331,9 @@ func TestRedact(t *testing.T) {
 	if got := Redact("Bearer " + app + ", tvk_a_0123456789abcdef"); got != "Bearer tmk_[redacted], tvk_[redacted]" {
 		t.Fatal(got)
 	}
+	if got := Redact("tak_abcdefghijklmnop_0123456789abcdef0123456789abcdef"); got != "tak_[redacted]" {
+		t.Fatal(got)
+	}
 	in := []byte(`{"a":"` + secret + `","b":"tfl_short"}`)
 	got := RedactBytes(in)
 	if len(got) != len(in) || string(got) != `{"a":"tfn_[redacted]**********************","b":"tfl_short"}` || string(in) == string(got) {

@@ -577,8 +577,9 @@ func (s *shop) checkWords(a Written, topic string) error {
 	return nil
 }
 
-func (m *Module) saveAnnouncement(ctx context.Context, project, uid string, a Written, topic, by string) (string, error) {
+func (m *Module) saveAnnouncement(ctx context.Context, project, uid string, a Written, topic, by string) (_ string, changed time.Time, _ error) {
 	now := platdb.MS(m.now())
+	changed = now
 	made := uid == ""
 	if made {
 		uid = ids.NewAt("ann", now)
@@ -588,13 +589,15 @@ func (m *Module) saveAnnouncement(ctx context.Context, project, uid string, a Wr
 			_, err := tx.Exec(ctx, `INSERT INTO mail.announcements (project_id, uid, topic, subject, preview, words, created_at, changed_at, by) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8)`, tx.Project, uid, topic, a.Subject, a.Preview, a.Words, now, by)
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE mail.announcements SET topic = $3, subject = $4, preview = $5, words = $6, changed_at = $7 WHERE project_id = $1 AND uid = $2 AND state = 'draft'`, tx.Project, uid, topic, a.Subject, a.Preview, a.Words, now)
-		if err == nil && tag.RowsAffected() == 0 {
+		// changed_at tells one draft from the next, also of two at once.
+		err := tx.QueryRow(ctx, `UPDATE mail.announcements SET topic = $3, subject = $4, preview = $5, words = $6, changed_at = greatest($7, changed_at + interval '1 millisecond') WHERE project_id = $1 AND uid = $2 AND state = 'draft' RETURNING changed_at`,
+			tx.Project, uid, topic, a.Subject, a.Preview, a.Words, now).Scan(&changed)
+		if errors.Is(err, pgx.ErrNoRows) {
 			err = &refusal{409, "Only a draft can be changed. Stop a scheduled announcement first."}
 		}
 		return err
 	})
-	return uid, err
+	return uid, changed, err
 }
 
 var errChanged = &refusal{409, "Somebody changed it since you read it. Look at it once more."}
