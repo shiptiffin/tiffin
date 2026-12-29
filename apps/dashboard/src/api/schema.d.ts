@@ -13137,6 +13137,11 @@ export interface components {
             endedAt?: string;
             /** @description day, week, month or year for a subscription */
             every?: string;
+            /**
+             * Format: int64
+             * @description 3 with every month: every 3 months
+             */
+            everyCount?: number;
             /** @description Who it is for: user:<id>, or what the site said, such as firm:12. Empty: whoever paid */
             for?: string;
             /** @description What it opens */
@@ -13169,10 +13174,10 @@ export interface components {
             /** Format: int64 */
             refunded: number;
             /**
-             * @description open: not paid yet
+             * @description open: not paid yet. clearing: a bank payment is on its way, which takes days
              * @enum {string}
              */
-            status: "open" | "paid" | "expired";
+            status: "open" | "clearing" | "paid" | "expired";
             subscription?: string;
             /** @description Stripe's word: trialing, active, past_due, canceled, ... */
             subscriptionStatus?: string;

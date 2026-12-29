@@ -8,7 +8,6 @@ import (
 	"hash/fnv"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,8 +25,8 @@ const watchPaid = 90 * 24 * time.Hour
 // Notice is what the site's notify path is told.
 type Notice struct {
 	ID       string     `json:"id" doc:"The same for every delivery of this notice: act on it once"`
-	Event    string     `json:"event" enum:"paid,changed,ended" doc:"paid: a sale. changed: something about it did (a refund, a plan, a cancellation), and it is still open. ended: what it opened is closed"`
-	Reason   string     `json:"reason,omitempty" enum:",refund,dispute,cancel,payment,plan,renewal,hand"`
+	Event    string     `json:"event" enum:"paid,changed,ended" doc:"paid: a sale. changed: something about it did (a refund, a plan, a cancellation), and it is open. ended: what it opened is closed"`
+	Reason   string     `json:"reason,omitempty" enum:",refund,dispute,cancel,payment,plan,renewal,time,hand" doc:"time: a pass ran out"`
 	Order    string     `json:"order"`
 	Version  int        `json:"version" doc:"Goes up with every notice about the order: ignore one that is lower than the last"`
 	Offer    string     `json:"offer"`
@@ -118,7 +117,7 @@ func (s *stripeSub) end() int64 {
 
 // facts is what Stripe says of an order now.
 type facts struct {
-	status   string // open, expired, paid, or "" while a slow payment clears
+	status   string // open, clearing, expired, paid
 	at       time.Time
 	total    int64
 	currency string
@@ -179,7 +178,7 @@ func (m *Module) ask(ctx context.Context, project string, o *Order) (*facts, err
 		case s.Status == "complete" && s.PaymentStatus != "unpaid":
 			f.status = "paid" // also a free trial or a code for all of it: no_payment_required
 		case s.Status == "complete":
-			f.status = ""
+			f.status = "clearing"
 			if pi != nil && (pi.Status == "requires_payment_method" || pi.Status == "canceled") {
 				f.status = "expired" // the bank payment did not clear
 			}
@@ -220,7 +219,7 @@ func (m *Module) ask(ctx context.Context, project string, o *Order) (*facts, err
 		if l := f.sub.Items.Data; len(l) > 0 && l[0].Price.ID != o.Price {
 			f.plan = m.offerOf(ctx, project, a, l[0].Price.ID)
 		}
-		if err := m.subCharges(ctx, project, c, o, f); err != nil {
+		if err := subCharges(ctx, c, f); err != nil {
 			return nil, err
 		}
 	} else if pi != nil {
@@ -269,30 +268,53 @@ func (m *Module) offerOf(ctx context.Context, project string, a hooks.StripeAcco
 	return nil
 }
 
-// subCharges adds what was given back and disputed of a subscription's
-// payments: the customer's charges but those of their one-time orders.
-func (m *Module) subCharges(ctx context.Context, project string, c *stripeapi.Client, o *Order, f *facts) error {
-	if f.customer == "" {
+// charges goes through the paid charges of a subscription, the newest first.
+// A charge doesn't say what it was for: the subscription's invoices do.
+func charges(ctx context.Context, c *stripeapi.Client, sub, customer string, since time.Time, fn func(stripeCharge) error) error {
+	if customer == "" {
 		return nil
 	}
-	once, err := m.store.find(ctx, project, `o.customer = $2 AND o.subscription = '' AND o.intent <> ''`, f.customer)
+	paid := map[string]bool{}
+	err := c.List(ctx, "/v1/invoices", url.Values{"subscription": {sub}, "expand[]": {"data.payments"}}, func(raw json.RawMessage) error {
+		var in struct {
+			Payments struct {
+				Data []struct {
+					Payment struct {
+						Intent string `json:"payment_intent"`
+					} `json:"payment"`
+				} `json:"data"`
+			} `json:"payments"`
+		}
+		err := json.Unmarshal(raw, &in)
+		for _, p := range in.Payments.Data {
+			paid[p.Payment.Intent] = true
+		}
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	return c.List(ctx, "/v1/charges", url.Values{"customer": {f.customer}, "created[gte]": {fmt.Sprint(f.at.Add(-time.Hour).Unix())}}, func(raw json.RawMessage) error {
+	return c.List(ctx, "/v1/charges", url.Values{"customer": {customer}, "created[gte]": {fmt.Sprint(since.Add(-time.Hour).Unix())}}, func(raw json.RawMessage) error {
 		var ch stripeCharge
 		if err := json.Unmarshal(raw, &ch); err != nil {
 			return err
 		}
-		if !ch.Paid || slices.ContainsFunc(once, func(x *Order) bool { return x.Intent == ch.Intent }) {
+		if !ch.Paid || ch.Intent == "" || !paid[ch.Intent] {
 			return nil
 		}
+		return fn(ch)
+	})
+}
+
+// subCharges adds what was given back and disputed of a subscription's payments.
+func subCharges(ctx context.Context, c *stripeapi.Client, f *facts) error {
+	return charges(ctx, c, f.sub.ID, f.customer, f.at, func(ch stripeCharge) error {
 		f.refunded += ch.Refunded
 		if !ch.Disputed || f.dispute == "open" {
 			return nil
 		}
 		d, err := disputeOf(ctx, c, ch.ID)
-		if d != "" && f.dispute != "lost" {
+		if d != "" && (f.dispute != "lost" || d == "open") {
 			f.dispute = d
 		}
 		return err
@@ -346,15 +368,43 @@ func (m *Module) settle(ctx context.Context, project, uid string) (*Order, error
 	if err != nil {
 		return nil, err
 	}
-	if o.Account == "" || o.session == "" && o.Intent == "" && o.Subscription == "" {
-		return o, nil
+	grace := m.grace(ctx, project)
+	if o.session == "" && o.Intent == "" && o.Subscription == "" { // Stripe knows nothing of it
+		return m.write(ctx, project, o.id, func(_ platdb.Tx, o *Order) (string, error) {
+			if o.Status == "open" && m.now().Sub(o.CreatedAt) > 10*time.Minute {
+				o.Status = "expired" // its checkout could not be made
+			}
+			return "", nil
+		}, grace)
 	}
 	f, err := m.ask(ctx, project, o)
 	if err != nil {
 		return nil, err
 	}
-	grace := m.grace(ctx, project)
-	return m.write(ctx, project, o.id, func(tx platdb.Tx, o *Order) (string, error) { return m.take(ctx, tx, o, f) }, grace)
+	stopped := m.stopLost(ctx, o, f)
+	o, err = m.write(ctx, project, o.id, func(tx platdb.Tx, o *Order) (string, error) { return m.take(ctx, tx, o, f) }, grace)
+	if err == nil {
+		err = stopped
+	}
+	return o, err
+}
+
+// stopLost cancels a subscription whose payment the bank took back for good:
+// it opens nothing any more, so it must not be charged for either.
+func (m *Module) stopLost(ctx context.Context, o *Order, f *facts) error {
+	if f.sub == nil || f.dispute != "lost" || f.sub.Status == "canceled" || f.sub.Status == "incomplete_expired" {
+		return nil
+	}
+	a, err := hooks.Account(ctx, o.Account)
+	if err != nil {
+		return err
+	}
+	var now stripeSub
+	if err := stripeapi.New(a.Key).Do(ctx, http.MethodDelete, "/v1/subscriptions/"+url.PathEscape(f.sub.ID), nil, &now); err != nil {
+		return fmt.Errorf("cancel a subscription after a lost dispute: %w", err)
+	}
+	f.sub = &now
+	return nil
 }
 
 func (m *Module) grace(ctx context.Context, project string) bool {
@@ -367,13 +417,15 @@ func (m *Module) grace(ctx context.Context, project string) bool {
 func (m *Module) write(ctx context.Context, project string, id int64, fn func(platdb.Tx, *Order) (string, error), grace bool) (*Order, error) {
 	now := m.now().UTC()
 	o, err := m.store.change(ctx, project, id, func(tx platdb.Tx, o *Order) ([]notice, error) {
-		before, was := *o, o.open(now, grace)
+		before := *o
 		reason, err := fn(tx, o)
 		if err != nil {
 			return nil, err
 		}
 		o.nextCheck, o.checks = o.checkNext(now), o.checks+1
 		is := o.open(now, grace)
+		was := before.toldOpen
+		o.toldOpen = is
 		event := ""
 		switch {
 		case before.Status != "paid" && o.Status == "paid":
@@ -382,7 +434,12 @@ func (m *Module) write(ctx context.Context, project string, id int64, fn func(pl
 			}
 		case was && !is && o.Status == "paid":
 			event = "ended"
-		case o.Status == "paid" && reason != "":
+			if reason == "" { // only time went by
+				if reason = "time"; o.Subscription != "" {
+					reason = "cancel"
+				}
+			}
+		case is && (reason != "" || !was):
 			event = "changed"
 		}
 		if event == "" || before.Status != "paid" && o.Account != "" && o.terms == "" {
@@ -429,11 +486,6 @@ func (m *Module) take(ctx context.Context, tx platdb.Tx, o *Order, f *facts) (re
 		o.Intent = f.intent
 	}
 	if o.Status != "paid" {
-		if f.status == "" {
-			o.Status = "open"
-			o.sessionEnds = nil // it was used; only the bank is still busy
-			return "", nil
-		}
 		o.Status = f.status
 		if o.Status != "paid" {
 			return "", nil
@@ -502,7 +554,7 @@ func (m *Module) take(ctx context.Context, tx platdb.Tx, o *Order, f *facts) (re
 				}
 				o.Price = it.Price.ID
 				if it.Price.Recurring != nil {
-					o.Every = it.Price.Recurring.Interval
+					o.Every, o.Count = it.Price.Recurring.Interval, it.Price.Recurring.Count
 				}
 				if p := f.plan; p != nil {
 					o.Offer, o.Name, o.Gives = p.offer, p.name, p.gives
@@ -523,13 +575,25 @@ func sameTime(a, b *time.Time) bool {
 	return a == nil && b == nil || a != nil && b != nil && a.Equal(*b)
 }
 
-// checkNext is when to ask Stripe about the order again, should no event come.
+// checkNext is when to look at the order again: at its end, or before that to
+// ask Stripe, should no event come.
 func (o *Order) checkNext(now time.Time) *time.Time {
+	next, end := o.askNext(now), o.ClosesAt
+	if o.Subscription != "" {
+		end = o.CancelsAt
+	}
+	if o.Status == "paid" && o.EndedAt == nil && end != nil && end.After(now) && (next == nil || end.Before(*next)) {
+		return end
+	}
+	return next
+}
+
+func (o *Order) askNext(now time.Time) *time.Time {
 	in := func(d time.Duration) *time.Time { t := now.Add(d); return &t }
 	switch {
 	case o.Account == "" || o.EndedAt != nil && o.Subscription == "":
 		return nil
-	case o.Status == "open" && now.Sub(o.CreatedAt) > 25*time.Hour:
+	case o.Status == "clearing", o.Status == "open" && now.Sub(o.CreatedAt) > 25*time.Hour:
 		if now.Sub(o.CreatedAt) > 30*24*time.Hour {
 			return nil
 		}

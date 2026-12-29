@@ -22,6 +22,16 @@ func (s *DB) ProjectUID(ctx context.Context, project string) (string, error) {
 	return uid, err
 }
 
+// ProjectOf is the project with a permanent id ("" none here).
+func (s *DB) ProjectOf(ctx context.Context, uid string) (string, error) {
+	var name string
+	err := s.sql.QueryRowContext(ctx, `SELECT name FROM projects WHERE uid = ?1 AND EXISTS (SELECT 1 FROM resources WHERE project = projects.name)`, uid).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
+}
+
 // RetireProject gives a deleted project's name a new id, and lists the old
 // one for its data to be deleted (GoneProjects).
 func (s *DB) RetireProject(ctx context.Context, project string) error {

@@ -269,6 +269,10 @@ func (m *Module) done(w http.ResponseWriter, r *http.Request, v visit) {
 		m.page(w, v, http.StatusOK, page{Title: "Thank you", Text: "We're still confirming your payment with the bank. We'll email you as soon as it's through, usually within a few minutes. There's no need to pay again.", Link: localPath("/"), LinkText: "Back to " + v.brand.Name})
 		return
 	}
+	if o.Status == "expired" {
+		m.page(w, v, http.StatusOK, page{Title: "The payment didn't go through", Text: "You haven't been charged. Please go back and try again, or use another way to pay.", Link: localPath(o.back), LinkText: "Back to " + v.brand.Name})
+		return
+	}
 	if o.Status != "paid" {
 		m.page(w, v, http.StatusOK, page{Title: "Thank you", Text: "Your bank is still working on the payment, which can take a few days. We'll email you as soon as it's through. There's no need to pay again.", Link: localPath(o.back), LinkText: "Back to " + v.brand.Name})
 		return

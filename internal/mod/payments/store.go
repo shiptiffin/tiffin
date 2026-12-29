@@ -33,6 +33,7 @@ type Order struct {
 	Gives    []string   `json:"gives" doc:"What it opens"`
 	Price    string     `json:"price,omitempty" doc:"Stripe's id for the price"`
 	Every    string     `json:"every,omitempty" doc:"day, week, month or year for a subscription"`
+	Count    int        `json:"everyCount,omitempty" doc:"3 with every month: every 3 months"`
 	Lasts    string     `json:"lasts,omitempty"`
 	Until    *time.Time `json:"until,omitempty" doc:"The end the site set for this sale"`
 	Quantity int64      `json:"quantity"`
@@ -53,7 +54,7 @@ type Order struct {
 	Subscription string `json:"subscription,omitempty"`
 	Customer     string `json:"customer,omitempty"`
 
-	Status    string     `json:"status" enum:"open,paid,expired" doc:"open: not paid yet"`
+	Status    string     `json:"status" enum:"open,clearing,paid,expired" doc:"open: not paid yet. clearing: a bank payment is on its way, which takes days"`
 	CreatedAt time.Time  `json:"createdAt"`
 	PaidAt    *time.Time `json:"paidAt,omitempty"`
 	Total     int64      `json:"total" doc:"What was paid at first"`
@@ -65,20 +66,21 @@ type Order struct {
 	PaidUntil *time.Time `json:"paidUntil,omitempty" doc:"The end of the subscription's period"`
 	CancelsAt *time.Time `json:"cancelsAt,omitempty" doc:"The subscription is told to end then"`
 	Version   int        `json:"version"`
+	toldOpen  bool       // it was open when it last changed
 	nextCheck *time.Time
 	checks    int
 
 	Open bool `json:"open" doc:"What it gives is open now"`
 }
 
-const orderColumns = `o.id, o.uid, o.source, o.live, o.offer, o.name, o.gives, o.price, o.every, o.lasts, o.until, o.quantity, o.amount, o.currency,
+const orderColumns = `o.id, o.uid, o.source, o.live, o.offer, o.name, o.gives, o.price, o.every, o.every_count, o.lasts, o.until, o.quantity, o.amount, o.currency,
 	o.email, o.subject, o.ref, o.host, o.back, o.terms, o.session, o.session_url, o.session_ends, o.intent, o.subscription, o.customer,
-	o.status, o.created_at, o.paid_at, o.total, o.refunded, o.dispute, o.closes_at, o.ended_at, o.sub_status, o.paid_until, o.cancels_at, o.version, o.next_check, o.checks`
+	o.status, o.created_at, o.paid_at, o.total, o.refunded, o.dispute, o.closes_at, o.ended_at, o.sub_status, o.paid_until, o.cancels_at, o.told_open, o.version, o.next_check, o.checks`
 
 func (o *Order) fields() []any {
-	return []any{&o.id, &o.ID, &o.Account, &o.Live, &o.Offer, &o.Name, &o.Gives, &o.Price, &o.Every, &o.Lasts, &o.Until, &o.Quantity, &o.Amount, &o.Currency,
+	return []any{&o.id, &o.ID, &o.Account, &o.Live, &o.Offer, &o.Name, &o.Gives, &o.Price, &o.Every, &o.Count, &o.Lasts, &o.Until, &o.Quantity, &o.Amount, &o.Currency,
 		&o.Email, &o.For, &o.Ref, &o.Host, &o.back, &o.terms, &o.session, &o.sessionURL, &o.sessionEnds, &o.Intent, &o.Subscription, &o.Customer,
-		&o.Status, &o.CreatedAt, &o.PaidAt, &o.Total, &o.Refunded, &o.Dispute, &o.ClosesAt, &o.EndedAt, &o.SubStatus, &o.PaidUntil, &o.CancelsAt, &o.Version, &o.nextCheck, &o.checks}
+		&o.Status, &o.CreatedAt, &o.PaidAt, &o.Total, &o.Refunded, &o.Dispute, &o.ClosesAt, &o.EndedAt, &o.SubStatus, &o.PaidUntil, &o.CancelsAt, &o.toldOpen, &o.Version, &o.nextCheck, &o.checks}
 }
 
 func scanOrder(row pgx.CollectableRow) (*Order, error) {
@@ -158,14 +160,18 @@ func (a asker) nobody() bool { return a.Subject == "" && a.Email == "" && a.Brow
 // bought for a user or a firm is theirs, never the payer's: an address or a
 // browser only brings orders that name nobody else.
 func (s *store) of(ctx context.Context, project string, a asker) ([]*Order, error) {
+	return s.ofStatus(ctx, project, a, "paid")
+}
+
+func (s *store) ofStatus(ctx context.Context, project string, a asker, status string) ([]*Order, error) {
 	if a.nobody() {
 		return nil, nil
 	}
-	return s.find(ctx, project, `o.status = 'paid' AND (
+	return s.find(ctx, project, `o.status = $6 AND (
 		($2 <> '' AND o.subject = $2)
 		OR (o.subject = '' AND $3 <> '' AND o.email = $3)
-		OR ($4 <> '' AND o.id IN (SELECT b.order_id FROM sales.browsers b WHERE b.project_id = $1 AND b.hash = $5)))
-		ORDER BY o.id DESC LIMIT 500`, a.Subject, a.Email, a.Browser, browserHash(a.Browser))
+		OR (o.subject = '' AND $4 <> '' AND o.id IN (SELECT b.order_id FROM sales.browsers b WHERE b.project_id = $1 AND b.hash = $5)))
+		ORDER BY o.id DESC LIMIT 500`, a.Subject, a.Email, a.Browser, browserHash(a.Browser), status)
 }
 
 // waiting is the asker's unpaid checkout with the same terms, if it can still be paid.
@@ -183,17 +189,18 @@ func (s *store) waiting(ctx context.Context, project string, a asker, terms stri
 	return l[0], nil
 }
 
-// create writes a new order, and the browser it was started in.
+// create writes a new order, and the browser it was started in when it is for
+// nobody else.
 func (s *store) create(ctx context.Context, project string, o *Order, browser string) error {
 	return s.db.In(ctx, project, func(tx platdb.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO sales.orders (project_id, uid, source, live, offer, name, gives, price, every, lasts, until, quantity, amount, currency,
+		if err := tx.QueryRow(ctx, `INSERT INTO sales.orders (project_id, uid, source, live, offer, name, gives, price, every, every_count, lasts, until, quantity, amount, currency,
 			email, subject, ref, host, back, terms, session, session_url, session_ends, intent, subscription, customer, status, created_at, paid_at, closes_at, next_check)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31) RETURNING id`,
-			tx.Project, o.ID, o.Account, o.Live, o.Offer, o.Name, o.Gives, o.Price, o.Every, o.Lasts, o.Until, o.Quantity, o.Amount, o.Currency,
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32) RETURNING id`,
+			tx.Project, o.ID, o.Account, o.Live, o.Offer, o.Name, o.Gives, o.Price, o.Every, max(o.Count, 1), o.Lasts, o.Until, o.Quantity, o.Amount, o.Currency,
 			o.Email, o.For, o.Ref, o.Host, o.back, o.terms, o.session, o.sessionURL, o.sessionEnds, o.Intent, o.Subscription, o.Customer, o.Status, o.CreatedAt, o.PaidAt, o.ClosesAt, o.nextCheck).Scan(&o.id); err != nil {
 			return err
 		}
-		if browser == "" {
+		if browser == "" || o.For != "" {
 			return nil
 		}
 		return addBrowser(ctx, tx, browser, []int64{o.id})
@@ -253,9 +260,9 @@ func (s *store) change(ctx context.Context, project string, id int64, fn func(tx
 			o.Version++
 		}
 		if _, err := tx.Exec(ctx, `UPDATE sales.orders SET email=$3, intent=$4, subscription=$5, customer=$6, status=$7, paid_at=$8, total=$9, refunded=$10, dispute=$11, closes_at=$12,
-			ended_at=$13, sub_status=$14, paid_until=$15, cancels_at=$16, version=$17, next_check=$18, checks=$19, currency=$20, every=$21, offer=$22, gives=$23, price=$24, name=$25 WHERE project_id=$1 AND id=$2`,
+			ended_at=$13, sub_status=$14, paid_until=$15, cancels_at=$16, version=$17, next_check=$18, checks=$19, currency=$20, every=$21, offer=$22, gives=$23, price=$24, name=$25, every_count=$26, told_open=$27 WHERE project_id=$1 AND id=$2`,
 			tx.Project, o.id, o.Email, o.Intent, o.Subscription, o.Customer, o.Status, o.PaidAt, o.Total, o.Refunded, o.Dispute, o.ClosesAt, o.EndedAt, o.SubStatus, o.PaidUntil,
-			o.CancelsAt, o.Version, o.nextCheck, o.checks, o.Currency, o.Every, o.Offer, o.Gives, o.Price, o.Name); err != nil {
+			o.CancelsAt, o.Version, o.nextCheck, o.checks, o.Currency, o.Every, o.Offer, o.Gives, o.Price, o.Name, max(o.Count, 1), o.toldOpen); err != nil {
 			return err
 		}
 		for _, n := range notes {
@@ -297,10 +304,13 @@ type due struct {
 	uid     string
 }
 
-// toCheck are the orders whose time to ask Stripe again has come.
+// toCheck takes the orders whose time to ask Stripe again has come. Each is
+// put off at once, so that one which can't be asked about never holds up the
+// others.
 func (s *store) toCheck(ctx context.Context, now time.Time, limit int) (out []due, err error) {
 	err = s.db.Every(ctx, func(tx platdb.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT p.name, o.uid FROM sales.orders o JOIN core.projects p ON p.id = o.project_id WHERE o.next_check <= $1 ORDER BY o.next_check LIMIT $2`, now, limit)
+		rows, err := tx.Query(ctx, `UPDATE sales.orders o SET next_check = $2 FROM core.projects p WHERE p.id = o.project_id AND (o.project_id, o.id) IN (
+			SELECT d.project_id, d.id FROM sales.orders d WHERE d.next_check <= $1 ORDER BY d.next_check LIMIT $3) RETURNING p.name, o.uid`, now, now.Add(30*time.Minute), limit)
 		if err != nil {
 			return err
 		}
@@ -308,14 +318,6 @@ func (s *store) toCheck(ctx context.Context, now time.Time, limit int) (out []du
 		return err
 	})
 	return out, err
-}
-
-// later puts off asking Stripe about an order.
-func (s *store) later(ctx context.Context, project, uid string, at time.Time) error {
-	return s.db.In(ctx, project, func(tx platdb.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE sales.orders SET next_check = $3, checks = checks + 1 WHERE project_id = $1 AND uid = $2`, tx.Project, uid, at)
-		return err
-	})
 }
 
 func (s *store) counts(ctx context.Context, project string) (paid, subs int64, err error) {

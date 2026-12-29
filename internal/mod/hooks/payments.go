@@ -231,6 +231,15 @@ func ConnectStripe(ctx context.Context, name, key string) (StripeAccount, error)
 	if had && len(old.Key) > 0 && old.KeyLive != live {
 		return StripeAccount{}, api.NewProblem(http.StatusConflict, "conflict", name+" holds a key of the other mode: pick another name")
 	}
+	if had && len(old.Key) > 0 && (acct.ID == "" || old.Account == "") {
+		// The key can't say whose it is, or the source never knew. Only the
+		// same account has the endpoint for this address.
+		if on, err := endpointEvents(ctx, c, URL(m.p, name)); err != nil || on == nil {
+			p := api.NewProblem(http.StatusConflict, "conflict", name+" has a key already, and nothing shows that this one is for the same Stripe account")
+			p.Hint = "connect another account under its own --name; for a new key of the same one, let it read the account and its webhook endpoints"
+			return StripeAccount{}, p
+		}
+	}
 	secret, endpoint := "", old.Endpoint
 	if len(old.Secret) == 0 {
 		var err error
@@ -316,28 +325,21 @@ func hostOf(u string) string {
 	return p.Hostname()
 }
 
-// EndpointGaps are the sale events the account's endpoint is not sent, read
-// from Stripe (nil when the key may not look).
-func EndpointGaps(ctx context.Context, a StripeAccount) []string {
+// EndpointProblem is what is wrong with the account's webhook endpoint in
+// Stripe ("": nothing, or the key may not look).
+func EndpointProblem(ctx context.Context, a StripeAccount) string {
 	if mod.p == nil {
-		return nil
+		return ""
 	}
-	at, found := URL(mod.p, a.Source), false
-	var on []string
+	at := URL(mod.p, a.Source)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := stripeapi.New(a.Key).List(ctx, "/v1/webhook_endpoints", nil, func(raw json.RawMessage) error {
-		var e struct {
-			URL    string   `json:"url"`
-			Status string   `json:"status"`
-			Events []string `json:"enabled_events"`
-		}
-		if json.Unmarshal(raw, &e) == nil && e.URL == at && e.Status == "enabled" {
-			found, on = true, append(on, e.Events...)
-		}
-		return nil
-	}); err != nil || !found || slices.Contains(on, "*") {
-		return nil
+	on, err := endpointEvents(ctx, stripeapi.New(a.Key), at)
+	switch {
+	case err != nil || slices.Contains(on, "*"):
+		return ""
+	case on == nil:
+		return "Stripe has no working webhook endpoint for " + at + ", so refunds, renewals and cancellations are noticed up to a day late: turn it on in Stripe, or make it there"
 	}
 	var gaps []string
 	for _, e := range SaleEvents {
@@ -345,7 +347,27 @@ func EndpointGaps(ctx context.Context, a StripeAccount) []string {
 			gaps = append(gaps, e)
 		}
 	}
-	return gaps
+	if gaps == nil {
+		return ""
+	}
+	return "Stripe does not send " + strings.Join(gaps, ", ") + " to " + at + ": add them to that webhook endpoint in Stripe"
+}
+
+// endpointEvents are the events that the working endpoints for an address are
+// sent (nil: there is none).
+func endpointEvents(ctx context.Context, c *stripeapi.Client, at string) (on []string, err error) {
+	err = c.List(ctx, "/v1/webhook_endpoints", nil, func(raw json.RawMessage) error {
+		var e struct {
+			URL    string   `json:"url"`
+			Status string   `json:"status"`
+			Events []string `json:"enabled_events"`
+		}
+		if json.Unmarshal(raw, &e) == nil && e.URL == at && e.Status == "enabled" {
+			on = append(on, e.Events...)
+		}
+		return nil
+	})
+	return on, err
 }
 
 // UseForSales makes a shared Stripe source that has its key and secret the

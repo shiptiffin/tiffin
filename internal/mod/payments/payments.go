@@ -164,7 +164,13 @@ func (m *Module) Reconcile(ctx context.Context, p *platform.Platform, project, a
 		return nil
 	}
 	if spec == nil {
-		return p.DB.KVDelete(ctx, kvNS, catalogKey(project))
+		all, err := p.DB.KVList(ctx, kvNS)
+		for k := range all {
+			if err == nil && strings.HasPrefix(k, catalogKey(project, "")) {
+				err = p.DB.KVDelete(ctx, kvNS, k)
+			}
+		}
+		return err
 	}
 	var s manifest.Payments
 	if err := json.Unmarshal(spec, &s); err != nil {

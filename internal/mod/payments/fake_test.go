@@ -29,6 +29,7 @@ type fakeStripe struct {
 	form map[string]url.Values
 	down bool
 	deny string // a path prefix the key may not write
+	mute bool   // the key may not read its account
 }
 
 func newFakeStripe(t *testing.T, at func() time.Time) *fakeStripe {
@@ -121,6 +122,8 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(o)
 	}
 	switch {
+	case path == "account" && f.mute:
+		fail(w, 403, "", "The provided key does not have the required permissions")
 	case path == "account":
 		send(obj{"id": "acct_" + of[len(of)-3:]})
 	case path == "events":
@@ -191,6 +194,8 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case path == "charges":
 		send(f.list(of, "ch", func(o obj) bool { return o["customer"] == q.Get("customer") }))
+	case path == "invoices":
+		send(f.list(of, "in", func(o obj) bool { return o["subscription"] == q.Get("subscription") }))
 	case path == "disputes":
 		send(f.list(of, "dp", func(o obj) bool { return o["charge"] == q.Get("charge") }))
 	case path == "refunds":
@@ -264,10 +269,16 @@ func (f *fakeStripe) pay(session, email, how string) obj {
 		sub := f.put(of, "sub", obj{"status": status, "customer": s["customer"], "cancel_at": nil, "cancel_at_period_end": false, "metadata": meta(q, "subscription_data[metadata]"),
 			"items": obj{"data": []any{obj{"current_period_end": f.at().AddDate(0, 1, 0).Unix(), "quantity": num(q.Get("line_items[0][quantity]")), "price": p}}}})
 		s["subscription"] = sub["id"]
+		f.invoice(of, sub["id"], pi["id"])
 	} else {
 		s["payment_intent"] = pi["id"]
 	}
 	return s
+}
+
+// invoice says that a payment was for a subscription.
+func (f *fakeStripe) invoice(of string, sub, intent any) {
+	f.put(of, "in", obj{"subscription": sub, "payments": obj{"data": []any{obj{"payment": obj{"payment_intent": intent}}}}})
 }
 
 func (f *fakeStripe) set(id string, kv ...any) obj {

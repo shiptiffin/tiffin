@@ -64,8 +64,11 @@ export interface Checkout {
     /** Send the buyer here. */
     url: string;
     order?: string;
-    /** "have": they have it already. "manage": they subscribe already, and `url` changes that. */
-    state: "checkout" | "have" | "manage";
+    /**
+     * "have": they have it already. "manage": they subscribe already, and `url` changes that.
+     * "clearing": they paid by bank, which takes days, and `url` tells them so.
+     */
+    state: "checkout" | "have" | "manage" | "clearing";
 }
 /** The box could not say. Show "please try again", never "please pay". */
 export declare class PaymentsUnavailable extends Error {
@@ -96,7 +99,7 @@ export interface Sale {
     id: string;
     /** paid: a sale. changed: something about it did, and it is still open. ended: what it opened is closed. */
     event: "paid" | "changed" | "ended";
-    reason?: "refund" | "dispute" | "cancel" | "payment" | "plan" | "renewal" | "hand";
+    reason?: "refund" | "dispute" | "cancel" | "payment" | "plan" | "renewal" | "time" | "hand";
     order: string;
     /** Goes up with every notice about an order: ignore one lower than the last you saw. */
     version: number;

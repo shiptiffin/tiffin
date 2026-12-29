@@ -56,11 +56,13 @@ type catalogState struct {
 	Portal made            `json:"portal"`
 }
 
-func catalogKey(project string) string { return "catalog/" + project }
+// catalogKey: each account a project sold through has its own, as members of
+// the one before still need their page.
+func catalogKey(project, source string) string { return "catalog/" + project + "/" + source }
 
 func (m *Module) catalogState(ctx context.Context, project string, a hooks.StripeAccount) (catalogState, error) {
 	st := catalogState{}
-	b, ok, err := m.p.DB.KVGet(ctx, kvNS, catalogKey(project))
+	b, ok, err := m.p.DB.KVGet(ctx, kvNS, catalogKey(project, a.Source))
 	if err != nil {
 		return st, err
 	}
@@ -78,7 +80,7 @@ func (m *Module) saveCatalog(ctx context.Context, project string, st catalogStat
 	if err != nil {
 		return err
 	}
-	return m.p.DB.KVPut(ctx, kvNS, catalogKey(project), b)
+	return m.p.DB.KVPut(ctx, kvNS, catalogKey(project, st.Source), b)
 }
 
 func hashOf(parts ...any) string {

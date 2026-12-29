@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -52,7 +51,7 @@ type buyer struct {
 type sale struct {
 	URL   string // where to send the buyer
 	Order *Order // nil when nothing new is sold
-	State string // checkout, have (they have it already), manage (they subscribe already)
+	State string // checkout, have (they have it already), manage (they subscribe already), clearing (they paid, the bank is busy)
 }
 
 func refuse(format string, a ...any) error {
@@ -112,7 +111,7 @@ func (m *Module) sell(ctx context.Context, project string, s *manifest.Payments,
 		return &sale{URL: w.sessionURL, Order: w, State: "checkout"}, nil
 	}
 	total := it.Amount * t.Quantity
-	order := &Order{ID: ids.NewAt("order", now), Account: a.Source, Live: a.Live, Offer: key, Name: it.Name, Gives: it.Gives, Price: it.Price, Every: it.Every, Lasts: o.Lasts,
+	order := &Order{ID: ids.NewAt("order", now), Account: a.Source, Live: a.Live, Offer: key, Name: it.Name, Gives: it.Gives, Price: it.Price, Every: it.Every, Count: it.Count, Lasts: o.Lasts,
 		Until: t.Until, Quantity: t.Quantity, Amount: &total, Currency: it.Currency, For: b.Subject, Ref: t.Ref, Host: b.Host, back: b.Back, terms: terms, Status: "open", CreatedAt: now}
 	order.nextCheck = order.checkNext(now)
 	if err := m.store.create(ctx, project, order, b.Browser); err != nil {
@@ -175,6 +174,9 @@ func (m *Module) haveAlready(ctx context.Context, project string, s *manifest.Pa
 				continue
 			}
 			if o.Subscription != "" {
+				if o.Account != a.Source {
+					items = nil // the plans are in another account than theirs
+				}
 				u, err := m.portalFor(ctx, project, s, items, o, b.Host, b.Back)
 				if err != nil {
 					return nil, err
@@ -189,6 +191,15 @@ func (m *Module) haveAlready(ctx context.Context, project string, s *manifest.Pa
 	}
 	if forever == len(it.Gives) {
 		return &sale{URL: "https://" + b.Host + b.Back, State: "have"}, nil
+	}
+	busy, err := m.store.ofStatus(ctx, project, b.asker, "clearing")
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range busy {
+		if o.Live == a.Live && slices.ContainsFunc(it.Gives, func(g string) bool { return slices.Contains(o.Gives, g) }) {
+			return &sale{URL: "https://" + b.Host + basePath + "/done?" + url.Values{"order": {o.ID}, "session_id": {o.session}}.Encode(), State: "clearing"}, nil
+		}
 	}
 	return nil, nil
 }
@@ -256,11 +267,14 @@ func (m *Module) sessionForm(ctx context.Context, project, uid string, s *manife
 		case t.TrialEnd != nil:
 			f.Set("subscription_data[trial_end]", strconv.FormatInt(t.TrialEnd.Unix(), 10))
 		case it.Offer.Trial != "" && t.TrialEnd == nil:
-			had, err := m.store.find(ctx, project, `o.status = 'paid' AND o.subscription <> '' AND o.live = $2 AND o.gives && $3 AND $4 <> '' AND o.subject = $4 LIMIT 1`, o.Live, o.Gives, b.Subject)
+			mine, err := m.store.of(ctx, project, b.asker)
 			if err != nil {
 				return nil, err
 			}
-			if span, err := manifest.ParseSpan(it.Offer.Trial); err == nil && len(had) == 0 { // one trial each
+			had := slices.ContainsFunc(mine, func(x *Order) bool {
+				return x.Subscription != "" && x.Live == o.Live && slices.ContainsFunc(o.Gives, func(g string) bool { return slices.Contains(x.Gives, g) })
+			})
+			if span, err := manifest.ParseSpan(it.Offer.Trial); err == nil && !had { // one trial each
 				f.Set("subscription_data[trial_period_days]", strconv.Itoa(span.Days()))
 			}
 		}
@@ -387,7 +401,7 @@ func (m *Module) refund(ctx context.Context, project string, o *Order, amount *i
 	}
 	c, intent := stripeapi.New(a.Key), o.Intent
 	if o.Subscription != "" {
-		if intent, err = m.latestCharge(ctx, project, c, o); err != nil {
+		if intent, err = latestCharge(ctx, c, o); err != nil {
 			return nil, err
 		}
 	}
@@ -412,18 +426,9 @@ func (m *Module) refund(ctx context.Context, project string, o *Order, amount *i
 }
 
 // latestCharge is the payment of a subscription's newest charge.
-func (m *Module) latestCharge(ctx context.Context, project string, c *stripeapi.Client, o *Order) (string, error) {
-	once, err := m.store.find(ctx, project, `o.customer = $2 AND o.subscription = '' AND o.intent <> ''`, o.Customer)
-	if err != nil {
-		return "", err
-	}
-	intent := ""
-	err = c.List(ctx, "/v1/charges", url.Values{"customer": {o.Customer}}, func(raw json.RawMessage) error {
-		var ch stripeCharge
-		if err := json.Unmarshal(raw, &ch); err != nil {
-			return err
-		}
-		if !ch.Paid || ch.Refunded >= ch.Amount || slices.ContainsFunc(once, func(x *Order) bool { return x.Intent == ch.Intent }) {
+func latestCharge(ctx context.Context, c *stripeapi.Client, o *Order) (intent string, err error) {
+	err = charges(ctx, c, o.Subscription, o.Customer, *o.PaidAt, func(ch stripeCharge) error {
+		if ch.Refunded >= ch.Amount {
 			return nil
 		}
 		intent = ch.Intent

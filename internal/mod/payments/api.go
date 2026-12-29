@@ -77,8 +77,8 @@ func (m *Module) problems(ctx context.Context, project string, s *manifest.Payme
 	if err != nil {
 		return a, append(out, noAccount(err, s.Account, s.Test).Error())
 	}
-	if gaps := hooks.EndpointGaps(ctx, a); len(gaps) > 0 {
-		out = append(out, "Stripe does not send "+strings.Join(gaps, ", ")+" to "+hooks.URL(m.p, a.Source)+": add them to that webhook endpoint in Stripe")
+	if p := hooks.EndpointProblem(ctx, a); p != "" {
+		out = append(out, p)
 	}
 	if leaves, err := email.Leaves(ctx, m.p, project); err == nil && !leaves {
 		out = append(out, "the project's email does not leave the box yet, so buyers get no link: tiffin email sending-domain set")
@@ -444,7 +444,11 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				Since *time.Time `json:"since,omitempty" doc:"From when"`
 				Order string     `json:"order,omitempty" doc:"One order's only"`
 			}
-		}) (*struct{ Body struct{ Notices int64 `json:"notices"` } }, error) {
+		}) (*struct {
+			Body struct {
+				Notices int64 `json:"notices"`
+			}
+		}, error) {
 			s, err := must(ctx, tokens.ScopeApplyReversible, in.Project)
 			if err != nil {
 				return nil, err
@@ -459,7 +463,11 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			if in.Body.Since != nil {
 				since = *in.Body.Since
 			}
-			out := &struct{ Body struct{ Notices int64 `json:"notices"` } }{}
+			out := &struct {
+				Body struct {
+					Notices int64 `json:"notices"`
+				}
+			}{}
 			if out.Body.Notices, err = m.store.again(ctx, in.Project, since, in.Body.Order, m.now()); err != nil {
 				return nil, err
 			}

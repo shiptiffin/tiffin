@@ -14,6 +14,7 @@ CREATE TABLE sales.orders (
 	gives          text[] NOT NULL,
 	price          text NOT NULL DEFAULT '',  -- Stripe's id for it
 	every          text NOT NULL DEFAULT '',  -- '' once, else day, week, month, year
+	every_count    integer NOT NULL DEFAULT 1, -- every so many of them
 	lasts          text NOT NULL DEFAULT '',
 	until          timestamptz,               -- the end the app set for this sale
 	quantity       bigint NOT NULL DEFAULT 1 CHECK (quantity > 0),
@@ -34,7 +35,7 @@ CREATE TABLE sales.orders (
 	subscription   text NOT NULL DEFAULT '',
 	customer       text NOT NULL DEFAULT '',
 	-- How it stands.
-	status         text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paid', 'expired')),
+	status         text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'clearing', 'paid', 'expired')), -- clearing: the bank is still busy
 	created_at     timestamptz NOT NULL DEFAULT now(),
 	paid_at        timestamptz,
 	total          bigint NOT NULL DEFAULT 0, -- what was paid at first
@@ -45,6 +46,7 @@ CREATE TABLE sales.orders (
 	sub_status     text NOT NULL DEFAULT '',  -- the subscription's: trialing, active, past_due, canceled, ...
 	paid_until     timestamptz,               -- the end of its period
 	cancels_at     timestamptz,               -- told to end then
+	told_open      boolean NOT NULL DEFAULT false, -- what it gives was open when it last changed, and so what the app was told
 	version        integer NOT NULL DEFAULT 0, -- goes up with every notice
 	next_check     timestamptz,               -- when to ask Stripe again; NULL: never
 	checks         integer NOT NULL DEFAULT 0,

@@ -94,9 +94,6 @@ func (m *Module) checkAll(ctx context.Context) {
 		if errors.Is(err, state.ErrNoProject) {
 			continue
 		}
-		if err := m.store.later(ctx, d.project, d.uid, m.now().Add(30*time.Minute)); err != nil {
-			return
-		}
 		m.failed(ctx, d.project, "settle", "A sale could not be checked with Stripe", err)
 	}
 }
@@ -237,7 +234,11 @@ func paidText(o *Order) string {
 	}
 	t := ", " + money(o.Total, o.Currency)
 	if o.Every != "" {
-		t += " (renews every " + o.Every + ")"
+		every := o.Every
+		if o.Count > 1 {
+			every = strconv.Itoa(o.Count) + " " + o.Every + "s"
+		}
+		t += " (renews every " + every + ")"
 	}
 	return t
 }

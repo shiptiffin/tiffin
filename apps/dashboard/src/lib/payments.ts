@@ -8,6 +8,7 @@ const day = (iso: string) => dated.format(new Date(iso));
 /** An order's state as one word and how it should look. */
 export function orderState(o: PaymentsOrder): { word: string; tone: "ok" | "warn" | "bad" | "quiet" } {
   if (o.status === "open") return { word: "Not paid", tone: "quiet" };
+  if (o.status === "clearing") return { word: "Bank is paying", tone: "warn" };
   if (o.status === "expired") return { word: "Never paid", tone: "quiet" };
   if (o.dispute === "open") return { word: "Disputed", tone: "bad" };
   if (o.dispute === "lost") return { word: "Dispute lost", tone: "bad" };
@@ -31,7 +32,7 @@ export function orderSpan(o: PaymentsOrder): string {
 /** What was paid: "$29.00", "$29.00, $5.00 back", "Given". */
 export function orderMoney(o: PaymentsOrder): string {
   if (!o.account) return "Given";
-  if (o.status !== "paid") return o.amount && o.currency ? money(o.amount * o.quantity, o.currency, "exact") : "";
+  if (o.status !== "paid") return o.amount && o.currency ? money(o.amount, o.currency, "exact") : "";
   const paid = money(o.total, o.currency ?? "usd", "exact");
   return o.refunded > 0 && o.refunded < o.total ? `${paid}, ${money(o.refunded, o.currency ?? "usd", "exact")} back` : paid;
 }

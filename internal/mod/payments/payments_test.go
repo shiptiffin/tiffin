@@ -630,6 +630,9 @@ func TestMembership(t *testing.T) {
 	l := f.orders()
 	last := l[len(l)-1]
 	ch := f.st.add("rk_live_aaa", "ch", obj{"paid": true, "amount": int64(1900), "amount_refunded": int64(0), "disputed": true, "customer": last.Customer, "payment_intent": "pi_renewal"})
+	f.st.mu.Lock()
+	f.st.invoice("rk_live_aaa", last.Subscription, "pi_renewal")
+	f.st.mu.Unlock()
 	dp := f.st.add("rk_live_aaa", "dp", obj{"charge": ch, "payment_intent": "pi_renewal", "status": "needs_response"})
 	uid := must(f.p.DB.ProjectUID(context.Background(), "shop"))
 	f.st.add("rk_live_aaa", "pi", obj{"id": "pi_renewal", "metadata": obj{"app": hooks.Tag(uid)}})

@@ -183,14 +183,28 @@ func (m *Module) route(ctx context.Context, rec *record) (claim, error) {
 		}
 	}
 	if strings.HasPrefix(rec.RouteKey, SaleTag) {
-		// A sale names its project by its permanent id: one that no project
-		// here has was made by another box on the same Stripe account.
+		// A sale names its project by its permanent id. The project may sell
+		// through another account by now; what it sold here stays its own.
+		project, err := m.p.DB.ProjectOf(ctx, strings.TrimPrefix(rec.RouteKey, SaleTag))
+		if err != nil {
+			return claim{}, err
+		}
+		if project != "" {
+			cl := claim{Project: project, Hook: paymentsHook}
+			rec.Project, rec.Hook, rec.Status = project, paymentsHook, statusFor(cl)
+			return cl, nil
+		}
+		// No project here has it: another box on the same Stripe account does.
 		rec.Status, rec.RouteVia, rec.Error = StatusUnrouted, viaElsewhere, "a sale of another box on this Stripe account"
 		return claim{}, nil
 	}
 	if SoldTo != nil && src.Verify == manifest.VerifyStripe {
 		// News of a sale brought in from before: its tag is the old one's.
-		if project, err := SoldTo(ctx, src.Name, rec.Body); err == nil && project != "" {
+		project, err := SoldTo(ctx, src.Name, rec.Body)
+		if err != nil {
+			return claim{}, err // tried again: the database may be starting
+		}
+		if project != "" {
 			cl := claim{Project: project, Hook: paymentsHook}
 			rec.Project, rec.Hook, rec.RouteVia, rec.Status = project, paymentsHook, "order", statusFor(cl)
 			return cl, nil

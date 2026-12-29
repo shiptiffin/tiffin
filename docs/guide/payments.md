@@ -104,7 +104,8 @@ between the plans that give the same thing, or cancel. Somebody who subscribes a
 presses another plan's button lands there too, so nobody pays twice.
 
 It stays open to the end of what was paid. When a card fails, it stays open while Stripe
-tries again (`grace: false` closes it at once). A trial is given once per buyer.
+tries again (`grace: false` closes it at once). A trial is given once to an account, a verified
+address or a browser.
 
 ## Options
 
@@ -176,7 +177,7 @@ export async function POST(request: Request) {
 }
 ```
 
-`event` is `paid`, `changed` or `ended`, with a `reason`. A notice can arrive twice, so act on
+`event` is `paid`, `changed` (and it is open) or `ended`, with a `reason`. A notice can arrive twice, so act on
 each `id` once, and ignore a `version` lower than the last one you saw for that order. After
 restoring your database to an earlier day, `tiffin payments resend shop --since ...` sends
 the notices again with the ids they had.
@@ -195,7 +196,8 @@ tiffin payments give shop --offer pack --email ann@example.com
 ```
 
 Refunding or cancelling in Stripe works as well: the box follows. A full refund or a lost
-dispute closes what was bought, and part of a refund leaves it open.
+dispute closes what was bought, and part of a refund leaves it open. A subscription whose
+dispute is lost is cancelled too, so nobody pays for what they can't open.
 
 ## Test it
 
@@ -255,7 +257,6 @@ then says where to refund in Stripe.
 
 - **Receipts and invoices.** Turn on Stripe's own emails for them.
 - **Tax.** Set up Stripe Tax, then pass `tax: true` to `checkout`.
-- **Seats that change midway.** Sell a `quantity`; members change it on the manage page.
 - **Card details** never touch the box.
 
 Where buyers came from and what they brought in is in [analytics](analytics.md#revenue-with-stripe).
