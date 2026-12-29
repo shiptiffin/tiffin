@@ -546,6 +546,10 @@ func TestCancelRunLockOrder(t *testing.T) {
 		c.wait(WaitRequest{Name: "go", Kind: stepEvent, Event: "idle-go"})
 		return nil, nil
 	}
+	sdk.defs["idle2"] = func(c *wctx) (any, error) {
+		c.wait(WaitRequest{Name: "go", Kind: stepEvent, Event: "idle2-go"})
+		return nil, nil
+	}
 	// race takes first, starts CancelRun, waits until CancelRun is blocked
 	// on a lock, then runs second in the same transaction.
 	race := func(t *testing.T, runID, first string, second func(pgx.Tx) error) {
@@ -619,6 +623,79 @@ func TestCancelRunLockOrder(t *testing.T) {
 			}
 			return err
 		})
+	})
+
+	// A turn that joins the run while CancelRun waits for a step is locked
+	// before the run too: here it is held as a finishing turn holds it.
+	t.Run("turn joining", func(t *testing.T) {
+		run, _, err := e.StartRun(ctx, proj, StartRequest{Workflow: "idle2", URL: app.URL + "/wf", By: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitRun(t, e.Engine, run.ID, runWaiting, 10*time.Second)
+		begin := func() (pgx.Tx, uint32) {
+			tx, err := e.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return tx, tx.Conn().PgConn().PID()
+		}
+		blocks := func(pid uint32) func() bool {
+			return func() bool {
+				var n int
+				_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY (pg_blocking_pids(pid))`, pid).Scan(&n)
+				return n > 0
+			}
+		}
+		step, stepPID := begin()
+		defer step.Rollback(ctx)
+		if _, err := step.Exec(ctx, `SELECT 1 FROM wf_steps WHERE run_id = $1 AND state = 'waiting' FOR UPDATE`, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := e.CancelRun(ctx, proj, run.ID, "test")
+			done <- err
+		}()
+		eventually(t, 5*time.Second, "CancelRun to wait for the step", blocks(stepPID))
+		add, _ := begin()
+		defer add.Rollback(ctx)
+		id, err := e.insertJob(ctx, add, newJob{project: proj, queue: queueWorkflows, kind: kindWorkflow, runID: run.ID, url: app.URL + "/wf",
+			priority: prioNormal, maxAttempts: 3, leaseS: 60, runAt: e.now().Add(time.Hour), by: "workflow"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := add.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		turn, turnPID := begin()
+		defer turn.Rollback(ctx)
+		if _, err := turn.Exec(ctx, `SELECT 1 FROM tq_jobs WHERE id = $1 FOR UPDATE`, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := step.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, 5*time.Second, "CancelRun to wait for the new turn", blocks(turnPID))
+		if _, err := e.loadRun(ctx, turn, proj, run.ID, true); err != nil {
+			t.Fatalf("the new turn: %v", err)
+		}
+		if err := turn.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("CancelRun: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("CancelRun hung")
+		}
+		waitRun(t, e.Engine, run.ID, runCancelled, 5*time.Second)
+		var state string
+		if err := e.pool.QueryRow(ctx, `SELECT state FROM tq_jobs WHERE id = $1`, id).Scan(&state); err != nil || state != stateCancelled {
+			t.Errorf("the new turn is %q (%v)", state, err)
+		}
 	})
 }
 

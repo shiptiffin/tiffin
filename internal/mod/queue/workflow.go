@@ -991,30 +991,66 @@ func (e *Engine) Decide(ctx context.Context, project, id string, approve bool, c
 	return nil, notFound(id)
 }
 
-// CancelRun stops a run: waits are cancelled and no further turn runs.
-func (e *Engine) CancelRun(ctx context.Context, project, id, by string) (*Run, error) {
+// lockToCancel locks what cancelling a run changes, in the order everyone else
+// does: the run's jobs (a finishing turn holds its job, then locks the run),
+// then its waiting steps (an event or approval holds the step, then locks the
+// run), then the run. Taking the run first deadlocks with either.
+//
+// While it waited for a step, an event may have resumed the run with a new
+// job. That job would be locked after the run, so it reports false with
+// nothing locked, and the caller starts over. Once the run is locked no job
+// can join it: whoever adds one writes to the run's timeline first.
+func (e *Engine) lockToCancel(ctx context.Context, project, id string) (_ pgx.Tx, _ *runRow, ok bool, err error) {
 	tx, err := e.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		if !ok {
+			tx.Rollback(ctx)
+		}
+	}()
 	if _, err := e.loadRun(ctx, tx, project, id, false); err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
-	// Lock in the order everyone else does: the run's jobs (a finishing turn
-	// holds its job, then locks the run), then its waiting steps (an event or
-	// approval holds the step, then locks the run), then the run. Taking the
-	// run first deadlocks with either.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM tq_jobs WHERE run_id = $1 AND state IN ('scheduled', 'queued', 'retrying', 'running') ORDER BY id FOR UPDATE`, id); err != nil {
-		return nil, err
+	rows, err := tx.Query(ctx, `SELECT id FROM tq_jobs WHERE run_id = $1 AND state IN ('scheduled', 'queued', 'retrying', 'running') ORDER BY id FOR UPDATE`, id)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	locked, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, nil, false, err
 	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM wf_steps WHERE run_id = $1 AND state = 'waiting' ORDER BY seq FOR UPDATE`, id); err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
 	run, err := e.loadRun(ctx, tx, project, id, true)
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
+	var joined bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tq_jobs WHERE run_id = $1 AND state IN ('scheduled', 'queued', 'retrying', 'running') AND id <> ALL ($2))`,
+		id, locked).Scan(&joined); err != nil {
+		return nil, nil, false, err
+	}
+	return tx, run, !joined, nil
+}
+
+// CancelRun stops a run: waits are cancelled and no further turn runs.
+func (e *Engine) CancelRun(ctx context.Context, project, id, by string) (*Run, error) {
+	var tx pgx.Tx
+	var run *runRow
+	for {
+		var ok bool
+		var err error
+		if tx, run, ok, err = e.lockToCancel(ctx, project, id); err != nil {
+			return nil, err
+		}
+		if ok {
+			break
+		}
+	}
+	defer tx.Rollback(ctx)
 	if finalRun(run.State) {
 		return nil, conflict("run "+id+" is already "+run.State, "")
 	}
