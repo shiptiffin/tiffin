@@ -79,6 +79,7 @@ type Module struct {
 
 	// Replaced in tests.
 	who  func(ctx context.Context, project string, h http.Header, host string) (user, error)
+	addr func(ctx context.Context, project, id string) (string, error) // an account's verified address
 	mail func(ctx context.Context, project string, msg email.Message) error
 	tell func(ctx context.Context, project, app, path string, body json.RawMessage) error
 }
@@ -97,7 +98,7 @@ func (m *Module) setup(p *platform.Platform, st *store) {
 	m.p, m.store, m.now = p, st, time.Now
 	m.sites = &edgelog.Sites{DB: p.DB, Domain: p.AppsDomain()}
 	m.kick = make(chan struct{}, 1)
-	m.who = m.signedIn
+	m.who, m.addr = m.signedIn, m.verifiedAddr
 	m.mail = func(ctx context.Context, project string, msg email.Message) error {
 		_, err := email.Send(ctx, p, project, msg)
 		return err
@@ -333,6 +334,20 @@ func (m *Module) projectOf(r *http.Request) (string, bool) {
 // ---- who is asking ----
 
 var engineURL = "http://" + auth.EngineAddr
+
+// verifiedAddr is the address of one of the project's accounts, if it is verified.
+func (m *Module) verifiedAddr(ctx context.Context, project, id string) (string, error) {
+	_, res, err := m.p.DB.Load(ctx, project)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := res[change.KindService+"/auth"]; !ok {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return auth.VerifiedEmail(ctx, project, id)
+}
 
 // signedIn asks the project's sign-in who a request's cookies belong to.
 func (m *Module) signedIn(ctx context.Context, project string, h http.Header, host string) (user, error) {

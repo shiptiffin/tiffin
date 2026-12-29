@@ -47,3 +47,25 @@ func UserExists(ctx context.Context, project, id string) (bool, error) {
 	}
 	return false, err
 }
+
+// VerifiedEmail returns the address of project's user id, lowercased, or ""
+// when there is no such user or the address isn't verified. Payments finds
+// what somebody bought before they signed up with it.
+func VerifiedEmail(ctx context.Context, project, id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || len(id) > 200 {
+		return "", nil
+	}
+	var d UserDetail
+	err := defaultEngine.do(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/users/"+url.PathEscape(id), nil, nil, &d)
+	var ee *EngineError
+	switch {
+	case errors.As(err, &ee) && ee.Status == http.StatusNotFound:
+		return "", nil
+	case err != nil:
+		return "", err
+	case !d.User.EmailVerified:
+		return "", nil
+	}
+	return strings.ToLower(strings.TrimSpace(d.User.Email)), nil
+}

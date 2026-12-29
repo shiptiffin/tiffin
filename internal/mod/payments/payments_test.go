@@ -113,6 +113,14 @@ func setup(t *testing.T) *fixture {
 		}
 		return user{}, nil
 	}
+	f.m.addr = func(_ context.Context, _, id string) (string, error) {
+		for _, u := range f.users {
+			if u.ID == id && u.Verified {
+				return u.Email, nil
+			}
+		}
+		return "", nil
+	}
 	f.m.mail = func(_ context.Context, _ string, msg email.Message) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -399,6 +407,8 @@ func TestGuest(t *testing.T) {
 	f.eq("unverified", third.has(), "")
 	third.cookies["session"] = "a"
 	f.eq("verified", third.has(), "pack")
+	f.eq("asked by the site, unverified", f.open(obj{"for": "user:u2"}), "")
+	f.eq("asked by the site, verified", f.open(obj{"for": "user:u1"}), "pack")
 	// Bought again while open: the days add up.
 	s, _ = b.buy("pack")
 	f.st.pay(s, "ann@example.com", "")

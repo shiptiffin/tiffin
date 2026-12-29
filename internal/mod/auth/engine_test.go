@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/change"
 	"github.com/shiptiffin/tiffin/internal/tokens"
@@ -285,6 +287,23 @@ func TestEngineContract(t *testing.T) {
 	var detail UserDetail
 	if st := call("GET", "/v1/projects/shop/auth/users/"+id, nil, &detail); st != 200 || len(detail.Memberships) != 1 || detail.Memberships[0].Role != "owner" || detail.Accounts[0].ProviderID != "credential" {
 		t.Fatalf("detail: %d %+v", st, detail)
+	}
+	// Her address counts only once it is confirmed.
+	conn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	for _, want := range []string{"", "ada@example.com"} {
+		if tag, err := conn.Exec(ctx, `UPDATE tiffin_auth."user" SET "emailVerified" = $1 WHERE id = $2`, want != "", id); err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("confirm: %v %v", tag, err)
+		}
+		if got, err := VerifiedEmail(ctx, "shop", id); err != nil || got != want {
+			t.Fatalf("verified address: %q, want %q (%v)", got, want, err)
+		}
+	}
+	if got, err := VerifiedEmail(ctx, "shop", "nope"); err != nil || got != "" {
+		t.Fatalf("nobody's address: %q %v", got, err)
 	}
 	var orgs OrgList
 	if st := call("GET", "/v1/projects/shop/auth/orgs", nil, &orgs); st != 200 || len(orgs.Items) != 1 || orgs.Items[0].Name != "Personal" {

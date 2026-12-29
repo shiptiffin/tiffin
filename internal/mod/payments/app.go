@@ -147,7 +147,16 @@ func (m *Module) whoIs(ctx context.Context, project string, in appRequest) (aske
 		if len(in.For) > 200 || !strings.Contains(in.For, ":") {
 			return asker{}, user{}, refuse("for must be a kind and an id, such as { firm: 12 }")
 		}
-		return asker{Subject: in.For}, user{}, nil
+		a, u := asker{Subject: in.For}, user{}
+		// An account has what it bought before signing up too, as when its owner is here.
+		if id, ok := strings.CutPrefix(in.For, "user:"); ok {
+			mail, err := m.addr(ctx, project, id)
+			if err != nil {
+				return asker{}, user{}, err
+			}
+			a.Email, u = mail, user{ID: id, Email: mail, Verified: mail != ""}
+		}
+		return a, u, nil
 	}
 	h := http.Header{}
 	if in.Cookie != "" {
