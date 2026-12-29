@@ -63,6 +63,8 @@ export interface CheckoutOptions {
   back?: string;
   /** Fills in the email address. */
   email?: string;
+  /** They ticked that you may write if they don't finish (mailroom's `abandons` emails). */
+  remind?: boolean;
   /** For an offer priced "any": "12.50 USD", or "9 USD / month". */
   amount?: string;
   /** For an offer priced "any": what buyers see. */

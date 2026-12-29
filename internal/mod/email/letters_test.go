@@ -2,7 +2,9 @@ package email
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -166,5 +168,39 @@ func TestWords(t *testing.T) {
 	}
 	if _, err := Send(r.ctx, r.p, "shop", Message{To: []string{"ann@example.com"}, Subject: "x", Letter: &letter.Letter{Words: "Hello"}}); err != nil {
 		t.Error(err)
+	}
+}
+
+// The same from an app, over SMTP, with a file.
+func TestWordsFromApp(t *testing.T) {
+	r := newRig(t)
+	env, err := mod.Env(r.ctx, r.p, "shop", "")
+	if err != nil || env["TIFFIN_EMAIL_WORDS"] != "1" {
+		t.Fatalf("%v %v", env, err)
+	}
+	values := base64.StdEncoding.EncodeToString([]byte(`{"code":"<b>1</b>"}`))
+	mailOf := func(values string) string {
+		return "To: ann@example.com\r\nSubject: Code {code}\r\nX-Tiffin-Words: " + values[:8] + "\r\n " + values[8:] + "\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n" +
+			"--x\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nIt is {code}.\r\n\r\n[Open](/x)\r\n--x\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nPDF\r\n--x--\r\n"
+	}
+	if err := r.smtpSend("shop", env["SMTP_PASSWORD"], "shop@tiffin.localhost", []string{"ann@example.com"}, mailOf(values)); err != nil {
+		t.Fatal(err)
+	}
+	recs := r.inbox(true)
+	raw, err := os.ReadFile(rawPath(r.p.DataRoot, "shop", recs[0].ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Subject != "Code <b>1</b>" || !strings.HasPrefix(p.Text, "It is <b>1</b>.") || !strings.Contains(p.HTML, "It is &lt;b&gt;1&lt;/b&gt;.") || !strings.Contains(p.HTML, "background") ||
+		len(p.Attachments) != 1 || p.Attachments[0].Filename != "a.pdf" || strings.TrimSpace(string(p.parts[0])) != "PDF" || strings.Contains(string(raw), wordsHeader) {
+		t.Errorf("%+v\n%s", p, raw)
+	}
+	none := base64.StdEncoding.EncodeToString([]byte(`{"other":"x"}`))
+	if err := r.smtpSend("shop", env["SMTP_PASSWORD"], "shop@tiffin.localhost", []string{"ann@example.com"}, mailOf(none)); err == nil || !strings.Contains(err.Error(), "{code}") {
+		t.Errorf("a value left out: %v", err)
 	}
 }

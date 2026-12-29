@@ -267,6 +267,8 @@ func (m *Module) Env(ctx context.Context, p *platform.Platform, project, _ strin
 		"SMTP_PASS":     pw,
 		"SMTP_SECURE":   "false",
 		"EMAIL_FROM":    s.From,
+		// The SDK asks before it sends words for the box to lay out.
+		"TIFFIN_EMAIL_WORDS": "1",
 	}, nil
 }
 

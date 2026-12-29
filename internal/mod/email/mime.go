@@ -148,35 +148,12 @@ func compose(m Message, defaultFrom, id, domain string, now time.Time) ([]byte, 
 	}
 
 	var buf bytes.Buffer
-	writeBodies := func(iw *mail.InlineWriter) error {
-		if m.Text != "" {
-			var th mail.InlineHeader
-			th.Set("Content-Type", "text/plain; charset=utf-8")
-			w, err := iw.CreatePart(th)
-			if err != nil {
-				return err
-			}
-			_, _ = io.WriteString(w, m.Text)
-			w.Close()
-		}
-		if m.HTML != "" {
-			var hh mail.InlineHeader
-			hh.Set("Content-Type", "text/html; charset=utf-8")
-			w, err := iw.CreatePart(hh)
-			if err != nil {
-				return err
-			}
-			_, _ = io.WriteString(w, m.HTML)
-			w.Close()
-		}
-		return iw.Close()
-	}
 	if len(m.Attachments) == 0 {
 		iw, err := mail.CreateInlineWriter(&buf, h)
 		if err != nil {
 			return nil, "", nil, err
 		}
-		if err := writeBodies(iw); err != nil {
+		if err := writeBodies(iw, m.Text, m.HTML); err != nil {
 			return nil, "", nil, err
 		}
 	} else {
@@ -188,7 +165,7 @@ func compose(m Message, defaultFrom, id, domain string, now time.Time) ([]byte, 
 		if err != nil {
 			return nil, "", nil, err
 		}
-		if err := writeBodies(iw); err != nil {
+		if err := writeBodies(iw, m.Text, m.HTML); err != nil {
 			return nil, "", nil, err
 		}
 		for i, a := range m.Attachments {
@@ -224,6 +201,23 @@ func compose(m Message, defaultFrom, id, domain string, now time.Time) ([]byte, 
 		}
 	}
 	return buf.Bytes(), from[0].Address, rcpt, nil
+}
+
+func writeBodies(iw *mail.InlineWriter, text, html string) error {
+	for _, b := range [][2]string{{"text/plain", text}, {"text/html", html}} {
+		if b[1] == "" {
+			continue
+		}
+		var h mail.InlineHeader
+		h.Set("Content-Type", b[0]+"; charset=utf-8")
+		w, err := iw.CreatePart(h)
+		if err != nil {
+			return err
+		}
+		_, _ = io.WriteString(w, b[1])
+		w.Close()
+	}
+	return iw.Close()
 }
 
 func extOf(name string) string {

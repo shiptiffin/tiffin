@@ -585,6 +585,69 @@ export interface OfferConfig {
   server?: boolean;
 }
 
+/**
+ * Mailroom keeps the people who sign up on the project's site and sends the
+ * emails they can say no to. What a person must get (sign-in links, receipts)
+ * goes through @shiptiffin/sdk/email.
+ */
+export interface MailroomConfig {
+  /** The name on the emails. Default: payments' name, then the project's title. */
+  name?: string;
+  /** The square picture at the top: a path on the site, "/icon.png". */
+  icon?: string;
+  /** The buttons' color, "#1f7a4d". */
+  color?: string;
+  /** The postal address under every email, which many countries ask for. Default: the box's. */
+  address?: string;
+  /** A path on the site that writes the emails without words of their own here (letters in @shiptiffin/sdk/mailroom). */
+  write?: string;
+  /** What people sign up for, keyed by the name in the form: action="/_tiffin/mail/tips". */
+  topics?: Record<string, MailTopicConfig>;
+  /** Emails that go out by themselves, keyed by the name your code uses. */
+  emails?: Record<string, MailEmailConfig>;
+}
+
+/** Something people sign up for. */
+export interface MailTopicConfig {
+  /** What people see, as in "Get Study tips". */
+  name: string;
+  /** A line that says what they will get and how often. */
+  about?: string;
+  /** The form's other fields and what they are: { exam: "date" }. */
+  asks?: Record<string, "text" | "date" | "number">;
+}
+
+/** One email and what sets it off: one of joins, buys, abandons, ends, date and app. */
+export interface MailEmailConfig {
+  /** Somebody joins this topic. */
+  joins?: string;
+  /** Somebody buys this offer of `payments`, or "any". */
+  buys?: string;
+  /** Somebody leaves this offer's checkout, having ticked that you may write. */
+  abandons?: string;
+  /** What this offer opened closes. */
+  ends?: string;
+  /** A date they gave: the name of a topic's field. */
+  date?: string;
+  /** Your code sends it (schedule in @shiptiffin/sdk/mailroom). */
+  app?: true;
+  /** How long after: "30 minutes", "2 days", "1 week". Default: at once. */
+  after?: string;
+  /** How long before a date or an end: "7 days". */
+  before?: string;
+  /** Not to people who have this offer. */
+  unless?: string;
+  subject?: string;
+  /** The line an inbox shows after the subject. */
+  preview?: string;
+  /**
+   * What it says, in plain words the box lays out: paragraphs, **bold**, lists,
+   * {name|there}, and [A button](/path) alone in its paragraph. Without words
+   * the `write` path writes the email.
+   */
+  words?: string;
+}
+
 export interface ServicesConfig {
   /** Database in the dashboard. Always there; list it to set options. */
   postgres?: PostgresConfig;
@@ -596,6 +659,7 @@ export interface ServicesConfig {
   email?: EmailConfig;
   analytics?: AnalyticsConfig;
   payments?: PaymentsConfig;
+  mailroom?: MailroomConfig;
   /** The dashboard's name for `postgres`; stored (and pulled) as `postgres`. */
   database?: PostgresConfig;
   /** The dashboard's name for `valkey`; stored (and pulled) as `valkey`. */

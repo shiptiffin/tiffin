@@ -7,6 +7,12 @@
  *
  * await send({ to: user.email, subject: "Welcome!", react: <WelcomeEmail name={user.name} /> });
  * await send({ to: "ops@example.com", subject: "Report", text: "All good." });
+ * await send({
+ *   to: user.email,
+ *   subject: "Your code: {code}",
+ *   words: "Your code is **{code}**.\n\n[Open your account](/account)",  // the box lays it out in your colors
+ *   values: { code },
+ * });
  * const html = await render(<WelcomeEmail name="Ada" />);   // HTML string
  * ```
  *
@@ -36,6 +42,14 @@ export interface EmailMessage {
   react?: ReactElement;
   html?: string;
   text?: string;
+  /**
+   * Instead of react, html and text: plain words that the box lays out with your
+   * name and color. Paragraphs, **bold**, lists, {name|there}, and
+   * [A button](/path) alone in its paragraph.
+   */
+  words?: string;
+  /** What fills {name} in the words and the subject. It can't become a link, whoever typed it. */
+  values?: Record<string, string | number>;
   /** Default: EMAIL_FROM, the project's address (e.g. shop@<box domain>). */
   from?: string;
   cc?: string | string[];
@@ -108,7 +122,19 @@ export async function send(msg: EmailMessage, options?: SendOptions): Promise<Se
     html ??= await render(msg.react);
     text ??= await render(msg.react, { plainText: true });
   }
-  if (!html && !text) throw new Error("send html, text or react");
+  let { headers } = msg;
+  if (msg.words !== undefined) {
+    if (html || text) throw new Error("words are laid out by the box: leave out html, text and react");
+    if (!msg.words.trim()) throw new Error("words: say something");
+    if (!env.TIFFIN_EMAIL_WORDS) throw new Error("this box can't lay out words yet: update Tiffin and deploy the app again, or send react, html or text");
+    text = msg.words;
+    const values = Object.fromEntries(Object.entries(msg.values ?? {}).map(([k, v]) => [k, String(v)]));
+    headers = { ...headers, "X-Tiffin-Words": Buffer.from(JSON.stringify(values)).toString("base64").replace(/.{70}(?=.)/g, "$& ") };
+  } else if (msg.values) {
+    throw new Error("values fill in words: send those, or fill them in yourself");
+  }
+  if (!html && !text) throw new Error("send words, html, text or react");
+  if (headers) msg = { ...msg, headers };
 
   const nodemailer = await import("nodemailer");
   const until = Date.now() + (options?.retryFor ?? 30_000);

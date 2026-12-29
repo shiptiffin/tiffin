@@ -135,7 +135,7 @@ export function boxGroups(project: string, man?: Manifest): Group[] {
       label: PARTS.email.name,
       sub: "SMTP",
       to: "/projects/$project/email",
-      vars: [{ name: "SMTP_URL" }, { name: "SMTP_HOST" }, { name: "SMTP_PORT" }, { name: "SMTP_USER" }, { name: "SMTP_PASSWORD" }, { name: "SMTP_SECURE" }, { name: "EMAIL_FROM" }],
+      vars: [{ name: "SMTP_URL" }, { name: "SMTP_HOST" }, { name: "SMTP_PORT" }, { name: "SMTP_USER" }, { name: "SMTP_PASSWORD" }, { name: "SMTP_SECURE" }, { name: "EMAIL_FROM" }, { name: "TIFFIN_EMAIL_WORDS" }],
     });
   if ("auth" in svc)
     g.push({

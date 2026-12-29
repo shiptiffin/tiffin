@@ -50,6 +50,18 @@ describe("email", () => {
     expect(text).not.toContain("<h1>");
   });
 
+  test("words go to the box with what fills them in", async () => {
+    const env = { SMTP_URL: url, EMAIL_FROM: "shop@tiffin.localhost", TIFFIN_EMAIL_WORDS: "1" };
+    const values = { code: 1234, who: "Zoë ".repeat(40) };
+    await send({ to: "ada@example.com", subject: "Code {code}", words: "It is {code}.", values }, { env });
+    const raw = got.at(-1)!.raw;
+    const head = /^X-Tiffin-Words:([\s\S]*?)\r?\n(?=\S)/im.exec(raw)![1]!;
+    expect(JSON.parse(Buffer.from(head.replace(/\s/g, ""), "base64").toString())).toEqual({ ...values, code: "1234" });
+    expect(raw).toContain("It is {code}.");
+    expect(send({ to: "a@example.com", subject: "x", words: "x" }, { env: { ...env, TIFFIN_EMAIL_WORDS: undefined } })).rejects.toThrow("update Tiffin");
+    expect(send({ to: "a@example.com", subject: "x", words: "x", html: "x" }, { env })).rejects.toThrow("leave out");
+  });
+
   test("send renders react and submits over SMTP_URL with EMAIL_FROM", async () => {
     const res = await send(
       { to: ["ada@example.com", "gone@example.com"], subject: "Welcome", react: createElement(Welcome, { name: "Ada" }) },

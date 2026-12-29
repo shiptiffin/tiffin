@@ -320,8 +320,10 @@ func (se *session) Data(r io.Reader) error {
 	if err != nil || settings == nil {
 		return smtpErr(550, smtp.EnhancedCode{5, 7, 1}, "email is not enabled for project "+se.project)
 	}
-	raw = fillHeaders(raw, settings.From, id, p.Domain)
-	_, err = se.s.m.accept(ctx, p, se.project, se.preview, "smtp", id, se.from, se.rcpt, raw)
+	if raw, err = se.s.m.dress(ctx, p, se.project, raw); err == nil {
+		raw = fillHeaders(raw, settings.From, id, p.Domain)
+		_, err = se.s.m.accept(ctx, p, se.project, se.preview, "smtp", id, se.from, se.rcpt, raw)
+	}
 	var rl *RateLimitError
 	var ve *ValidationError
 	switch {

@@ -1,7 +1,7 @@
 {
   "name": "@shiptiffin/sdk",
-  "version": "0.6.0",
-  "description": "The SDK for apps on a ShipTiffin box: config, KV (Valkey), file storage, queues, durable workflows, auth, email, payments, analytics and Next.js and Astro helpers, with nothing to set up.",
+  "version": "0.7.0",
+  "description": "The SDK for apps on a ShipTiffin box: config, KV (Valkey), file storage, queues, durable workflows, auth, email, a mailroom, payments, analytics and Next.js and Astro helpers, with nothing to set up.",
   "license": "Apache-2.0",
   "author": "ShipTiffin <hello@shiptiffin.com> (https://shiptiffin.com)",
   "homepage": "https://shiptiffin.com",
@@ -9,7 +9,7 @@
   "bugs": { "url": "https://github.com/shiptiffin/tiffin/issues", "email": "hello@shiptiffin.com" },
   "keywords": [
     "tiffin", "shiptiffin", "self-hosted", "nextjs", "astro", "bun", "valkey", "redis", "kv", "s3", "storage",
-    "queue", "background-jobs", "workflow", "better-auth", "auth", "email", "react-email", "analytics", "payments", "stripe", "web-vitals"
+    "queue", "background-jobs", "workflow", "better-auth", "auth", "email", "react-email", "newsletter", "analytics", "payments", "stripe", "web-vitals"
   ],
   "type": "module",
   "sideEffects": false,
@@ -23,6 +23,7 @@
     "./vitals": { "types": "./dist/vitals.d.ts", "default": "./dist/vitals.js" },
     "./experiments": { "types": "./dist/experiments.d.ts", "default": "./dist/experiments.js" },
     "./payments": { "types": "./dist/payments.d.ts", "default": "./dist/payments.js" },
+    "./mailroom": { "types": "./dist/mailroom.d.ts", "default": "./dist/mailroom.js" },
     "./storage": { "types": "./dist/storage.d.ts", "default": "./dist/storage.js" },
     "./client": { "types": "./dist/client/index.d.ts", "default": "./dist/client/index.js" },
     "./client/auth": { "types": "./dist/client/auth-client.d.ts", "default": "./dist/client/auth-client.js" },

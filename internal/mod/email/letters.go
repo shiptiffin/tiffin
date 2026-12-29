@@ -1,13 +1,19 @@
 package email
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"strings"
 	"time"
 
+	"github.com/emersion/go-message/mail"
 	"github.com/shiptiffin/tiffin/internal/letter"
 	"github.com/shiptiffin/tiffin/internal/mod/observe/edgelog"
 	"github.com/shiptiffin/tiffin/internal/mod/sitepage"
@@ -146,6 +152,98 @@ func (m *Module) gate(ctx context.Context, p *platform.Platform, rec *record) (n
 		return end(StatusSuppressed, why)
 	}
 	return time.Time{}, true, nil
+}
+
+// wordsHeader marks mail from an app whose text is words to lay out, with the
+// values that fill them in as base64 of JSON (send({ words, values }) of the
+// SDK).
+const wordsHeader = "X-Tiffin-Words"
+
+// dress lays out such a message and puts the result where its text was.
+func (m *Module) dress(ctx context.Context, p *platform.Platform, project string, raw []byte) ([]byte, error) {
+	r, err := mail.CreateReader(bytes.NewReader(raw))
+	if r == nil {
+		return nil, invalid("message could not be parsed: %v", err)
+	}
+	defer r.Close()
+	v := strings.Join(strings.Fields(r.Header.Get(wordsHeader)), "")
+	if v == "" {
+		return raw, nil
+	}
+	msg := Message{}
+	b, err := base64.StdEncoding.DecodeString(v)
+	if err == nil {
+		err = json.Unmarshal(b, &msg.Values)
+	}
+	if err != nil {
+		return nil, invalid("%s: %v", wordsHeader, err)
+	}
+	if msg.Subject, err = r.Header.Subject(); err != nil {
+		return nil, invalid("subject: %v", err)
+	}
+	type file struct {
+		h    mail.AttachmentHeader
+		body []byte
+	}
+	var files []file
+	for {
+		part, err := r.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, invalid("message could not be parsed: %v", err)
+		}
+		body, err := io.ReadAll(part.Body)
+		if err != nil {
+			return nil, invalid("message could not be parsed: %v", err)
+		}
+		switch h := part.Header.(type) {
+		case *mail.AttachmentHeader:
+			files = append(files, file{*h, body})
+		case *mail.InlineHeader:
+			msg.Words += strings.ReplaceAll(string(body), "\r\n", "\n")
+		}
+	}
+	if err := m.layOut(ctx, p, project, &msg); err != nil {
+		return nil, err
+	}
+	h := r.Header
+	for _, k := range []string{wordsHeader, "Content-Type", "Content-Transfer-Encoding", "Mime-Version"} {
+		h.Del(k)
+	}
+	h.SetSubject(msg.Subject)
+	var out bytes.Buffer
+	bodies := func(w *mail.InlineWriter) error { return writeBodies(w, msg.Text, msg.HTML) }
+	if len(files) == 0 {
+		w, err := mail.CreateInlineWriter(&out, h)
+		if err == nil {
+			err = bodies(w)
+		}
+		return out.Bytes(), err
+	}
+	w, err := mail.CreateWriter(&out, h)
+	if err != nil {
+		return nil, err
+	}
+	in, err := w.CreateInline()
+	if err == nil {
+		err = bodies(in)
+	}
+	for _, f := range files {
+		if err != nil {
+			return nil, err
+		}
+		var a io.WriteCloser
+		if a, err = w.CreateAttachment(f.h); err == nil {
+			_, _ = a.Write(f.body)
+			err = a.Close()
+		}
+	}
+	if err == nil {
+		err = w.Close()
+	}
+	return out.Bytes(), err
 }
 
 // layOut makes the text and HTML of a message given in words.

@@ -110,11 +110,15 @@ func (m *Module) appSubscribe(ctx context.Context, s *shop, in appRequest) (any,
 		}
 	}
 	got, err := facts(t, func(k string) string {
-		if v := in.About[k]; v != nil {
-			b, _ := json.Marshal(v)
-			return strings.Trim(string(b), `"`)
+		switch v := in.About[k].(type) {
+		case nil:
+			return ""
+		case string:
+			return v
+		default:
+			b, _ := json.Marshal(v) // 1000000, not 1e+06
+			return string(b)
 		}
-		return ""
 	})
 	if err != nil {
 		return nil, bad(err.Error())
