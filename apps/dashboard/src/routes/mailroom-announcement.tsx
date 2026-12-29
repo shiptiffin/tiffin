@@ -87,6 +87,7 @@ function Writer({ project, s, draft, onSaved, onChanged }: { project: string; s:
   const id = useRef(draft?.id);
   const [kept, setKept] = useState(() => JSON.stringify(l));
   const saved = useRef(kept);
+  const read = useRef(draft?.changedAt);
   const here = useRef(true);
   const gone = useRef(false);
   const editable = can("apply:reversible");
@@ -99,6 +100,7 @@ function Writer({ project, s, draft, onSaved, onChanged }: { project: string; s:
       if (now === saved.current || gone.current) return undefined;
       const a = await mailroomApi.save(project, id.current, x);
       id.current = a.id;
+      read.current = a.changedAt;
       saved.current = now;
       return a;
     },
@@ -115,8 +117,9 @@ function Writer({ project, s, draft, onSaved, onChanged }: { project: string; s:
     },
   });
   const settled = useDebounced(l, 700);
+  // Also when it is what was kept last: a save of other words may be on its way.
   const keep = useEffectEvent((x: MailLetter) => {
-    if (editable && JSON.stringify(x) !== saved.current) save.mutate(x);
+    if (editable && (save.isPending || JSON.stringify(x) !== saved.current)) save.mutate(x);
   });
   useEffect(() => keep(settled), [settled]);
   // Leaving at once keeps the last words too.
@@ -126,7 +129,7 @@ function Writer({ project, s, draft, onSaved, onChanged }: { project: string; s:
   });
   const leave = useEffectEvent(() => {
     const x = latest.current;
-    if (!editable || gone.current || JSON.stringify(x) === saved.current) return;
+    if (!editable || gone.current || (!save.isPending && JSON.stringify(x) === saved.current)) return;
     // Whoever comes back before the save lands finds these words, not the ones before.
     if (id.current) qc.setQueryData<Announcement>(["mailroom", project, "announcement", id.current], (a) => (a?.state === "draft" ? { ...a, ...x } : a));
     save.mutate(x);
@@ -151,6 +154,19 @@ function Writer({ project, s, draft, onSaved, onChanged }: { project: string; s:
   const flush = async () => {
     const a = await save.mutateAsync(l);
     return a?.id ?? id.current!;
+  };
+  /** It was not as it was read: show what the box has now. */
+  const again = async () => {
+    void qc.invalidateQueries({ queryKey: ["mailroom", project] });
+    const a = await mailroomApi.announcement(project, id.current!).catch(() => undefined);
+    if (!a || a.changedAt === read.current) return;
+    onChanged(a);
+    if (a.state !== "draft") return;
+    const x = letterOf(a);
+    read.current = a.changedAt;
+    saved.current = JSON.stringify(x);
+    setKept(saved.current);
+    setL(x);
   };
 
   return (
@@ -248,7 +264,8 @@ function Writer({ project, s, draft, onSaved, onChanged }: { project: string; s:
         people={people}
         minutes={shown?.minutes}
         s={s}
-        send={async (at) => mailroomApi.send(project, await flush(), people, at)}
+        send={async (at) => mailroomApi.send(project, await flush(), { people, at, read: read.current })}
+        refused={again}
         done={(a) => {
           setAsk(null);
           onChanged(a);
@@ -280,10 +297,10 @@ function Writer({ project, s, draft, onSaved, onChanged }: { project: string; s:
 
 const local = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
-function SendDialog({ open, onClose, people, minutes, s, send, done }: { open: boolean; onClose: () => void; people: number; minutes?: number; s: MailroomStatus; send: (at?: string) => Promise<Announcement>; done: (a: Announcement) => void }) {
+function SendDialog({ open, onClose, people, minutes, s, send, refused, done }: { open: boolean; onClose: () => void; people: number; minutes?: number; s: MailroomStatus; send: (at?: string) => Promise<Announcement>; refused: () => Promise<void>; done: (a: Announcement) => void }) {
   const [when, setWhen] = useState<"now" | "later">("now");
   const [at, setAt] = useState("");
-  const go = useMutation({ mutationFn: () => send(when === "later" ? new Date(at).toISOString() : undefined), onSuccess: done });
+  const go = useMutation({ mutationFn: () => send(when === "later" ? new Date(at).toISOString() : undefined), onSuccess: done, onError: refused });
   const who = count(people, "person", "people");
   return (
     <Dialog open={open} onOpenChange={(x) => !x && !go.isPending && onClose()}>

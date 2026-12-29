@@ -534,13 +534,19 @@ func TestLapsed(t *testing.T) {
 	if o := lapsed(s); o.remind || o.lapsedAt == nil || f.st.form[s].Get("customer_email") != "b@example.com" || f.st.form[s].Has(consent) {
 		t.Errorf("%+v", o)
 	}
+	// Ticked for one address, and another typed at Stripe: no yes of theirs.
+	s = buy(f.browser(), url.Values{"email": {"mine@example.com"}, "remind": {"yes"}})
+	f.st.set(s, "customer_details", obj{"email": "theirs@example.com"})
+	if o := lapsed(s); o.remind || o.Email != "theirs@example.com" {
+		t.Errorf("%+v", o)
+	}
 	// What somebody typed is not who paid.
 	c := f.browser()
 	s = buy(c, url.Values{"email": {"typo@example.com"}, "remind": {"yes"}})
 	f.st.pay(s, "c@example.com", "")
 	c.back(s)
 	f.eq("has it", c.has(), "pack")
-	f.eq("the payer", f.orders()[2].Email, "c@example.com")
+	f.eq("the payer", f.orders()[3].Email, "c@example.com")
 
 	// With an email about it in the mailroom, Stripe asks.
 	if err := f.apply(strings.Replace(shop, `"services":{`, `"services":{"mailroom":{"emails":{"cart":{"abandons":"pack","after":"1 day","subject":"x","words":"y"}}},`, 1)); err != nil {

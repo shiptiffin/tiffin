@@ -564,18 +564,39 @@ func TestStop(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 	f.eq("topics", strings.Join(f.person("two@example.com").Topics, ","), "news")
-	if w := f.do("POST", basePath+"/stop", url.Values{"k": {k}, "do": {"all"}}); !strings.Contains(w.Body.String(), "That was a mistake") {
+	later := func(d time.Duration) {
+		f.mu.Lock()
+		f.at = f.at.Add(d)
+		f.mu.Unlock()
+	}
+	later(time.Second)
+	w = f.do("POST", basePath+"/stop", url.Values{"k": {k}, "do": {"all"}})
+	undo := regexp.MustCompile(`name="undo" value="([^"]+)"`).FindStringSubmatch(w.Body.String())
+	if undo == nil || !strings.Contains(w.Body.String(), "That was a mistake") {
 		t.Fatal(w.Body)
 	}
 	if v := f.person("two@example.com"); v.Stopped == nil || len(v.Topics) != 0 {
 		t.Fatalf("%+v", v)
 	}
-	if w := f.do("POST", basePath+"/stop", url.Values{"k": {k}, "do": {"back"}, "topics": {"news"}}); !strings.Contains(w.Body.String(), "Welcome back") {
-		t.Fatal(w.Body)
+	back := func(undo string) string {
+		return f.do("POST", basePath+"/stop", url.Values{"k": {k}, "do": {"back"}, "topics": {"news,tips"}, "undo": {undo}}).Body.String()
+	}
+	if s := back(""); strings.Contains(s, "Welcome back") {
+		t.Fatal("undone with the link of an email alone")
+	}
+	if s := back(undo[1]); !strings.Contains(s, "Welcome back") {
+		t.Fatal(s)
 	}
 	v := f.person("two@example.com")
 	f.eq("back", strings.Join(v.Topics, ","), "news")
 	f.eq("history", v.happened(), "joined tips, joined news, left tips, stopped, back news")
+
+	// The undo of one time does not undo the next.
+	later(time.Minute)
+	f.do("POST", basePath+"/stop", url.Values{"k": {k}, "do": {"all"}})
+	if s := back(undo[1]); strings.Contains(s, "Welcome back") || f.person("two@example.com").Stopped == nil {
+		t.Fatal(s)
+	}
 
 	// Another site can't press the buttons, nor a made-up key.
 	if w := f.do("POST", basePath+"/stop", url.Values{"k": {k}, "do": {"all"}}, "Origin", "https://evil.test"); w.Code != 403 {
@@ -589,7 +610,7 @@ func TestStop(t *testing.T) {
 	f.join("three@example.com", "tips", nil)
 	f.round()
 	f.went()
-	if err := f.m.leave(context.Background(), "school", f.person("three@example.com").ID, "tips", "link", ""); err != nil {
+	if _, err := f.m.leave(context.Background(), "school", f.person("three@example.com").ID, []string{"tips"}, "link", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.sql(`UPDATE mail.joins SET left_at = NULL WHERE project_id = $1`)
@@ -659,13 +680,30 @@ func TestOrders(t *testing.T) {
 	f.pass(30 * time.Hour)
 	f.eq("once each, and not to who bought", f.went(), "")
 	f.eq("why", f.why("cart"), "They bought it after all.")
+	f.order("gave@example.com", "pack", "status = 'expired', remind = true, lapsed_at = "+ts(f.now()))
+	f.paid("gave@example.com", "pack")
+	f.sql(`UPDATE sales.orders SET refunded = total WHERE project_id = $1 AND email = 'gave@example.com' AND status = 'paid'`)
+	f.pass(30 * time.Hour)
+	f.eq("nor to who gave it back", f.went(), "late: How is it?")
+
+	// A subscription that was cancelled, with the offer bought for good beside it.
+	sub := func(who, more string) {
+		f.paid(who, "pack")
+		f.sql(`UPDATE sales.orders SET subscription = 'sub', sub_status = 'active', paid_until = $2, `+more+` WHERE project_id = $1 AND email = '`+who+`'`, f.now().AddDate(0, 0, 5))
+	}
+	sub("over@example.com", "cancels_at = "+ts(f.now().AddDate(0, 0, 5)))
+	sub("kept@example.com", "cancels_at = "+ts(f.now().AddDate(0, 0, 5)))
+	f.paid("kept@example.com", "pack")
+	f.pass(3 * 24 * time.Hour)
+	f.eq("ends for one", f.went(), "kept: How is it?; over: How is it?; over: It ends soon; kept: How is it?")
+	f.eq("not the other", f.why("ends"), "They have it for longer already.")
 
 	f.pass(85 * 24 * time.Hour)
 	if s := f.went(); !strings.Contains(s, "b: It ends soon") {
 		t.Fatal(s)
 	}
 	for _, g := range f.sent {
-		if g.msg.Subject == "It ends soon" && !strings.Contains(g.msg.Text, "Exam Pack ends April 4.") {
+		if g.msg.Subject == "It ends soon" && g.msg.To[0] == "b@example.com" && !strings.Contains(g.msg.Text, "Exam Pack ends April 4.") {
 			t.Error(g.msg.Text)
 		}
 	}
@@ -760,6 +798,105 @@ func TestApp(t *testing.T) {
 	f.app("schedule", obj{"send": "score", "email": "s@example.com", "key": "q2"})
 	f.round()
 	f.eq("the site says no", f.why("score"), "They passed already.")
+	f.writes = func(asked) (Written, error) { return Written{Skip: " "}, nil }
+	f.app("schedule", obj{"send": "score", "email": "blank@example.com", "key": "q2"})
+	f.round()
+	f.eq("without a word", f.why("score"), "They passed already.; Your site left it out.")
+
+	// Cancelled, or changed, while the site writes it.
+	q3 := obj{"send": "score", "email": "s@example.com", "key": "q3"}
+	f.writes = func(asked) (Written, error) {
+		f.app("cancel", q3)
+		return Written{Subject: "Too late", Words: "x"}, nil
+	}
+	f.app("schedule", q3)
+	f.round()
+	f.eq("cancelled meanwhile", f.went(), "")
+	q4 := obj{"send": "score", "email": "s@example.com", "key": "q4", "data": obj{"score": 1}}
+	f.writes = func(a asked) (Written, error) {
+		if a.Data["score"] == 1.0 {
+			q4["data"] = obj{"score": 2}
+			f.app("schedule", q4)
+		}
+		return Written{Subject: fmt.Sprint("Score ", a.Data["score"]), Words: "x"}, nil
+	}
+	f.app("schedule", q4)
+	f.round()
+	f.eq("the newer one", f.went(), "s: Score 2")
+
+	// A no from somebody not known here holds when they turn up.
+	f.app("unsubscribe", obj{"email": "never@example.com"})
+	f.app("schedule", obj{"send": "room", "email": "never@example.com", "key": "b", "data": obj{"room": "1", "code": "N"}})
+	f.round()
+	f.eq("they said no before", f.went(), "")
+}
+
+// A link confirms the signup its email was about, and none once they left.
+func TestConfirmsOne(t *testing.T) {
+	f := setup(t, school)
+	ask := func(day string) {
+		f.mu.Lock()
+		f.at = f.at.Add(time.Second)
+		f.mu.Unlock()
+		if w := f.do("POST", basePath+"/tips", url.Values{"email": {"v@example.com"}, "examDate": {day}}, "Accept", "application/json"); w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+	}
+	press := func(n int) string {
+		k := strings.SplitN(linkRe.FindString(f.asked(n).Text), "k=", 2)[1]
+		return f.do("POST", basePath+"/confirm", url.Values{"k": {k}}).Body.String()
+	}
+	ask("2027-02-01")
+	f.asked(1)
+	ask("2027-03-01") // somebody else, or a correction
+	f.asked(2)
+	if s := press(1); !strings.Contains(s, "too old") {
+		t.Fatal(s)
+	}
+	f.app("unsubscribe", obj{"email": "v@example.com"})
+	if s := press(2); !strings.Contains(s, "too old") {
+		t.Fatal(s)
+	}
+	ask("2027-04-01")
+	if s := press(3); !strings.Contains(s, "You&#39;re in") {
+		t.Fatal(s)
+	}
+	f.eq("the date of that email", f.person("v@example.com").Facts["examDate"], "2027-04-01")
+
+	// An email that could not be sent does not keep them waiting.
+	send := f.m.send
+	f.m.send = func(context.Context, string, email.Message) error { return errors.New("full") }
+	f.p.Log = slog.New(slog.DiscardHandler)
+	x, err := f.m.ask(context.Background(), "school", "news", signup{Email: "w@example.com"})
+	if err != nil || !x.send {
+		t.Fatal(x, err)
+	}
+	s, _ := f.m.spec(context.Background(), "school")
+	f.m.mailConfirm(context.Background(), visit{shop: s, host: "school.test"}, "news", "w@example.com", x)
+	f.m.send = send
+	if x, err = f.m.ask(context.Background(), "school", "news", signup{Email: "w@example.com"}); err != nil || !x.send {
+		t.Fatal("trying again sends nothing", err)
+	}
+}
+
+// The mailroom leaves the config and comes back: people stay, plans don't.
+func TestTakenOut(t *testing.T) {
+	f := setup(t, school)
+	f.join("a@example.com", "tips", nil)
+	f.round()
+	f.eq("welcome", f.went(), "a: Hi there")
+	x := get[Announcement](f, "POST", "/v1/projects/school/mailroom/announcements", obj{"subject": "Soon", "words": "Hello."})
+	get[Announcement](f, "POST", "/v1/projects/school/mailroom/announcements/"+x.ID+"/send", obj{"people": 1, "at": f.now().Add(time.Hour)})
+	f.pass(time.Minute)
+	if err := f.m.Reconcile(context.Background(), f.p, "school", change.KindService+"/mailroom", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.eq("nothing planned", f.one(`SELECT count(*)::text FROM mail.sends WHERE project_id = $1 AND state = 'planned'`), "0")
+	f.apply(school)
+	f.pass(5 * 24 * time.Hour)
+	f.eq("nothing from before", f.went(), "")
+	f.eq("a draft again", get[Announcement](f, "GET", "/v1/projects/school/mailroom/announcements/"+x.ID, nil).State, "draft")
+	f.eq("still on it", strings.Join(f.person("a@example.com").Topics, ","), "tips")
 }
 
 // The box stops between handing an email over and noting it.
@@ -776,6 +913,18 @@ func TestCrash(t *testing.T) {
 	f.round()
 	f.eq("the same id", f.one(`SELECT uid FROM mail.sends WHERE project_id = $1 AND email = 'welcome'`), id)
 	f.eq("still once", f.went(), "")
+
+	// It stops between saying so and handing over: email never got it.
+	f.join("c@example.com", "tips", nil)
+	f.fail = errors.New("the box stops")
+	f.round()
+	f.sql(`UPDATE mail.sends SET state = 'handed', taken = false, next_try = $2, done_at = $2 WHERE project_id = $1 AND email = 'welcome' AND state = 'planned'`, f.now())
+	f.fail = nil
+	status := f.m.status
+	f.m.status = func(context.Context, string, string) (string, string) { return "", "" }
+	f.round()
+	f.m.status = status
+	f.eq("not lost", f.went(), "c: Hi there")
 
 	// Mail is full, then not.
 	f.join("b@example.com", "tips", nil)
@@ -806,7 +955,11 @@ func TestMayLeave(t *testing.T) {
 	f.eq("it may", may(), "")
 	get[Status](f, "POST", "/v1/projects/school/mailroom/pause?email=welcome", nil)
 	f.eq("paused", may(), "wait: paused")
+	f.pass(5 * 24 * time.Hour)
 	get[Status](f, "POST", "/v1/projects/school/mailroom/resume?email=welcome", nil)
+	f.eq("a pause too long", may(), "Its time had passed: it was due on January 4.")
+	f.sql(`UPDATE mail.sends SET at = $2 WHERE project_id = $1`, f.now())
+	f.eq("it may again", may(), "")
 	if err := f.m.Heard(ctx, "school", id, "a@example.com", "unsubscribe"); err != nil {
 		t.Fatal(err)
 	}
@@ -814,6 +967,7 @@ func TestMayLeave(t *testing.T) {
 	get[any](f, "DELETE", "/v1/projects/school/mailroom/people/"+f.person("a@example.com").ID, nil)
 	f.eq("deleted on the way", may(), "The person was deleted.")
 	f.paid("a@example.com", "book")
+	f.order("a@example.com", "pack", "status = 'expired', remind = true, lapsed_at = "+ts(f.now()))
 	f.round()
 	if n := f.one(`SELECT count(*)::text FROM mail.people WHERE project_id = $1`); n != "0" {
 		t.Error("an order brought a deleted person back")
@@ -861,12 +1015,33 @@ func TestHeld(t *testing.T) {
 	get[BoxInfo](f, "POST", "/v1/mailroom/release", nil)
 	f.round()
 	f.eq("released", f.went(), "b: Hi there")
-	if err := f.p.DB.KVPut(context.Background(), kvNS, "mark", []byte(`{"home":"two","last":100000}`)); err != nil {
+	box := func(want string) {
+		t.Helper()
+		if b := get[BoxInfo](f, "GET", "/v1/mailroom/box", nil); want == "" && b.Held != "" || !strings.Contains(b.Held, want) {
+			t.Fatalf("%+v", b)
+		}
+	}
+	// The platform database comes back as it was before the last emails.
+	word := f.one(`SELECT word FROM mail.mark WHERE $1::uuid IS NOT NULL`)
+	f.join("c@example.com", "tips", nil)
+	f.round()
+	f.eq("one more", f.went(), "c: Hi there")
+	box("")
+	f.sql(`UPDATE mail.mark SET word = $2 WHERE $1::uuid IS NOT NULL`, word)
+	box("restored from a backup")
+	get[BoxInfo](f, "POST", "/v1/mailroom/release", nil)
+	box("")
+	// The whole box does.
+	if err := f.p.DB.KVPut(context.Background(), kvNS, "restored", []byte("yes")); err != nil {
 		t.Fatal(err)
 	}
-	if b := get[BoxInfo](f, "GET", "/v1/mailroom/box", nil); !strings.Contains(b.Held, "restored from a backup") {
-		t.Fatalf("%+v", b)
-	}
+	f.join("d@example.com", "tips", nil)
+	f.round()
+	f.eq("held again", f.went(), "")
+	box("restored from a backup")
+	get[BoxInfo](f, "POST", "/v1/mailroom/release", nil)
+	f.round()
+	f.eq("released again", f.went(), "d: Hi there")
 	get[BoxInfo](f, "PUT", "/v1/mailroom/box", obj{"address": "1 Main St,\n Austin"})
 	f.eq("address", get[BoxInfo](f, "GET", "/v1/mailroom/box", nil).Address, "1 Main St, Austin")
 }
@@ -920,16 +1095,36 @@ func TestAnnouncements(t *testing.T) {
 	if y := get[Announcement](f, "POST", base+"announcements/"+x.ID+"/stop", nil); y.State != "draft" {
 		t.Fatalf("%+v", y)
 	}
-	get[Announcement](f, "POST", base+"announcements/"+x.ID+"/send", obj{"people": 130})
+	// Somebody changes it in another window after it was read.
+	f.mu.Lock()
+	f.at = f.at.Add(time.Second)
+	f.mu.Unlock()
+	read := get[Announcement](f, "GET", base+"announcements/"+x.ID, nil).ChangedAt
+	y := get[Announcement](f, "PUT", base+"announcements/"+x.ID, body)
+	if c, b := f.call("POST", base+"announcements/"+x.ID+"/send", obj{"people": 130, "read": read}); c != 409 || !strings.Contains(string(b), "changed it since") {
+		t.Fatalf("%d %s", c, b)
+	}
+	if c, b := f.call("POST", base+"announcements/"+x.ID+"/send", obj{"people": 129, "read": y.ChangedAt}); c != 409 || get[Announcement](f, "GET", base+"announcements/"+x.ID, nil).State != "draft" {
+		t.Fatalf("%d %s", c, b)
+	}
+	get[Announcement](f, "POST", base+"announcements/"+x.ID+"/send", obj{"people": 130, "read": y.ChangedAt})
+	id := f.one(`SELECT min(uid) FROM mail.sends WHERE project_id = $1 AND cause = $2`, x.ID)
+	// Planned again, at another time, they are the same emails.
+	f.sql(`DELETE FROM mail.sends WHERE project_id = $1 AND cause = $2`, x.ID)
+	f.sql(`UPDATE mail.announcements SET state = 'scheduled' WHERE project_id = $1 AND uid = $2`, x.ID)
+	f.mu.Lock()
+	f.at = f.at.Add(time.Minute)
+	f.mu.Unlock()
 	f.round()
+	f.eq("the same ids", f.one(`SELECT min(uid) FROM mail.sends WHERE project_id = $1 AND cause = $2`, x.ID), id)
 	n := strings.Count(f.went(), "New: friend")
-	if pace, _ := f.m.pace(context.Background(), "school"); n != pace || n >= 130 {
+	if pace, _, _ := f.m.pace(context.Background(), "school"); n != pace || n >= 130 {
 		t.Fatalf("%d in the first minute, pace %d", n, pace)
 	}
 	get[Announcement](f, "POST", base+"announcements/"+x.ID+"/stop", nil)
 	f.pass(3 * time.Hour)
 	f.eq("stopped", f.went(), "")
-	y := get[Announcement](f, "GET", base+"announcements/"+x.ID, nil)
+	y = get[Announcement](f, "GET", base+"announcements/"+x.ID, nil)
 	if y.State != "stopped" || y.Sent != int64(n) || y.Skipped != int64(130-n) {
 		t.Fatalf("%+v", y)
 	}

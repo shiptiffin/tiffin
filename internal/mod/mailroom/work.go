@@ -2,6 +2,7 @@ package mailroom
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ const (
 	movedMost = 7 // days put off for other emails before one is left out
 	triesMost = 6 // tries to have the site write an email
 	oneDay    = 20 * time.Hour
+	oneTurn   = 20 * time.Second // a project's, before the next one has its
 )
 
 // send is a row of mail.sends with who it is for.
@@ -37,15 +39,18 @@ type send struct {
 	moved   int
 	tries   int
 	state   string
+	why     string
+	version int
+	taken   bool
 	created time.Time
 	project string
 	p       person
 }
 
-const sendColumns = `d.id, d.uid, d.email, d.cause, d.about, d.at, d.moved, d.tries, d.state, d.created_at, ` + personColumns
+const sendColumns = `d.id, d.uid, d.email, d.cause, d.about, d.at, d.moved, d.tries, d.state, d.why, d.version, d.taken, d.created_at, ` + personColumns
 
 func (d *send) fields() []any {
-	return append([]any{&d.id, &d.uid, &d.email, &d.cause, &d.about, &d.at, &d.moved, &d.tries, &d.state, &d.created}, d.p.fields()...)
+	return append([]any{&d.id, &d.uid, &d.email, &d.cause, &d.about, &d.at, &d.moved, &d.tries, &d.state, &d.why, &d.version, &d.taken, &d.created}, d.p.fields()...)
 }
 
 func oneSend(ctx context.Context, tx platdb.Tx, cond string, args ...any) (*send, error) {
@@ -68,6 +73,7 @@ func (m *Module) run(ctx context.Context) {
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	var tidied time.Time
+	m.going = true // the last run may have ended while it sent
 	for {
 		if err := m.round(ctx); err != nil && ctx.Err() == nil && !errors.Is(err, platform.ErrDatabaseStarting) {
 			m.p.Log.Error("mailroom", "err", err)
@@ -97,11 +103,13 @@ func (m *Module) round(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	rooms := 0
 	for _, x := range projects {
 		s, err := m.spec(ctx, x)
 		if errors.Is(err, state.ErrNoProject) || err == nil && s == nil {
 			continue
 		}
+		rooms++
 		if err == nil {
 			err = m.plan(ctx, s)
 		}
@@ -118,29 +126,38 @@ func (m *Module) round(ctx context.Context) error {
 			m.p.Log.Error("mailroom: a project", "project", x, "err", err)
 		}
 	}
+	if held != "" || rooms == 0 || !m.going {
+		return nil
+	}
+	m.going = false
 	return m.keepMark(ctx)
 }
 
-// work sends what is due for one project, as much as fits now.
+// work sends what is due for one project, as much as fits now. A site that is
+// slow to write its emails takes its own turn, not everybody's.
 func (m *Module) work(ctx context.Context, s *shop) error {
 	if err := m.follow(ctx, s); err != nil {
 		return err
 	}
-	perMinute, err := m.pace(ctx, s.project)
+	perMinute, perHour, err := m.pace(ctx, s.project)
 	if err != nil {
 		return err
 	}
-	for {
+	for began := time.Now(); ; {
+		if time.Since(began) > oneTurn {
+			m.wake()
+			return nil
+		}
 		var d *send
 		err := m.db.In(ctx, s.project, func(tx platdb.Tx) (err error) {
 			now := platdb.MS(m.now())
-			var lately int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM mail.sends WHERE project_id = $1 AND state IN ('handed', 'sent') AND done_at > $2`, tx.Project, now.Add(-time.Minute)).Scan(&lately); err != nil {
+			var minute, hour int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE done_at > $2), count(*) FROM mail.sends WHERE project_id = $1 AND state IN ('handed', 'sent') AND done_at > $3`, tx.Project, now.Add(-time.Minute), now.Add(-time.Hour)).Scan(&minute, &hour); err != nil {
 				return err
 			}
-			d, err = oneSend(ctx, tx, `d.state = 'planned' AND d.next_try <= $2 AND (d.about ? 'atOnce' OR $3::int < $4::int)
+			d, err = oneSend(ctx, tx, `d.state = 'planned' AND d.next_try <= $2 AND CASE WHEN d.about ? 'atOnce' THEN $4::boolean ELSE $3::boolean END
 				AND NOT EXISTS (SELECT 1 FROM mail.pauses x WHERE x.project_id = $1 AND x.name IN ('', d.email) AND (x.name = '' OR d.email <> ''))
-				ORDER BY NOT d.about ? 'atOnce', d.email = '', d.next_try, d.id LIMIT 1`, now, lately, perMinute)
+				ORDER BY NOT d.about ? 'atOnce', d.email = '', d.next_try, d.id LIMIT 1`, now, minute < perMinute, hour < perHour)
 			return err
 		})
 		if err != nil || d == nil {
@@ -200,13 +217,23 @@ func (m *Module) one(ctx context.Context, s *shop, d *send) error {
 		return m.leftOut(ctx, d, why)
 	}
 	if err == nil {
+		// While it was written it may have been cancelled, or changed. From
+		// here on it can't be: it is this version that goes.
+		mine := false
+		if err := m.db.In(ctx, s.project, func(tx platdb.Tx) error {
+			tag, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'handed', taken = false, subject = $4, done_at = $5, next_try = $6, error = '' WHERE project_id = $1 AND id = $2 AND version = $3 AND state = 'planned'`,
+				tx.Project, d.id, d.version, msg.Subject, now, now.Add(5*time.Second))
+			mine = tag.RowsAffected() > 0
+			return err
+		}); err != nil || !mine {
+			return err
+		}
+		m.going = true
 		if _, err = m.once(ctx, s.project, d.uid, *msg); err == nil {
-			// A crash before this line sends nothing twice: email knows the id.
+			// A crash before this line sends nothing twice: email knows the
+			// id, and follow asks it.
 			m.p.Solved(ctx, m.problem(s.project, "send", "", ""))
-			return m.db.In(ctx, s.project, func(tx platdb.Tx) error {
-				_, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'handed', subject = $3, done_at = $4, next_try = $5, error = '' WHERE project_id = $1 AND id = $2`, tx.Project, d.id, msg.Subject, now, now.Add(5*time.Second))
-				return err
-			})
+			return m.took(ctx, d)
 		}
 	}
 	if ctx.Err() != nil {
@@ -223,9 +250,18 @@ func (m *Module) one(ctx context.Context, s *shop, d *send) error {
 	return m.again(ctx, d, now.Add(time.Minute<<(2*d.tries)), 1, err.Error())
 }
 
+// took notes that email has it.
+func (m *Module) took(ctx context.Context, d *send) error {
+	return m.db.In(ctx, d.project, func(tx platdb.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE mail.sends SET taken = true WHERE project_id = $1 AND id = $2`, tx.Project, d.id)
+		return err
+	})
+}
+
+// again plans it for later. What email took is not planned any more.
 func (m *Module) again(ctx context.Context, d *send, at time.Time, tries int, failure string) error {
 	return m.db.In(ctx, d.project, func(tx platdb.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE mail.sends SET next_try = $3, tries = tries + $4, error = $5 WHERE project_id = $1 AND id = $2 AND state = 'planned'`, tx.Project, d.id, at, tries, platdb.Text(failure))
+		_, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'planned', done_at = NULL, next_try = $3, tries = tries + $4, error = $5 WHERE project_id = $1 AND id = $2 AND (state = 'planned' OR state = 'handed' AND NOT taken)`, tx.Project, d.id, at, tries, platdb.Text(failure))
 		return err
 	})
 }
@@ -300,6 +336,13 @@ func (m *Module) against(ctx context.Context, tx platdb.Tx, s *shop, d *send) (s
 		if err != nil {
 			return "", err
 		}
+		for t := range on { // a no that a restored platform database lost
+			if no, err := m.saidNo(ctx, tx.Project, d.p.Email, t); err != nil {
+				return "", err
+			} else if no {
+				delete(on, t)
+			}
+		}
 		if _, ok := on[topic]; !ok && topic != "" || len(on) == 0 {
 			return "They unsubscribed.", nil
 		}
@@ -324,8 +367,9 @@ func (m *Module) against(ctx context.Context, tx platdb.Tx, s *shop, d *send) (s
 			return "The order was refunded.", err
 		}
 	case "abandons":
-		has, err := bought(ctx, tx, d.p.Email, of, s.live())
-		if err != nil || has {
+		var has bool // also what they gave back
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sales.orders o WHERE o.project_id = $1 AND o.email = $2 AND o.live = $4 AND o.status = 'paid' AND (o.offer = $3 OR $3 = ANY(o.gives)))`,
+			tx.Project, d.p.Email, of, s.live()).Scan(&has); err != nil || has {
 			return "They bought it after all.", err
 		}
 		if s.pay == nil {
@@ -344,10 +388,11 @@ func (m *Module) against(ctx context.Context, tx platdb.Tx, s *shop, d *send) (s
 			return "It does not end then any more.", nil
 		}
 		var longer bool
+		const end = `CASE WHEN %[1]s.subscription = '' THEN %[1]s.closes_at ELSE %[1]s.cancels_at END`
 		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sales.orders o JOIN sales.orders x ON x.project_id = $1 AND x.uid = $2
 			WHERE o.project_id = $1 AND o.uid <> $2 AND o.live = x.live AND o.status = 'paid' AND o.ended_at IS NULL AND o.gives @> x.gives AND NOT (o.total > 0 AND o.refunded >= o.total)
 			AND (o.email = x.email OR o.subject <> '' AND o.subject = x.subject)
-			AND CASE WHEN o.subscription = '' THEN o.closes_at IS NULL OR o.closes_at > x.closes_at ELSE o.cancels_at IS NULL AND o.sub_status IN ('active', 'trialing', 'past_due') END)`, tx.Project, d.about.Order).Scan(&longer)
+			AND (o.subscription = '' OR o.sub_status IN ('active', 'trialing', 'past_due')) AND coalesce(`+fmt.Sprintf(end, "o")+`, 'infinity') > `+fmt.Sprintf(end, "x")+`)`, tx.Project, d.about.Order).Scan(&longer)
 		if err != nil || longer {
 			return "They have it for longer already.", err
 		}
@@ -390,20 +435,22 @@ func (m *Module) follow(ctx context.Context, s *shop) error {
 		for _, d := range l {
 			st, why := m.status(ctx, s.project, d.uid)
 			var err error
-			switch st {
-			case email.StatusQueued:
+			switch {
+			case st == "" && !d.taken: // the box stopped before email had it
+				err = m.again(ctx, d, now, 0, "")
+			case st == email.StatusQueued:
 				err = m.db.In(ctx, s.project, func(tx platdb.Tx) error {
-					_, err := tx.Exec(ctx, `UPDATE mail.sends SET next_try = $3 WHERE project_id = $1 AND id = $2`, tx.Project, d.id, now.Add(time.Minute))
+					_, err := tx.Exec(ctx, `UPDATE mail.sends SET next_try = $3, taken = true WHERE project_id = $1 AND id = $2`, tx.Project, d.id, now.Add(time.Minute))
 					return err
 				})
-			case email.StatusSuppressed, email.StatusFailed, email.StatusBounced:
+			case st == email.StatusSuppressed, st == email.StatusFailed, st == email.StatusBounced:
 				if why == "" {
 					why = "The address does not take mail."
 				}
 				err = m.leftOut(ctx, d, why)
 			default:
 				err = m.db.In(ctx, s.project, func(tx platdb.Tx) error {
-					_, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'sent' WHERE project_id = $1 AND id = $2 AND state = 'handed'`, tx.Project, d.id)
+					_, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'sent', taken = true WHERE project_id = $1 AND id = $2 AND state = 'handed'`, tx.Project, d.id)
 					return err
 				})
 			}
@@ -440,6 +487,10 @@ func (m *Module) MayLeave(ctx context.Context, project, id string) (why string, 
 			why = "The person was deleted."
 			return nil
 		}
+		if d.state == "skipped" {
+			why = d.why
+			return nil
+		}
 		var paused bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mail.pauses WHERE project_id = $1 AND (name = '' OR name = $2))`, tx.Project, d.email).Scan(&paused); err != nil {
 			return err
@@ -447,7 +498,9 @@ func (m *Module) MayLeave(ctx context.Context, project, id string) (why string, 
 		if paused {
 			return errors.New("paused")
 		}
-		why, err = m.against(ctx, tx, s, d)
+		if why, err = m.against(ctx, tx, s, d); err == nil && why == "" {
+			why = m.tooLate(s, d, platdb.MS(m.now())) // it waited in a pause, or for the relay
+		}
 		return err
 	})
 	return why, err
@@ -477,7 +530,7 @@ func (m *Module) Heard(ctx context.Context, project, id, _, event string) error 
 	if event == "complaint" {
 		what = "complained"
 	}
-	if err := m.leave(ctx, project, d.p.uid, "", "mail service", what); err != nil || what == "stopped" {
+	if _, err := m.leave(ctx, project, d.p.uid, nil, "mail service", what); err != nil || what == "stopped" {
 		return err
 	}
 	now := platdb.MS(m.now())
@@ -504,8 +557,11 @@ func (m *Module) Heard(ctx context.Context, project, id, _, event string) error 
 
 type mark struct {
 	Home string `json:"home"` // the machine
-	Last int64  `json:"last"` // the newest planned email
+	Word string `json:"word"` // as in mail.mark of the platform database
+	Next string `json:"next"` // or this, while it changes
 }
+
+const cameBack = "It was restored from a backup, so emails sent since then might go out again."
 
 // held says why nothing may be sent from this box, "" when it may. A box
 // that was restored from a backup, or is a copy of another, does not know
@@ -515,59 +571,77 @@ func (m *Module) held(ctx context.Context) (string, error) {
 	if err != nil || len(why) > 0 {
 		return string(why), err
 	}
-	b, ok, err := m.p.DB.KVGet(ctx, kvNS, "mark")
-	if err != nil || !ok {
+	b, known, err := m.p.DB.KVGet(ctx, kvNS, "mark")
+	if err != nil {
 		return "", err
 	}
 	var was mark
-	if err := json.Unmarshal(b, &was); err != nil {
+	if known {
+		if err := json.Unmarshal(b, &was); err != nil {
+			return "", err
+		}
+	}
+	// A restore of the box's state says so (backup's adoptState): then both
+	// databases are of the same, older day.
+	_, restored, err := m.p.DB.KVGet(ctx, kvNS, "restored")
+	if err != nil {
+		return "", err
+	}
+	word, err := m.word(ctx)
+	if err != nil {
 		return "", err
 	}
 	reason := ""
-	if was.Home != m.home() {
+	switch {
+	case known && was.Home != m.home():
 		reason = "This server has the data of another one. If the other still runs, both would send the same emails."
-	} else if last, err := m.last(ctx); err != nil {
-		return "", err
-	} else if last < was.Last {
-		reason = "The database was restored from a backup, so emails sent since then might go out again."
-	}
-	if reason == "" {
+	case restored, word != was.Word && word != was.Next:
+		reason = cameBack
+	default:
 		return "", nil
 	}
 	m.p.Report(ctx, m.problem("", "held", "The mailroom waits for you before it sends anything", reason))
 	return reason, m.p.DB.KVPut(ctx, kvNS, "held", []byte(reason))
 }
 
-func (m *Module) last(ctx context.Context) (n int64, err error) {
+func (m *Module) word(ctx context.Context) (word string, err error) {
 	err = m.db.Every(ctx, func(tx platdb.Tx) error {
-		return tx.QueryRow(ctx, `SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM mail.sends_id_seq`).Scan(&n)
+		return tx.QueryRow(ctx, `SELECT coalesce((SELECT word FROM mail.mark), '')`).Scan(&word)
 	})
-	return n, err
+	return word, err
 }
 
+// keepMark changes the word in both databases, so that a copy of either from
+// before what just went out is known as one.
 func (m *Module) keepMark(ctx context.Context) error {
-	if why, err := m.held(ctx); err != nil || why != "" {
-		return err
-	}
-	last, err := m.last(ctx)
+	word, err := m.word(ctx)
 	if err != nil {
 		return err
 	}
-	b, _ := json.Marshal(mark{m.home(), last})
-	if was, _, err := m.p.DB.KVGet(ctx, kvNS, "mark"); err != nil || string(was) == string(b) {
+	x := mark{m.home(), word, rand.Text()}
+	put := func() error {
+		b, _ := json.Marshal(x)
+		return m.p.DB.KVPut(ctx, kvNS, "mark", b)
+	}
+	if err := put(); err != nil {
 		return err
 	}
-	return m.p.DB.KVPut(ctx, kvNS, "mark", b)
+	if err := m.db.Every(ctx, func(tx platdb.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO mail.mark (word) VALUES ($1) ON CONFLICT (one) DO UPDATE SET word = $1`, x.Next)
+		return err
+	}); err != nil {
+		return err
+	}
+	x.Word, x.Next = x.Next, ""
+	return put()
 }
 
 // release lets a held box send again.
 func (m *Module) release(ctx context.Context) error {
-	last, err := m.last(ctx)
-	if err != nil {
+	if err := m.keepMark(ctx); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(mark{m.home(), last})
-	if err := m.p.DB.KVPut(ctx, kvNS, "mark", b); err != nil {
+	if err := m.p.DB.KVDelete(ctx, kvNS, "restored"); err != nil {
 		return err
 	}
 	m.p.Solved(ctx, m.problem("", "held", "", ""))
@@ -671,7 +745,7 @@ func (m *Module) compose(ctx context.Context, s *shop, d *send) (msg *email.Mess
 		return nil, "", err
 	}
 	if w.Skip != "" {
-		return nil, oneLine(w.Skip, 300), nil
+		return nil, w.Skip, nil
 	}
 	return m.lay(ctx, s, d, *w, false)
 }
@@ -690,7 +764,13 @@ func (m *Module) askWords(ctx context.Context, s *shop, d *send, preview bool) (
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return nil, fmt.Errorf("%s did not answer with JSON: %w", s.room.Write, err)
 	}
-	if w.Skip == "" && (strings.TrimSpace(w.Subject) == "" || w.Words == "" && w.HTML == "" && w.Text == "") {
+	if w.Skip != "" {
+		if w.Skip = oneLine(w.Skip, 300); w.Skip == "" {
+			w.Skip = "Your site left it out."
+		}
+		return &w, nil
+	}
+	if strings.TrimSpace(w.Subject) == "" || w.Words == "" && w.HTML == "" && w.Text == "" {
 		return nil, fmt.Errorf("%s answered without a subject, or without words, html or text", s.room.Write)
 	}
 	return &w, nil

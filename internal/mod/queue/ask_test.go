@@ -17,7 +17,9 @@ func TestAsk(t *testing.T) {
 	a = newApp(t, e.Engine, proj)
 	a.handle("/mail", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"subject":"Hello"}`) })
 	a.handle("/broken", func(w http.ResponseWriter, r *http.Request) { http.Error(w, `{"error":"no such booking"}`, 500) })
-	a.handle("/moved", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/mail", http.StatusTemporaryRedirect) })
+	a.handle("/moved", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/mail", http.StatusTemporaryRedirect)
+	})
 	ctx := context.Background()
 
 	raw, err := e.ask(ctx, proj, "web", "/mail", []byte(`{"email":"welcome"}`))

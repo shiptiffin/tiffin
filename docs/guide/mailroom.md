@@ -96,7 +96,8 @@ emails: {
 - An email that isn't about a date waits a day when the person got another one from you today.
 - Right before an email leaves, everything is checked again: they are still on the list, haven't
   bought it, haven't moved the date. What doesn't go says why in the dashboard.
-- A new email is for what happens from then on. It never goes to everybody who joined before.
+- A new email is for what happens from then on. It never goes to everybody who joined before. One
+  about a date or an end goes to everybody whose day is still to come, also if they gave it earlier.
 - Change the words and the next one out has them. Take an email away and what was planned goes too.
 
 ## The words
@@ -243,8 +244,9 @@ People who never press the button in the confirmation are gone after a week.
 
 - Nobody's opens or clicks are followed, and your mail service's own tracking is switched off for
   these emails.
-- They use at most half of the project's hourly limit, so a sign-in link never waits behind
-  an announcement.
+- Announcements and emails that can wait use at most half of the project's hourly limit, and those
+  that answer somebody at once, such as a welcome, up to three quarters. So a sign-in link always
+  finds room.
 - An email that may have arrived is never sent again, even when the box was cut off in the middle.
 - After a restore from a backup, or on a copy of a box, nothing is sent until you say that this is the
   one: `tiffin mailroom release`.

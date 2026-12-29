@@ -119,7 +119,9 @@ CREATE TABLE mail.sends (
 	tries      integer NOT NULL DEFAULT 0,
 	error      text NOT NULL DEFAULT '',  -- of the last try to write it
 	next_try   timestamptz NOT NULL,
-	state      text NOT NULL DEFAULT 'planned' CHECK (state IN ('planned', 'handed', 'sent', 'skipped')), -- handed: email has it
+	version    integer NOT NULL DEFAULT 0, -- of what the app asked: only the version that was read goes
+	state      text NOT NULL DEFAULT 'planned' CHECK (state IN ('planned', 'handed', 'sent', 'skipped')), -- handed: given to email
+	taken      boolean NOT NULL DEFAULT false, -- email said it has it
 	why        text NOT NULL DEFAULT '',  -- skipped: in words
 	subject    text NOT NULL DEFAULT '',
 	done_at    timestamptz,
@@ -129,11 +131,19 @@ CREATE TABLE mail.sends (
 	UNIQUE (project_id, person_id, email, cause),
 	FOREIGN KEY (project_id, person_id) REFERENCES mail.people (project_id, id) ON DELETE CASCADE
 );
-CREATE INDEX sends_due ON mail.sends (next_try) WHERE state IN ('planned', 'handed');
+CREATE INDEX sends_due ON mail.sends (project_id, state, next_try) WHERE state IN ('planned', 'handed');
+CREATE INDEX sends_gone ON mail.sends (project_id, done_at) WHERE state IN ('handed', 'sent');
 CREATE INDEX sends_email ON mail.sends (project_id, email, state, done_at DESC);
 CREATE INDEX sends_person ON mail.sends (project_id, person_id, id DESC);
 CREATE INDEX sends_cause ON mail.sends (project_id, cause);
 CALL core.guard('mail.sends');
+
+-- A word that changes whenever emails go out, kept here and in the box's state
+-- database: when the two differ, one of them came back from a backup.
+CREATE TABLE mail.mark (
+	one  boolean PRIMARY KEY DEFAULT true CHECK (one),
+	word text NOT NULL
+);
 
 -- For the email about a checkout left unpaid: the buyer ticked that they want
 -- a reminder, and Stripe closed the checkout without a payment (which is not

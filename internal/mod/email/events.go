@@ -263,7 +263,15 @@ func (m *Module) applyEvents(ctx context.Context, p *platform.Platform, provider
 			// Of mail a person can say no to: that is a no to it, and only a
 			// complaint is one to everything else. Told before the event
 			// counts as seen, so a failure has the provider send it again.
+			// One that was seen is not told again: they may have come back since.
 			if r, err := getRecord(ctx, db, project, id); err == nil && r.Source == SourceMailroom {
+				var seen bool
+				if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM email_events WHERE provider = ? AND key = ?)`, provider, ev.Key).Scan(&seen); err != nil {
+					return matched, err
+				}
+				if seen {
+					continue
+				}
 				room := m.mailroom()
 				if room == nil {
 					return matched, errors.New("the mailroom is not running")

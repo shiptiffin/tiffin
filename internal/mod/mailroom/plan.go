@@ -41,6 +41,7 @@ type planned struct {
 	cause  string
 	about  about
 	at     time.Time
+	stamp  time.Time // for the message's id, when at may differ the next time
 }
 
 // begin notes since when each email is there. One that starts with something
@@ -162,7 +163,23 @@ func (m *Module) due(ctx context.Context, tx platdb.Tx, s *shop, name string, si
 	morning := func(t time.Time) time.Time {
 		return time.Date(t.Year(), t.Month(), t.Day(), dateHour, 0, 0, 0, time.UTC)
 	}
-	fresh := func(at time.Time) bool { return !at.Before(since) && at.After(now.Add(-late)) }
+	// An email about a day goes to everybody whose day is ahead, unless the
+	// time to write was before the email was there, or is long gone.
+	floor := now.Add(-late)
+	if since.After(floor) {
+		floor = since
+	}
+	first := floor.Add(-dateHour * time.Hour) // the first day still worth it
+	if before.N > 0 {
+		first = before.From(first)
+	} else {
+		first = after.Until(first)
+	}
+	if d := first.UTC().Truncate(24 * time.Hour); d.Before(first) {
+		first = d.AddDate(0, 0, 1)
+	} else {
+		first = d
+	}
 	const none = ` AND NOT EXISTS (SELECT 1 FROM mail.sends d WHERE d.project_id = $1 AND d.person_id = p.id AND d.email = $2 AND d.cause = `
 	var out []planned
 	switch kind {
@@ -188,7 +205,7 @@ func (m *Module) due(ctx context.Context, tx platdb.Tx, s *shop, name string, si
 		}
 		rows, err := tx.Query(ctx, `SELECT p.id, p.email, p.facts->>$3 FROM mail.joins j JOIN mail.people p ON p.project_id = $1 AND p.id = j.person_id
 			WHERE j.project_id = $1 AND j.topic = $4 AND j.joined_at IS NOT NULL AND j.left_at IS NULL AND p.stopped_at IS NULL AND p.facts->>$3 ~ '^\d{4}-\d\d-\d\d$'
-			AND p.facts->>$3 >= $5`+none+`'date:' || (p.facts->>$3)) LIMIT 5000`, tx.Project, name, of, s.room.TopicOf(e), now.AddDate(-1, 0, -8).Format(time.DateOnly))
+			AND p.facts->>$3 >= $5`+none+`'date:' || (p.facts->>$3)) ORDER BY 3 LIMIT 5000`, tx.Project, name, of, s.room.TopicOf(e), first.Format(time.DateOnly))
 		if err != nil {
 			return nil, err
 		}
@@ -199,10 +216,8 @@ func (m *Module) due(ctx context.Context, tx platdb.Tx, s *shop, name string, si
 			if err != nil {
 				return nil
 			}
-			if x.at = when(morning(t)); fresh(x.at) {
-				x.cause, x.about = "date:"+day, about{Day: day}
-				out = append(out, x)
-			}
+			x.at, x.cause, x.about = when(morning(t)), "date:"+day, about{Day: day}
+			out = append(out, x)
 			return nil
 		})
 		return out, err
@@ -211,7 +226,7 @@ func (m *Module) due(ctx context.Context, tx platdb.Tx, s *shop, name string, si
 		if of == manifest.AnyOffer {
 			offer = ""
 		}
-		rows, err := tx.Query(ctx, `SELECT p.id, p.email, o.uid, o.offer, o.paid_at, o.closes_at FROM sales.orders o JOIN mail.people p ON p.project_id = $1 AND p.email = o.email
+		rows, err := tx.Query(ctx, `SELECT p.id, p.email, o.uid, o.offer, o.paid_at, CASE WHEN o.subscription = '' THEN o.closes_at ELSE coalesce(o.cancels_at, o.paid_until) END FROM sales.orders o JOIN mail.people p ON p.project_id = $1 AND p.email = o.email
 			WHERE o.project_id = $1 AND o.status = 'paid' AND o.live AND $5 AND o.paid_at >= $4 AND ($3 = '' OR o.offer = $3) AND o.source <> '' AND p.stopped_at IS NULL`+none+`o.uid) LIMIT 5000`,
 			tx.Project, name, offer, since, s.live())
 		if err != nil {
@@ -230,8 +245,8 @@ func (m *Module) due(ctx context.Context, tx platdb.Tx, s *shop, name string, si
 	case "ends":
 		rows, err := tx.Query(ctx, `SELECT p.id, p.email, o.uid, u.t FROM sales.orders o JOIN mail.people p ON p.project_id = $1 AND p.email = o.email
 			CROSS JOIN LATERAL (SELECT CASE WHEN o.subscription = '' THEN o.closes_at ELSE o.cancels_at END AS t) u
-			WHERE o.project_id = $1 AND o.status = 'paid' AND o.live AND $4 AND o.offer = $3 AND o.ended_at IS NULL AND u.t > $5 AND p.stopped_at IS NULL`+
-			none+`o.uid || ':' || to_char(u.t AT TIME ZONE 'UTC', 'YYYY-MM-DD')) LIMIT 5000`, tx.Project, name, of, s.live(), now.AddDate(-1, 0, -8))
+			WHERE o.project_id = $1 AND o.status = 'paid' AND o.live AND $4 AND o.offer = $3 AND o.ended_at IS NULL AND u.t >= $5 AND p.stopped_at IS NULL`+
+			none+`o.uid || ':' || to_char(u.t AT TIME ZONE 'UTC', 'YYYY-MM-DD')) ORDER BY u.t LIMIT 5000`, tx.Project, name, of, s.live(), first)
 		if err != nil {
 			return nil, err
 		}
@@ -239,19 +254,18 @@ func (m *Module) due(ctx context.Context, tx platdb.Tx, s *shop, name string, si
 		var order string
 		var until time.Time
 		_, err = pgx.ForEachRow(rows, []any{&x.person, &x.email, &order, &until}, func() error {
-			if x.at = when(morning(until.UTC())); fresh(x.at) {
-				x.cause, x.about = order+":"+dayOf(&until), about{Order: order, Offer: of, Until: dayOf(&until)}
-				out = append(out, x)
-			}
+			x.at, x.cause, x.about = when(morning(until.UTC())), order+":"+dayOf(&until), about{Order: order, Offer: of, Until: dayOf(&until)}
+			out = append(out, x)
 			return nil
 		})
 		return out, err
-	case "abandons":
+	case "abandons": // once per person and offer, whatever the email is called
 		rows, err := tx.Query(ctx, `SELECT DISTINCT ON (o.email) o.email, o.uid, o.created_at, o.lapsed_at FROM sales.orders o
-			WHERE o.project_id = $1 AND o.offer = $3 AND o.live AND $5 AND o.remind AND o.lapsed_at >= $4 AND o.email <> ''
+			WHERE o.project_id = $1 AND o.offer = $2 AND o.live AND $4 AND o.remind AND o.lapsed_at >= $3 AND o.email <> ''
+			AND NOT EXISTS (SELECT 1 FROM mail.forgotten f WHERE f.project_id = $1 AND f.hash = sha256(convert_to(o.email, 'UTF8')))
 			AND NOT EXISTS (SELECT 1 FROM mail.people p WHERE p.project_id = $1 AND p.email = o.email AND (p.stopped_at IS NOT NULL
-				OR EXISTS (SELECT 1 FROM mail.sends d WHERE d.project_id = $1 AND d.person_id = p.id AND d.email = $2 AND d.cause = 'offer:' || $3))) ORDER BY o.email, o.id DESC LIMIT 1000`,
-			tx.Project, name, of, since, s.live())
+				OR EXISTS (SELECT 1 FROM mail.sends d WHERE d.project_id = $1 AND d.person_id = p.id AND d.cause = 'offer:' || $2))) ORDER BY o.email, o.id DESC LIMIT 1000`,
+			tx.Project, of, since, s.live())
 		if err != nil {
 			return nil, err
 		}
@@ -302,8 +316,11 @@ func put(ctx context.Context, tx platdb.Tx, email string, l []planned, now time.
 			if err != nil {
 				return err
 			}
-			at := platdb.MS(x.at)
-			uids, people, causes, abouts, ats = append(uids, messageID(tx.Project, email, x.email, x.cause, at)), append(people, x.person), append(causes, x.cause), append(abouts, string(b)), append(ats, at)
+			at, stamp := platdb.MS(x.at), platdb.MS(x.at)
+			if !x.stamp.IsZero() {
+				stamp = x.stamp
+			}
+			uids, people, causes, abouts, ats = append(uids, messageID(tx.Project, email, x.email, x.cause, stamp)), append(people, x.person), append(causes, x.cause), append(abouts, string(b)), append(ats, at)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO mail.sends (project_id, uid, person_id, email, cause, about, at, next_try, created_at)
 			SELECT $1, u, p, $2, c, a::jsonb, t, t, $3 FROM unnest($4::text[], $5::bigint[], $6::text[], $7::text[], $8::timestamptz[]) AS x(u, p, c, a, t) ON CONFLICT DO NOTHING`,
@@ -320,33 +337,41 @@ func put(ctx context.Context, tx platdb.Tx, email string, l []planned, now time.
 const audience = `FROM mail.people p WHERE p.project_id = $1 AND p.stopped_at IS NULL AND EXISTS (SELECT 1 FROM mail.joins j
 	WHERE j.project_id = $1 AND j.person_id = p.id AND j.joined_at IS NOT NULL AND j.left_at IS NULL AND ($2 = '' OR j.topic = $2))`
 
-// startAnnouncements writes down who gets the ones whose time has come, and
-// closes those that are through.
+// startAnnouncements starts the ones whose time has come, and closes those
+// that are through.
 func (m *Module) startAnnouncements(ctx context.Context, tx platdb.Tx, now time.Time) error {
-	rows, err := tx.Query(ctx, `UPDATE mail.announcements SET state = 'sending' WHERE project_id = $1 AND state = 'scheduled' AND at <= $2 RETURNING uid, topic`, tx.Project, now)
+	rows, err := tx.Query(ctx, `SELECT uid FROM mail.announcements WHERE project_id = $1 AND state = 'scheduled' AND at <= $2`, tx.Project, now)
 	if err != nil {
 		return err
 	}
-	type ann struct{ uid, topic string }
-	l, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (a ann, err error) { return a, r.Scan(&a.uid, &a.topic) })
+	l, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return err
 	}
-	for _, a := range l {
-		rows, err := tx.Query(ctx, `SELECT p.id, p.email `+audience, tx.Project, a.topic)
-		if err != nil {
-			return err
-		}
-		var to []planned
-		x := planned{cause: a.uid, at: now}
-		if _, err := pgx.ForEachRow(rows, []any{&x.person, &x.email}, func() error { to = append(to, x); return nil }); err != nil {
-			return err
-		}
-		if err := put(ctx, tx, "", to, now); err != nil {
+	for _, uid := range l {
+		if _, err := startAnnouncement(ctx, tx, uid, now); err != nil {
 			return err
 		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE mail.announcements a SET state = 'sent', done_at = $2 WHERE a.project_id = $1 AND a.state = 'sending'
 		AND NOT EXISTS (SELECT 1 FROM mail.sends d WHERE d.project_id = $1 AND d.cause = a.uid AND d.state IN ('planned', 'handed'))`, tx.Project, now)
 	return err
+}
+
+// startAnnouncement writes down who gets one: whoever is on its list now.
+func startAnnouncement(ctx context.Context, tx platdb.Tx, uid string, now time.Time) (people int64, err error) {
+	var topic string
+	x := planned{cause: uid, at: now}
+	if err := tx.QueryRow(ctx, `UPDATE mail.announcements SET state = 'sending' WHERE project_id = $1 AND uid = $2 AND state = 'scheduled' RETURNING topic, created_at`, tx.Project, uid).Scan(&topic, &x.stamp); err != nil {
+		return 0, err
+	}
+	rows, err := tx.Query(ctx, `SELECT p.id, p.email `+audience, tx.Project, topic)
+	if err != nil {
+		return 0, err
+	}
+	var to []planned
+	if _, err := pgx.ForEachRow(rows, []any{&x.person, &x.email}, func() error { to = append(to, x); return nil }); err != nil {
+		return 0, err
+	}
+	return int64(len(to)), put(ctx, tx, "", to, now)
 }

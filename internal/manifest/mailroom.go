@@ -239,6 +239,7 @@ func mailroomErrors(r *Mailroom, pay *Payments) (errs []FieldError) {
 			bad(at, "%q is not one of services.payments.offers", v)
 		}
 	}
+	left := map[string]bool{} // offers with an email about an unfinished checkout
 	for _, key := range sortedKeys(r.Emails) {
 		e, at := r.Emails[key], "/emails/"+escapePointer(key)
 		if !offerRe.MatchString(key) {
@@ -275,6 +276,10 @@ func mailroomErrors(r *Mailroom, pay *Payments) (errs []FieldError) {
 					bad(at+"/abandons", "only an offer the plain form sells can be offered again by email")
 				}
 			}
+			if left[of] {
+				bad(at+"/abandons", "another email is about %q already: whoever leaves a checkout is reminded once", of)
+			}
+			left[of] = true
 			known["offer"] = true
 		case "ends":
 			offer(at+"/ends", of)

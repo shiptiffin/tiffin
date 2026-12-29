@@ -7,16 +7,19 @@ import (
 )
 
 // secretRe matches Tiffin's own credentials (API keys and session tokens,
-// login codes, analytics keys), so logs, reported errors and traces never
-// keep one, even when a process prints it.
-var secretRe = regexp.MustCompile(`\b(tfn|tfl|tak)_[a-z0-9]{16,}`)
+// login codes, analytics keys, and the keys apps get as <kind>_<project>_<mac>),
+// so logs, reported errors and traces never keep one, even when a process
+// prints it.
+var secretRe = regexp.MustCompile(`\b(?:(tfn|tfl|tak)_[a-z0-9]{16,}|(tak|tpk|tmk|tvk)_[a-z][a-z0-9-]{0,39}_[a-f0-9]{16,})`)
+
+var secretStarts = []string{"tfn_", "tfl_", "tak_", "tpk_", "tmk_", "tvk_"}
 
 // Redact masks Tiffin credentials in s: tfn_[redacted].
 func Redact(s string) string {
 	if !strings.Contains(s, "_") {
 		return s
 	}
-	return secretRe.ReplaceAllString(s, "${1}_[redacted]")
+	return secretRe.ReplaceAllString(s, "${1}${2}_[redacted]")
 }
 
 // RedactBytes masks Tiffin credentials in text (JSON, log output) without
@@ -47,18 +50,21 @@ func RedactBytes(b []byte) []byte {
 // first part of a credential, which waits for the rest.
 func RedactSafeLen(b []byte) int {
 	i := len(b) - 1
-	for i >= 0 && (b[i] >= 'a' && b[i] <= 'z' || b[i] >= '0' && b[i] <= '9' || b[i] == '_') {
+	for i >= 0 && (b[i] >= 'a' && b[i] <= 'z' || b[i] >= '0' && b[i] <= '9' || b[i] == '_' || b[i] == '-') {
 		i--
 	}
-	// b[i+1:] is the trailing word: hold it if it starts like a credential
-	// (or is a prefix of one's start).
-	tail := b[i+1:]
-	if len(tail) > 128 { // longer than any credential: nothing to wait for
-		return len(b)
-	}
-	for _, p := range []string{"tfn_", "tfl_", "tak_"} {
-		if bytes.HasPrefix(tail, []byte(p)) || (len(tail) < len(p) && len(tail) > 0 && strings.HasPrefix(p, string(tail))) {
-			return i + 1
+	// From the trailing word on, hold what starts like a credential (or is a
+	// prefix of one's start). A dash begins a new one, or is in a project's
+	// name.
+	for j := max(i+1, len(b)-128); j < len(b); j++ { // none is longer
+		if j > i+1 && b[j-1] != '-' {
+			continue
+		}
+		tail := b[j:]
+		for _, p := range secretStarts {
+			if bytes.HasPrefix(tail, []byte(p)) || len(tail) < len(p) && strings.HasPrefix(p, string(tail)) {
+				return j
+			}
 		}
 	}
 	return len(b)

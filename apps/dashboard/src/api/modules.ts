@@ -682,7 +682,8 @@ export const mailroomApi = {
   /** An announcement as people would get it; nothing is kept. */
   look: (p: string, l: MailLetter) => request<MailPreview>("POST", `${M(p)}/look`, l),
   tryOut: (p: string, id: string, to: string) => request<void>("POST", `${M(p)}/announcements/${e(id)}/test`, { to }),
-  send: (p: string, id: string, people: number, at?: string) => request<Announcement>("POST", `${M(p)}/announcements/${e(id)}/send`, { people, ...(at ? { at } : {}) }),
+  /** read: changedAt of the draft that was looked at. */
+  send: (p: string, id: string, how: { people: number; at?: string; read?: string }) => request<Announcement>("POST", `${M(p)}/announcements/${e(id)}/send`, how),
   halt: (p: string, id: string) => request<Announcement>("POST", `${M(p)}/announcements/${e(id)}/stop`),
   discard: (p: string, id: string) => request<void>("DELETE", `${M(p)}/announcements/${e(id)}`),
   box: () => request<S["MailroomBoxInfo"]>("GET", "/v1/mailroom/box"),

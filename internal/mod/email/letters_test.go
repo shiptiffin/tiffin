@@ -83,6 +83,18 @@ func TestSendOnce(t *testing.T) {
 	if _, why := Standing(r.ctx, r.p, "shop", id2); why != "They unsubscribed." {
 		t.Error(why)
 	}
+	// A mail service that tells of an unsubscribe twice is heard once: they
+	// may have signed up again in between.
+	for range 2 {
+		if _, err := mod.applyEvents(r.ctx, r.p, ProviderSendGrid, []inEvent{{Event: Event{Provider: ProviderSendGrid, Type: EventComplained, Recipient: "ann@inbox.dev", At: time.Now()}, Key: "unsub/1", TiffinID: id1, suppress: "unsubscribe"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room.mu.Lock()
+	if len(room.heard) != 1 {
+		t.Errorf("heard %v", room.heard)
+	}
+	room.mu.Unlock()
 	// The mailroom can't say: it is held, and other mail is not.
 	room.set("", errors.New("the database is starting"))
 	once(id3)

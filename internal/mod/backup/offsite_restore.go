@@ -360,6 +360,11 @@ func adoptState(ctx context.Context, p *platform.Platform, path, keyPath string,
 		}
 	}
 
+	// The mailroom has to know that its record of what went out is old.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO kv(ns, key, value) SELECT 'mailroom', 'restored', CAST('yes' AS BLOB) WHERE EXISTS (SELECT 1 FROM kv WHERE ns = 'mailroom' AND key = 'mark') ON CONFLICT(ns, key) DO NOTHING`); err != nil {
+		return err
+	}
+
 	// 4. Every resource converges again here.
 	at := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `UPDATE resource_status SET state = 'pending', message = 'restored; converging', updated_at = ?`, at); err != nil {

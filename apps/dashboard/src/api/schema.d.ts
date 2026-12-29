@@ -4855,7 +4855,7 @@ export interface paths {
         put?: never;
         /**
          * Send an announcement
-         * @description Emails it once to everybody on its topic who is on it when it goes, now or at a time. An email that is out can't be taken back; tiffin mailroom halt stops the rest. Say how many people you mean to reach: it is refused when that many are not there.
+         * @description Emails it once to everybody on its topic who is on it when it goes, now or at a time. An email that is out can't be taken back; tiffin mailroom halt stops the rest. Say how many people you mean to reach: it is refused when the list has another number by then.
          */
         post: operations["mailroom-send"];
         delete?: never;
@@ -12488,6 +12488,11 @@ export interface components {
              * @description How many people it goes to, as tiffin mailroom announcement says
              */
             people: number;
+            /**
+             * Format: date-time
+             * @description changedAt of the draft you read: it is refused when somebody changed it since
+             */
+            read?: string;
         };
         MailroomAnnouncement: {
             /** Format: date-time */

@@ -157,7 +157,7 @@ func (m *Module) spec(ctx context.Context, project string) (*manifest.Payments, 
 }
 
 // Kinds: the payments section is a service.
-func (*Module) Kinds() []string { return []string{change.KindService} }
+func (*Module) Kinds() []string { return []string{change.KindService + "/payments"} }
 
 // Reconcile settles which Stripe account the project sells through and makes
 // its products there. A Stripe that can't be reached doesn't hold up the

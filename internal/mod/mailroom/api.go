@@ -3,6 +3,7 @@ package mailroom
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -250,8 +251,10 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 				Project string `path:"project" pattern:"^[a-z][a-z0-9-]{0,39}$" doc:"Project"`
 				Email   string `query:"email" maxLength:"40" doc:"Only this email (default: everything the project's mailroom sends)"`
 			}) (*statusOut, error) {
-				scope := tokens.ScopeApplyReversible
-				s, err := room(ctx, scope, in.Project)
+				s, err := room(ctx, tokens.ScopeApplyReversible, in.Project)
+				if err == nil && !on { // what waits goes out
+					err = api.PrincipalFrom(ctx).Require(tokens.ScopeApplyOutbound, in.Project)
+				}
 				if err == nil && in.Email != "" {
 					err = one(s, in.Email)
 				}
@@ -337,7 +340,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			if err := allow(ctx, tokens.ScopeApplyReversible, in.Project); err != nil {
 				return nil, err
 			}
-			if err := m.leave(ctx, in.Project, in.Person, "", "owner", "stopped"); err != nil {
+			if _, err := m.leave(ctx, in.Project, in.Person, nil, "owner", "stopped"); err != nil {
 				return nil, told(err)
 			}
 			audit(ctx, "mailroom.stop", in.Project, map[string]any{"person": in.Person})
@@ -467,15 +470,20 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 
 	huma.Register(a, api.Outbound(api.Op("mailroom-send", http.MethodPost, "/v1/projects/{project}/mailroom/announcements/{announcement}/send", "mailroom send", api.RiskDestructive, "Send an announcement",
 		"Emails it once to everybody on its topic who is on it when it goes, now or at a time. An email that is out can't be taken back; tiffin mailroom halt stops the rest. "+
-			"Say how many people you mean to reach: it is refused when that many are not there.", tag)),
+			"Say how many people you mean to reach: it is refused when the list has another number by then.", tag)),
 		api.Wrap(func(ctx context.Context, in *struct {
 			Project      string `path:"project" pattern:"^[a-z][a-z0-9-]{0,39}$" doc:"Project"`
 			Announcement string `path:"announcement" pattern:"^ann_[0-9A-Z]{26}$" doc:"Announcement id (ann_...)"`
 			Body         struct {
 				People int64      `json:"people" minimum:"1" doc:"How many people it goes to, as tiffin mailroom announcement says"`
 				At     *time.Time `json:"at,omitempty" doc:"When (default: now)"`
+				Read   *time.Time `json:"read,omitempty" doc:"changedAt of the draft you read: it is refused when somebody changed it since"`
 			}
 		}) (*annOut, error) {
+			// Also when mail doesn't leave the box yet: by its time it may.
+			if err := allow(ctx, tokens.ScopeApplyOutbound, in.Project); err != nil {
+				return nil, err
+			}
 			s, err := sending(ctx, in.Project)
 			if err != nil {
 				return nil, err
@@ -494,11 +502,10 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 					return nil, api.NewProblem(422, "validation", "pick a time from now to a year ahead")
 				}
 			}
-			// A few more or fewer since it was looked at is no other audience.
-			if d := x.People - in.Body.People; x.People == 0 || max(d, -d) > max(5, x.People/20) {
-				return nil, api.NewProblem(409, "precondition", "it would go to "+strconv.FormatInt(x.People, 10)+" people, not "+strconv.FormatInt(in.Body.People, 10))
+			if in.Body.Read != nil && !platdb.MS(*in.Body.Read).Equal(x.ChangedAt) {
+				return nil, told(errChanged)
 			}
-			if err := m.goAnnouncement(ctx, in.Project, in.Announcement, at); err != nil {
+			if err := m.goAnnouncement(ctx, in.Project, x, in.Body.People, at); err != nil {
 				return nil, told(err)
 			}
 			audit(ctx, "mailroom.send", in.Project, map[string]any{"announcement": in.Announcement, "people": x.People, "at": at.UTC()})
@@ -632,14 +639,15 @@ func (m *Module) discard(ctx context.Context, project, uid string) error {
 	})
 }
 
-// pace is how many emails a minute may go: half of what the project may
-// send, so that sign-in links and receipts always find room.
-func (m *Module) pace(ctx context.Context, project string) (int, error) {
+// pace is how many emails may go so that sign-in links and receipts always
+// find room: a minute, for those that can wait, half of what the project may
+// send; an hour, for those that answer somebody, three quarters.
+func (m *Module) pace(ctx context.Context, project string) (minute, hour int, err error) {
 	rate, err := email.RatePerHour(ctx, m.p, project)
 	if err != nil || rate <= 0 {
-		return 60, err
+		return 60, math.MaxInt32, err
 	}
-	return max(rate/120, 1), nil
+	return max(rate/120, 1), max(rate*3/4, 1), nil
 }
 
 func (m *Module) reach(ctx context.Context, project, topic string) (people, minutes int64, err error) {
@@ -648,7 +656,7 @@ func (m *Module) reach(ctx context.Context, project, topic string) (people, minu
 	}); err != nil {
 		return 0, 0, err
 	}
-	n, err := m.pace(ctx, project)
+	n, _, err := m.pace(ctx, project)
 	return people, (people + int64(n) - 1) / int64(n), err
 }
 

@@ -278,7 +278,9 @@ is a network namespace per app, with box services on an address of their own):
 - **Port 25 is blocked for apps:** their mail goes through the box (`SMTP_URL`).
 - **Hetzner blocks outbound port 465** on new servers (and 25). Use a relay on port 587
   with STARTTLS; Cloudflare Email Service's SMTP is on 465, so it doesn't work there.
-- **No inbound mail yet:** the box can't receive email for your domains.
+- **No inbound mail yet:** the box can't receive email for your domains. An answer
+  to a Mailroom email goes to the address it came from, and arrives only if that address has
+  a mailbox somewhere else.
 - Each project may send 300 messages an hour by default.
 - **Relayed mail comes only from the project's own senders:** `<project>@<box domain>`
   or its one verified sending domain. A project can't send from several domains.
@@ -510,6 +512,7 @@ including memory use, build times and when to give an app its own box.
 | Live progress streams | 200 open per project | |
 | Front desk | $2 a day for all of them; 6 messages a minute and 40 a day per visitor, 400 a day per project, 30 per conversation | `tiffin desk limits` (the dollars) |
 | Email | 300 messages an hour | `tiffin email rate-limit set` |
+| [Mailroom](https://shiptiffin.com/docs/mailroom.md) | half of the project's email limit for automatic emails and announcements, so 150 an hour, and up to three quarters with those that go at once, such as a welcome; an email that isn't about a date waits a day after another one to the same person | `tiffin email rate-limit set` |
 | Rollbacks and version addresses | the last 3 production deploys, 0 to 20 per project (at most 1 while the data disk is past the disk guard's warning level); previews keep none | `keepVersions` in `tiffin.config.ts`, or Settings › General |
 | Earlier versions awake at their own addresses | 2 per project; each sleeps after 5 idle minutes | |
 | Previews | deleted after 7 days with no request or deploy | |

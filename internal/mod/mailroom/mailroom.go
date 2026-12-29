@@ -42,6 +42,7 @@ import (
 	"github.com/shiptiffin/tiffin/internal/mod/platdb"
 	"github.com/shiptiffin/tiffin/internal/mod/sitepage"
 	"github.com/shiptiffin/tiffin/internal/platform"
+	"github.com/shiptiffin/tiffin/internal/state"
 )
 
 const (
@@ -69,6 +70,7 @@ type Module struct {
 	secMu   sync.Mutex
 	secret  atomic.Value // []byte: what links and app keys are made with
 	planMu  sync.Mutex
+	going   bool // something went out since the mark was changed; only round's
 
 	// Replaced in tests.
 	once   func(ctx context.Context, project, id string, msg email.Message) (*email.Result, error)
@@ -195,19 +197,39 @@ func (m *Module) boxAddress(ctx context.Context) (string, error) {
 }
 
 // Kinds: the mailroom section is a service.
-func (*Module) Kinds() []string { return []string{change.KindService} }
+func (*Module) Kinds() []string { return []string{change.KindService + "/mailroom"} }
 
 // Reconcile notes when each email begins, so that nothing from before sets it
-// off.
+// off. Without a mailroom nothing is planned any more, and one that comes
+// back begins anew; the people and what they agreed to stay.
 func (m *Module) Reconcile(ctx context.Context, _ *platform.Platform, project, address string, spec json.RawMessage) error {
-	if address != change.KindService+"/mailroom" || m.p == nil || spec == nil {
-		return nil // taken out: people are kept, and nothing goes without the config
+	if address != change.KindService+"/mailroom" || m.p == nil {
+		return nil
 	}
 	var room manifest.Mailroom
-	if err := json.Unmarshal(spec, &room); err != nil {
-		return err
+	if spec != nil {
+		if err := json.Unmarshal(spec, &room); err != nil {
+			return err
+		}
 	}
-	err := m.db.In(ctx, project, func(tx platdb.Tx) error { return m.begin(ctx, tx, &room) })
+	m.planMu.Lock()
+	defer m.planMu.Unlock()
+	err := m.db.In(ctx, project, func(tx platdb.Tx) error {
+		if spec == nil {
+			now := platdb.MS(m.now())
+			if _, err := tx.Exec(ctx, `UPDATE mail.sends SET state = 'skipped', why = 'The mailroom was taken out of the project.', done_at = $2 WHERE project_id = $1 AND email = '' AND state = 'planned'`, tx.Project, now); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE mail.announcements SET state = CASE state WHEN 'scheduled' THEN 'draft' ELSE 'stopped' END, done_at = CASE state WHEN 'sending' THEN $2::timestamptz END,
+				at = CASE state WHEN 'sending' THEN at END WHERE project_id = $1 AND state IN ('scheduled', 'sending')`, tx.Project, now); err != nil {
+				return err
+			}
+		}
+		return m.begin(ctx, tx, &room)
+	})
+	if errors.Is(err, state.ErrNoProject) && spec == nil { // it goes as a whole
+		return nil
+	}
 	if errors.Is(err, platform.ErrDatabaseStarting) {
 		err = nil // plan does it too
 	}

@@ -482,6 +482,9 @@ func (o *Order) until() *time.Time {
 func (m *Module) take(ctx context.Context, tx platdb.Tx, o *Order, f *facts) (reason string, err error) {
 	now := m.now().UTC()
 	if e := cleanEmail(f.email); o.Email == "" || e != "" && o.Status != "paid" { // before that it is what a form said
+		if e != o.Email {
+			o.remind = false // that yes was the other address's
+		}
 		o.Email = e
 	}
 	if f.customer != "" {

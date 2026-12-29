@@ -129,20 +129,20 @@ func (m *Module) appSubscribe(ctx context.Context, s *shop, in appRequest) (any,
 	}
 	su := signup{Email: address, Name: oneLine(in.Name, 100), Facts: got, Page: strings.SplitN(sitepage.Path(orRoot(in.Page), basePath), "?", 2)[0], How: "app", Words: words}
 	if in.Confirmed {
-		p, _, _, err := m.join(ctx, s.project, key, func(tx platdb.Tx, now time.Time) (*person, error) { return personFor(ctx, tx, address, now) }, &su)
+		p, _, _, err := m.join(ctx, s.project, key, func(tx platdb.Tx, now time.Time) (*person, error) { return personFor(ctx, tx, address, now) }, &su, time.Time{})
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"person": p.uid, "state": "joined"}, nil
 	}
-	uid, send, err := m.ask(ctx, s.project, key, su)
+	x, err := m.ask(ctx, s.project, key, su)
 	if err != nil {
 		return nil, err
 	}
-	if send {
-		go m.mailConfirm(ctx, visit{shop: s, host: s.brand.Host}, key, uid, address)
+	if x.send {
+		go m.mailConfirm(ctx, visit{shop: s, host: s.brand.Host}, key, address, x)
 	}
-	return map[string]any{"person": uid, "state": "confirm"}, nil
+	return map[string]any{"person": x.uid, "state": "confirm"}, nil
 }
 
 func (m *Module) personAt(ctx context.Context, project, address string) (p *person, err error) {
@@ -154,10 +154,12 @@ func (m *Module) personAt(ctx context.Context, project, address string) (p *pers
 }
 
 func (m *Module) appUnsubscribe(ctx context.Context, s *shop, in appRequest) (any, error) {
+	var topics []string
 	if in.Topic != "" {
 		if _, _, err := s.topic(in.Topic); err != nil {
 			return nil, err
 		}
+		topics = []string{in.Topic}
 	}
 	address, ok := cleanAddress(in.Email)
 	if !ok {
@@ -165,10 +167,13 @@ func (m *Module) appUnsubscribe(ctx context.Context, s *shop, in appRequest) (an
 	}
 	p, err := m.personAt(ctx, s.project, address)
 	if err == nil {
-		err = m.leave(ctx, s.project, p.uid, in.Topic, "app", "stopped")
+		_, err = m.leave(ctx, s.project, p.uid, topics, "app", "stopped")
 	}
-	if errors.Is(err, errNobody) {
-		err = nil
+	if errors.Is(err, errNobody) { // not known yet: the no holds all the same
+		var uid string
+		if uid, err = m.p.DB.ProjectUID(ctx, s.project); err == nil {
+			err = m.keepNo(ctx, uid, address, in.Topic, true)
+		}
 	}
 	return map[string]any{"ok": true}, err
 }
@@ -210,7 +215,7 @@ func (m *Module) appSchedule(ctx context.Context, s *shop, in appRequest) (any, 
 			}
 		}
 		x := about{Data: in.Data, AtOnce: true}
-		if err := put(ctx, tx, in.Send, []planned{{p.id, p.Email, "app:" + in.Key, x, at}}, now); err != nil {
+		if err := put(ctx, tx, in.Send, []planned{{person: p.id, email: p.Email, cause: "app:" + in.Key, about: x, at: at}}, now); err != nil {
 			return err
 		}
 		ab, err := json.Marshal(x)
@@ -220,7 +225,7 @@ func (m *Module) appSchedule(ctx context.Context, s *shop, in appRequest) (any, 
 		if err := tx.QueryRow(ctx, `SELECT state FROM mail.sends WHERE project_id = $1 AND person_id = $2 AND email = $3 AND cause = $4 FOR UPDATE`, tx.Project, p.id, in.Send, "app:"+in.Key).Scan(&state); err != nil || state != "planned" {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE mail.sends SET at = $5, next_try = $5, about = $6, tries = 0, error = '' WHERE project_id = $1 AND person_id = $2 AND email = $3 AND cause = $4`, tx.Project, p.id, in.Send, "app:"+in.Key, at, ab)
+		_, err = tx.Exec(ctx, `UPDATE mail.sends SET at = $5, next_try = $5, about = $6, version = version + 1, tries = 0, error = '' WHERE project_id = $1 AND person_id = $2 AND email = $3 AND cause = $4`, tx.Project, p.id, in.Send, "app:"+in.Key, at, ab)
 		return err
 	})
 	m.wake()

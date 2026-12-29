@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -165,13 +164,13 @@ func (m *Module) form(w http.ResponseWriter, r *http.Request, v visit) {
 			words += ". " + t.About
 		}
 		in := signup{Email: address, Name: oneLine(r.FormValue("name"), 100), Facts: got, Page: strings.SplitN(from, "?", 2)[0], Back: back, How: "form", Words: words}
-		uid, send, err := m.ask(context.WithoutCancel(r.Context()), v.project, key, in)
+		x, err := m.ask(context.WithoutCancel(r.Context()), v.project, key, in)
 		if err != nil {
 			m.sorry(w, r, v, "sign up", err)
 			return
 		}
-		if send {
-			go m.mailConfirm(context.WithoutCancel(r.Context()), v, key, uid, address)
+		if x.send {
+			go m.mailConfirm(context.WithoutCancel(r.Context()), v, key, address, x)
 		}
 		m.note(r, v, key, in.Page)
 	}
@@ -221,17 +220,28 @@ func (m *Module) note(r *http.Request, v visit, topic, page string) {
 		Event: "signup", Props: map[string]any{"topic": topic}})
 }
 
-// confirmKey names a person and a topic until it ends.
-func (m *Module) confirmKey(ctx context.Context, uid, topic string) (string, error) {
-	ends := strconv.FormatInt(m.now().Add(askGood).Unix(), 36)
-	mac, err := m.mac(ctx, "confirm:"+uid+":"+topic+":"+ends, 32)
-	return uid + "." + topic + "." + ends + "." + mac, err
+// confirmKey names one signup: who, for what and when they asked.
+func (m *Module) confirmKey(ctx context.Context, topic string, x pending) (string, error) {
+	at := keyTime(x.at)
+	mac, err := m.mac(ctx, "confirm:"+x.uid+":"+topic+":"+at, 32)
+	return x.uid + "." + topic + "." + at + "." + mac, err
 }
 
-func (m *Module) mailConfirm(ctx context.Context, v visit, topic, uid, address string) {
+func keyTime(t time.Time) string { return strconv.FormatInt(t.UnixMilli(), 36) }
+
+// timeKey reads keyTime; zero when it is none, or older than good.
+func (m *Module) timeKey(s string, good time.Duration) time.Time {
+	ms, err := strconv.ParseInt(s, 36, 64)
+	if t := time.UnixMilli(ms).UTC(); err == nil && m.now().Before(t.Add(good)) {
+		return t
+	}
+	return time.Time{}
+}
+
+func (m *Module) mailConfirm(ctx context.Context, v visit, topic, address string, x pending) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	key, err := m.confirmKey(ctx, uid, topic)
+	key, err := m.confirmKey(ctx, topic, x)
 	if err == nil {
 		t := v.room.Topics[topic]
 		about := ""
@@ -249,6 +259,9 @@ func (m *Module) mailConfirm(ctx context.Context, v visit, topic, uid, address s
 	if err != nil {
 		m.p.Log.Error("mailroom: send a confirmation", "project", v.project, "err", err)
 		m.p.Report(ctx, m.problem(v.project, "confirm", "Somebody signed up and could not be sent the link to confirm", err.Error()))
+		if err := m.unask(ctx, v.project, topic, x); err != nil {
+			m.p.Log.Error("mailroom: take back a signup", "project", v.project, "err", err)
+		}
 		return
 	}
 	m.p.Solved(ctx, m.problem(v.project, "confirm", "", ""))
@@ -257,17 +270,17 @@ func (m *Module) mailConfirm(ctx context.Context, v visit, topic, uid, address s
 func (m *Module) confirm(w http.ResponseWriter, r *http.Request, v visit) {
 	key := r.FormValue("k")
 	part := strings.Split(key, ".")
-	good := len(part) == 4
+	good, asked := len(part) == 4, time.Time{}
 	if good {
 		want, err := m.mac(r.Context(), "confirm:"+part[0]+":"+part[1]+":"+part[2], 32)
 		if err != nil {
 			m.sorry(w, r, v, "confirm", err)
 			return
 		}
-		ends, err := strconv.ParseInt(part[2], 36, 64)
-		good = err == nil && hmac.Equal([]byte(want), []byte(part[3])) && m.now().Before(time.Unix(ends, 0))
+		asked = m.timeKey(part[2], askGood)
+		good = hmac.Equal([]byte(want), []byte(part[3])) && !asked.IsZero()
 	}
-	old := sitepage.Page{Title: "That link is too old", Text: "Links to confirm work for 7 days. Please sign up once more on the site."}
+	old := sitepage.Page{Title: "That link is too old", Text: "Only the button in the newest email works, for 7 days. Please sign up once more on the site."}
 	if !good {
 		m.say(w, v, http.StatusOK, old)
 		return
@@ -281,7 +294,7 @@ func (m *Module) confirm(w http.ResponseWriter, r *http.Request, v visit) {
 		m.say(w, v, http.StatusOK, sitepage.Page{Title: "Get " + t.Name + "?", Text: t.About, Form: basePath + "/confirm", Hidden: map[string]string{"k": key}, Button: "Yes, sign me up"})
 		return
 	}
-	_, back, ok, err := m.join(context.WithoutCancel(r.Context()), v.project, part[1], byUID(r.Context(), part[0]), nil)
+	_, back, ok, err := m.join(context.WithoutCancel(r.Context()), v.project, part[1], byUID(r.Context(), part[0]), nil, asked)
 	switch {
 	case errors.Is(err, errNobody), err == nil && !ok:
 		m.say(w, v, http.StatusOK, old)
@@ -347,7 +360,11 @@ func (m *Module) stop(w http.ResponseWriter, r *http.Request, v visit) {
 	}
 	// A mail program's own button. It says so in the body; it is not our page.
 	if r.PostFormValue("List-Unsubscribe") == "One-Click" {
-		if err := m.leave(ctx, v.project, uid, topic, "mail program", "stopped"); err != nil && !errors.Is(err, errNobody) {
+		var topics []string
+		if topic != "" {
+			topics = []string{topic}
+		}
+		if _, err := m.leave(ctx, v.project, uid, topics, "mail program", "stopped"); err != nil && !errors.Is(err, errNobody) {
 			http.Error(w, "please try again", http.StatusServiceUnavailable)
 			return
 		}
@@ -358,22 +375,35 @@ func (m *Module) stop(w http.ResponseWriter, r *http.Request, v visit) {
 		m.say(w, v, http.StatusForbidden, m.stopPage(v, p, on, hidden, "Please press the button once more."))
 		return
 	}
+	var left time.Time
+	undone := false
 	switch r.PostFormValue("do") {
 	case "all":
-		err = m.leave(ctx, v.project, uid, "", "link", "stopped")
+		left, err = m.leave(ctx, v.project, uid, nil, "link", "stopped")
 	case "back":
-		err = m.back(ctx, v.project, uid, strings.Split(r.PostFormValue("topics"), ","))
-	case "choose":
-		for t := range on {
-			if err == nil && r.PostFormValue("t-"+t) != "yes" {
-				err = m.leave(ctx, v.project, uid, t, "link", "")
+		// Only what the page before did, and only for as long as it may
+		// still be open: the link in an old email must not undo a no.
+		at, mac, _ := strings.Cut(r.PostFormValue("undo"), ".")
+		var want string
+		if want, err = m.mac(ctx, "undo:"+uid+":"+at, 24); err == nil && hmac.Equal([]byte(want), []byte(mac)) {
+			if t := m.timeKey(at, time.Hour); !t.IsZero() {
+				undone, err = m.back(ctx, v.project, uid, t)
 			}
+		}
+	case "choose":
+		var off []string
+		for _, t := range slices.Sorted(maps.Keys(on)) {
+			if r.PostFormValue("t-"+t) != "yes" {
+				off = append(off, t)
+			}
+		}
+		if len(off) > 0 {
+			left, err = m.leave(ctx, v.project, uid, off, "link", "")
 		}
 	default:
 		m.say(w, v, http.StatusOK, m.stopPage(v, p, on, hidden, ""))
 		return
 	}
-	before := slices.Sorted(maps.Keys(on))
 	if err == nil {
 		err = look()
 	}
@@ -382,12 +412,21 @@ func (m *Module) stop(w http.ResponseWriter, r *http.Request, v visit) {
 		return
 	}
 	switch do := r.PostFormValue("do"); {
+	case do == "back" && !undone:
+		m.say(w, v, http.StatusOK, sitepage.Page{Title: "That took a little long", Text: "To get the emails again, please sign up once more on the site."})
 	case do == "back":
 		m.say(w, v, http.StatusOK, sitepage.Page{Title: "Welcome back", Text: "Nothing has changed: you'll get the emails as before."})
 	case do == "choose" && len(on) > 0:
 		m.say(w, v, http.StatusOK, sitepage.Page{Title: "Saved", Text: "From now on you only get what you chose."})
 	default:
-		gone.Then = &sitepage.Second{Form: basePath + "/stop", Button: "That was a mistake, put me back", Hidden: map[string]string{"k": key, "do": "back", "topics": strings.Join(before, ",")}}
+		if !left.IsZero() {
+			mac, err := m.mac(ctx, "undo:"+uid+":"+keyTime(left), 24)
+			if err != nil {
+				m.sorry(w, r, v, "unsubscribe", err)
+				return
+			}
+			gone.Then = &sitepage.Second{Form: basePath + "/stop", Button: "That was a mistake, put me back", Hidden: map[string]string{"k": key, "do": "back", "undo": keyTime(left) + "." + mac}}
+		}
 		gone.Link, gone.LinkText = v.home()
 		m.say(w, v, http.StatusOK, gone)
 	}
@@ -419,43 +458,6 @@ func (m *Module) stopPage(v visit, p *person, on map[string]time.Time, hidden ma
 	hidden["do"], all["do"] = "choose", "all"
 	return sitepage.Page{Title: "Which emails do you want?", Text: "This is what " + p.Email + " gets from " + v.brand.Name + ".", Form: basePath + "/stop", Hidden: hidden, Checks: l, Button: "Save", Error: problem,
 		Then: &sitepage.Second{Form: basePath + "/stop", Hidden: all, Button: "Stop all of them"}}
-}
-
-// back undoes an unsubscribe on the page that just did it. It only ever puts
-// back what the person had.
-func (m *Module) back(ctx context.Context, project, uid string, topics []string) error {
-	now, puid, address, again := platdb.MS(m.now()), "", "", []string{}
-	err := m.db.In(ctx, project, func(tx platdb.Tx) error {
-		p, err := onePerson(ctx, tx, `p.uid = $2 FOR UPDATE`, uid)
-		if err != nil {
-			return err
-		}
-		puid, address = tx.Project, p.Email
-		if _, err := tx.Exec(ctx, `UPDATE mail.people SET stopped_at = NULL WHERE project_id = $1 AND id = $2`, tx.Project, p.id); err != nil {
-			return err
-		}
-		for _, t := range topics {
-			tag, err := tx.Exec(ctx, `UPDATE mail.joins SET left_at = NULL WHERE project_id = $1 AND person_id = $2 AND topic = $3 AND joined_at IS NOT NULL`, tx.Project, p.id, t)
-			if err != nil {
-				return err
-			}
-			if tag.RowsAffected() > 0 {
-				again = append(again, t)
-			}
-		}
-		sort.Strings(again)
-		return note(ctx, tx, p.id, now, "back", strings.Join(again, ", "), "link", "", "")
-	})
-	if err != nil {
-		return err
-	}
-	for _, t := range append(again, "") {
-		if err := m.keepNo(ctx, puid, address, t, false); err != nil {
-			return err
-		}
-	}
-	m.wake()
-	return nil
 }
 
 // bare is a project whose config has no mailroom any more.

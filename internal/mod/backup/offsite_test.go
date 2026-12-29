@@ -257,6 +257,7 @@ func TestAdoptState(t *testing.T) {
 	_ = in.KVPut(ctx, "box", "domain", []byte(`{"domain":"old.example"}`))
 	_ = in.KVPut(ctx, "postgres.password", "shop", []byte("sealed-old"))
 	_ = in.KVPut(ctx, "managed", "offsite-key", []byte("original box check-in key"))
+	_ = in.KVPut(ctx, "mailroom", "mark", []byte(`{}`))
 	_ = in.KVPut(ctx, "runtime/state", "shop/web", []byte(`{"instances":[{"id":"c1"}],"hash":"abc","live":"dep_1"}`))
 	_ = in.SetResourceStatus(ctx, "shop", "service/postgres", "ready", "ok")
 	_ = in.SetResourceStatus(ctx, "shop", "secret/API_KEY", "ready", "")
@@ -289,6 +290,9 @@ func TestAdoptState(t *testing.T) {
 	}
 	if pw, _, _ := got.KVGet(ctx, "postgres.password", "shop"); string(pw) != "sealed-old" {
 		t.Fatalf("the backup's own data must come along: %s", pw)
+	}
+	if _, held, _ := got.KVGet(ctx, "mailroom", "restored"); !held {
+		t.Fatal("the mailroom would send again what went out since the backup")
 	}
 	rt, _, _ := got.KVGet(ctx, "runtime/state", "shop/web")
 	if strings.Contains(string(rt), "c1") || strings.Contains(string(rt), "abc") || !strings.Contains(string(rt), "dep_1") {

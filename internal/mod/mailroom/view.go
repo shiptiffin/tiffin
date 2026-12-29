@@ -182,8 +182,8 @@ func (m *Module) overview(ctx context.Context, project string) (*Status, error) 
 		for i := range out.Emails {
 			e := &out.Emails[i]
 			err := tx.QueryRow(ctx, `SELECT e.since, EXISTS (SELECT 1 FROM mail.pauses x WHERE x.project_id = $1 AND x.name = $2),
-				(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.email = $2 AND d.state = 'planned'),
-				(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.email = $2 AND d.state IN ('handed', 'sent')),
+				(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.email = $2 AND d.state IN ('planned', 'handed')),
+				(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.email = $2 AND d.state = 'sent'),
 				(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.email = $2 AND d.state = 'skipped'), `+boughtAfter+` AND d.email = $2)
 				FROM mail.emails e WHERE e.project_id = $1 AND e.name = $2`, tx.Project, e.Name).Scan(&e.Since, &e.Paused, &e.Waiting, &e.Sent, &e.Skipped, &e.Bought)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -518,7 +518,7 @@ func (m *Module) announcements(ctx context.Context, project, cond string, args .
 		rows, err := tx.Query(ctx, `SELECT a.uid, a.topic, a.subject, a.preview, a.words, a.state, a.at, a.done_at, a.changed_at, a.by,
 			CASE WHEN a.state IN ('draft', 'scheduled') THEN (SELECT count(*) `+strings.ReplaceAll(audience, "$2", "a.topic")+`)
 				ELSE (SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.cause = a.uid) END,
-			(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.cause = a.uid AND d.state IN ('handed', 'sent')),
+			(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.cause = a.uid AND d.state = 'sent'),
 			(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.cause = a.uid AND d.state = 'skipped'),
 			(SELECT count(DISTINCT d.person_id) FROM mail.sends d JOIN mail.history h ON h.project_id = $1 AND h.person_id = d.person_id AND h.what IN ('left', 'stopped', 'complained') AND h.at > d.done_at AND h.at < d.done_at + interval '7 days'
 				WHERE d.project_id = $1 AND d.cause = a.uid AND d.state IN ('handed', 'sent')), `+boughtAfter+` AND d.cause = a.uid)
@@ -597,12 +597,31 @@ func (m *Module) saveAnnouncement(ctx context.Context, project, uid string, a Wr
 	return uid, err
 }
 
-// goAnnouncement puts one up to go at a time.
-func (m *Module) goAnnouncement(ctx context.Context, project, uid string, at time.Time) error {
+var errChanged = &refusal{409, "Somebody changed it since you read it. Look at it once more."}
+
+// goAnnouncement has one go at a time, or now, as it was read: in x's words,
+// to that many people.
+func (m *Module) goAnnouncement(ctx context.Context, project string, x *Announcement, people int64, at time.Time) error {
+	now := platdb.MS(m.now())
 	err := m.db.In(ctx, project, func(tx platdb.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE mail.announcements SET state = 'scheduled', at = $3 WHERE project_id = $1 AND uid = $2 AND state = 'draft'`, tx.Project, uid, platdb.MS(at))
-		if err == nil && tag.RowsAffected() == 0 {
-			err = &refusal{409, "It is not a draft any more."}
+		tag, err := tx.Exec(ctx, `UPDATE mail.announcements SET state = 'scheduled', at = $4 WHERE project_id = $1 AND uid = $2 AND state = 'draft' AND changed_at = $3`, tx.Project, x.ID, x.ChangedAt, platdb.MS(at))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			if x.State != "draft" {
+				return &refusal{409, "It is not a draft any more."}
+			}
+			return errChanged
+		}
+		var n int64
+		if at.After(now) { // whoever is on the list then
+			err = tx.QueryRow(ctx, `SELECT count(*) `+audience, tx.Project, x.Topic).Scan(&n)
+		} else {
+			n, err = startAnnouncement(ctx, tx, x.ID, now)
+		}
+		if err == nil && n != people {
+			err = &refusal{409, fmt.Sprintf("It would go to %d people, not %d.", n, people)}
 		}
 		return err
 	})

@@ -27,20 +27,21 @@ func TestMailroom(t *testing.T) {
 		t.Error("topics of emails")
 	}
 	for in, want := range map[string]string{
-		`"emails":{"a":{"subject":"x","words":"y"}}`:                                      "say when it goes out",
-		`"emails":{"a":{"joins":"tips","buys":"pack","subject":"x","words":"y"}}`:         "say when it goes out",
-		`"emails":{"a":{"joins":"news","subject":"x","words":"y"}}`:                       "not one of the topics",
-		`"emails":{"a":{"joins":"tips"}}`:                                                 "mailroom.write",
-		`"emails":{"a":{"joins":"tips","words":"y"}}`:                                     "need a subject",
-		`"emails":{"a":{"joins":"tips","subject":"x","words":"{color}"}}`:                 "nothing is known as {color}",
-		`"emails":{"a":{"joins":"tips","before":"1 day","subject":"x","words":"y"}}`:      "use after",
-		`"emails":{"a":{"joins":"tips","after":"soon","subject":"x","words":"y"}}`:        "30 minutes",
-		`"emails":{"a":{"date":"grade","subject":"x","words":"y"}}`:                       "not a date any topic asks for",
-		`"emails":{"a":{"buys":"hat","subject":"x","words":"y"}}`:                         "services.payments.offers",
-		`"emails":{"a":{"abandons":"quote","subject":"x","words":"y"}}`:                   "only an offer the plain form sells",
-		`"emails":{"a":{"joins":"tips","unless":"hat","subject":"x","words":"y"}}`:        "nor what one gives",
-		`"emails":{"a":{"joins":"tips","subject":"x","words":"[Go](javascript:alert1)"}}`: "is not a link",
-		`"emails":{"a":{"app":true,"after":"1 day","subject":"x","words":"y"}}`:           "says when",
+		`"emails":{"a":{"subject":"x","words":"y"}}`:                                                                                      "say when it goes out",
+		`"emails":{"a":{"joins":"tips","buys":"pack","subject":"x","words":"y"}}`:                                                         "say when it goes out",
+		`"emails":{"a":{"joins":"news","subject":"x","words":"y"}}`:                                                                       "not one of the topics",
+		`"emails":{"a":{"joins":"tips"}}`:                                                                                                 "mailroom.write",
+		`"emails":{"a":{"joins":"tips","words":"y"}}`:                                                                                     "need a subject",
+		`"emails":{"a":{"joins":"tips","subject":"x","words":"{color}"}}`:                                                                 "nothing is known as {color}",
+		`"emails":{"a":{"joins":"tips","before":"1 day","subject":"x","words":"y"}}`:                                                      "use after",
+		`"emails":{"a":{"joins":"tips","after":"soon","subject":"x","words":"y"}}`:                                                        "30 minutes",
+		`"emails":{"a":{"date":"grade","subject":"x","words":"y"}}`:                                                                       "not a date any topic asks for",
+		`"emails":{"a":{"buys":"hat","subject":"x","words":"y"}}`:                                                                         "services.payments.offers",
+		`"emails":{"a":{"abandons":"quote","subject":"x","words":"y"}}`:                                                                   "only an offer the plain form sells",
+		`"emails":{"a":{"abandons":"pack","subject":"x","words":"y"},"b":{"abandons":"pack","after":"3 days","subject":"x","words":"y"}}`: "is reminded once",
+		`"emails":{"a":{"joins":"tips","unless":"hat","subject":"x","words":"y"}}`:                                                        "nor what one gives",
+		`"emails":{"a":{"joins":"tips","subject":"x","words":"[Go](javascript:alert1)"}}`:                                                 "is not a link",
+		`"emails":{"a":{"app":true,"after":"1 day","subject":"x","words":"y"}}`:                                                           "says when",
 	} {
 		if _, err := parse(`{` + topic + `,` + in + `}`); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s\n got %v\nwant %s", in, err, want)

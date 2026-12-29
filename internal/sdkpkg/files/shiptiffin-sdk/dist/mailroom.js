@@ -20,7 +20,7 @@ async function ask(path, body, dev) {
     if (!url) {
         if (env("NODE_ENV") === "production" && !env("TIFFIN_PREVIEW"))
             throw new MailroomError("the mailroom is not set up: add services.mailroom to tiffin.config.ts, apply it and deploy", 500);
-        console.info(`mailroom: ${path}, not done here`, body);
+        console.info(`mailroom: ${path}, not done here`); // no addresses in a log
         return dev;
     }
     let last = "";

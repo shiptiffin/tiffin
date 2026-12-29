@@ -24,8 +24,8 @@
     "updated": "2026-12-12"
   },
   "limits": {
-    "sha": "bf4e69a60dee2580",
-    "updated": "2026-12-27"
+    "sha": "bec06f2441648183",
+    "updated": "2026-12-29"
   },
   "security": {
     "sha": "1d7dabe3ea26eb3c",
@@ -72,7 +72,7 @@
     "updated": "2026-12-24"
   },
   "mailroom": {
-    "sha": "fcf8bd62ad201d7c",
+    "sha": "f8fdc88fdb7d2250",
     "updated": "2026-12-29"
   },
   "front-desk": {

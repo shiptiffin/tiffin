@@ -16,8 +16,10 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/shiptiffin/tiffin/internal/api"
+	"github.com/shiptiffin/tiffin/internal/change"
 	"github.com/shiptiffin/tiffin/internal/cli"
 	"github.com/shiptiffin/tiffin/internal/mcp"
+	"github.com/shiptiffin/tiffin/internal/platform"
 )
 
 // Every module's operations must coexist: unique IDs, paths, CLI words and
@@ -50,6 +52,13 @@ func TestAllModulesRegister(t *testing.T) {
 	}
 	if tools := mcp.Tools(a); len(tools) != len(a.Operations())-hidden {
 		t.Fatalf("%d tools for %d operations", len(tools), len(a.Operations()))
+	}
+	// Only one module hears of a resource: a claim on all services would keep
+	// theirs from the others.
+	for _, m := range platform.Modules() {
+		if r, ok := m.(platform.Reconciler); ok && slices.Contains(r.Kinds(), change.KindService) {
+			t.Errorf("%s claims every service; name its own", m.Name())
+		}
 	}
 	// Adding or removing an operation is a deliberate API change: update this.
 	const wantOps = 428

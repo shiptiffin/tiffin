@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -129,25 +131,39 @@ const (
 	askGood  = 7 * 24 * time.Hour
 )
 
-// ask puts a signup down until the address confirms it. send says whether a
-// confirmation email should go: not again and again to somebody who does not
-// answer. Nothing here changes what a confirmed person agreed to or gave.
-func (m *Module) ask(ctx context.Context, project, topic string, in signup) (uid string, send bool, err error) {
+// pending is a signup that waits for a yes: only the link of the last email
+// about it, which names at, gives that.
+type pending struct {
+	uid  string
+	at   time.Time
+	send bool // a confirmation email should go
+}
+
+// ask puts a signup down until the address confirms it. An email about it
+// goes not again and again to somebody who does not answer; without one what
+// was asked before stands, so that nobody confirms what they were not told.
+// Nothing here changes what a confirmed person agreed to or gave.
+func (m *Module) ask(ctx context.Context, project, topic string, in signup) (x pending, err error) {
 	now := platdb.MS(m.now())
 	err = m.db.In(ctx, project, func(tx platdb.Tx) error {
 		p, err := personFor(ctx, tx, in.Email, now)
 		if err != nil {
 			return err
 		}
-		uid, send = p.uid, false
+		x = pending{uid: p.uid, at: now}
 		var before *time.Time // asked for this topic already
-		if err := tx.QueryRow(ctx, `SELECT asked_at FROM mail.joins WHERE project_id = $1 AND person_id = $2 AND topic = $3`, tx.Project, p.id, topic).Scan(&before); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		var was signup
+		if err := tx.QueryRow(ctx, `SELECT asked_at, asked FROM mail.joins WHERE project_id = $1 AND person_id = $2 AND topic = $3`, tx.Project, p.id, topic).Scan(&before, &was); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		same := before != nil && was.Name == in.Name && maps.Equal(was.Facts, in.Facts)
 		if p.asked == nil || now.Sub(*p.asked) >= 24*time.Hour {
-			p.asks, send = 0, true
-		} else if p.asks < asksMost && (before == nil || now.Sub(*p.asked) >= asksGap) {
-			send = true
+			p.asks, x.send = 0, true
+		} else if p.asks < asksMost && (!same || now.Sub(*p.asked) >= asksGap) {
+			x.send = true
+		}
+		if !x.send {
+			return nil
 		}
 		b, err := json.Marshal(in)
 		if err != nil {
@@ -157,20 +173,29 @@ func (m *Module) ask(ctx context.Context, project, topic string, in signup) (uid
 			ON CONFLICT (project_id, person_id, topic) DO UPDATE SET asked_at = $4, asked = $5`, tx.Project, p.id, topic, now, b); err != nil {
 			return err
 		}
-		if !send {
-			return nil
-		}
 		if _, err := tx.Exec(ctx, `UPDATE mail.people SET asked_at = $3, asks = $4 WHERE project_id = $1 AND id = $2`, tx.Project, p.id, now, p.asks+1); err != nil {
 			return err
 		}
 		return note(ctx, tx, p.id, now, "asked", topic, in.How, in.Page, in.Words)
 	})
-	return uid, send, err
+	return x, err
 }
 
-// join makes what was asked so. With in nil it is what the form took down.
-// ok false: there was nothing to confirm.
-func (m *Module) join(ctx context.Context, project, topic string, who func(platdb.Tx, time.Time) (*person, error), in *signup) (p *person, back string, ok bool, err error) {
+// unask takes back a signup whose email could not be sent, so that trying
+// again works.
+func (m *Module) unask(ctx context.Context, project, topic string, x pending) error {
+	return m.db.In(ctx, project, func(tx platdb.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE mail.joins j SET asked_at = NULL, asked = '{}' FROM mail.people p WHERE j.project_id = $1 AND p.project_id = $1 AND p.id = j.person_id AND p.uid = $2 AND j.topic = $3 AND j.asked_at = $4`, tx.Project, x.uid, topic, x.at); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE mail.people SET asks = greatest(asks - 1, 0) WHERE project_id = $1 AND uid = $2`, tx.Project, x.uid)
+		return err
+	})
+}
+
+// join makes what was asked so. With in nil it is what the form took down at
+// that time. ok false: there was nothing to confirm.
+func (m *Module) join(ctx context.Context, project, topic string, who func(platdb.Tx, time.Time) (*person, error), in *signup, at time.Time) (p *person, back string, ok bool, err error) {
 	now, puid := platdb.MS(m.now()), ""
 	err = m.db.In(ctx, project, func(tx platdb.Tx) error {
 		puid = tx.Project
@@ -191,7 +216,7 @@ func (m *Module) join(ctx context.Context, project, topic string, who func(platd
 				return err
 			}
 			back = s.Back
-			if asked == nil { // the button pressed twice, or long ago
+			if asked == nil || !asked.Equal(at) { // the button pressed twice, or of an email before the last
 				ok = is
 				return nil
 			}
@@ -243,11 +268,13 @@ func (m *Module) join(ctx context.Context, project, topic string, who func(platd
 	return p, back, true, nil
 }
 
-// leave takes a person off a topic, or off everything ("").
-func (m *Module) leave(ctx context.Context, project, uid, topic, how, what string) error {
+// leave takes a person off topics, or off everything (none named), and drops
+// what waits for a yes there. at is the time it is noted under, zero when
+// they were off already.
+func (m *Module) leave(ctx context.Context, project, uid string, topics []string, how, what string) (at time.Time, err error) {
 	now, puid, address := platdb.MS(m.now()), "", ""
-	err := m.db.In(ctx, project, func(tx platdb.Tx) error {
-		p, err := onePerson(ctx, tx, `p.uid = $2 FOR UPDATE`, uid)
+	err = m.db.In(ctx, project, func(tx platdb.Tx) error {
+		p, err := onePerson(ctx, tx, `p.uid = $2`, uid)
 		if err != nil {
 			return err
 		}
@@ -255,32 +282,100 @@ func (m *Module) leave(ctx context.Context, project, uid, topic, how, what strin
 		return nil
 	})
 	if err != nil {
-		return err
+		return at, err
 	}
 	// First where a restored platform database can't lose it.
-	if err := m.keepNo(ctx, puid, address, topic, true); err != nil {
-		return err
+	for _, t := range topics {
+		if err := m.keepNo(ctx, puid, address, t, true); err != nil {
+			return at, err
+		}
 	}
-	return m.db.In(ctx, project, func(tx platdb.Tx) error {
+	if len(topics) == 0 {
+		if err := m.keepNo(ctx, puid, address, "", true); err != nil {
+			return at, err
+		}
+	}
+	err = m.db.In(ctx, project, func(tx platdb.Tx) error {
 		p, err := onePerson(ctx, tx, `p.uid = $2 FOR UPDATE`, uid)
 		if err != nil {
 			return err
 		}
-		if topic == "" {
+		if _, err := tx.Exec(ctx, `UPDATE mail.joins SET asked_at = NULL, asked = '{}' WHERE project_id = $1 AND person_id = $2 AND asked_at IS NOT NULL AND (cardinality($3::text[]) = 0 OR topic = ANY($3))`, tx.Project, p.id, append([]string{}, topics...)); err != nil {
+			return err
+		}
+		if len(topics) == 0 {
 			if p.stopped != nil {
 				return nil
 			}
 			if _, err := tx.Exec(ctx, `UPDATE mail.people SET stopped_at = $3 WHERE project_id = $1 AND id = $2`, tx.Project, p.id, now); err != nil {
 				return err
 			}
+			at = now
 			return note(ctx, tx, p.id, now, what, "", how, "", "")
 		}
-		tag, err := tx.Exec(ctx, `UPDATE mail.joins SET left_at = $4, asked_at = NULL WHERE project_id = $1 AND person_id = $2 AND topic = $3 AND joined_at IS NOT NULL AND left_at IS NULL`, tx.Project, p.id, topic, now)
-		if err != nil || tag.RowsAffected() == 0 {
+		for _, t := range topics {
+			tag, err := tx.Exec(ctx, `UPDATE mail.joins SET left_at = $4 WHERE project_id = $1 AND person_id = $2 AND topic = $3 AND joined_at IS NOT NULL AND left_at IS NULL`, tx.Project, p.id, t, now)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				continue
+			}
+			at = now
+			if err := note(ctx, tx, p.id, now, "left", t, how, "", ""); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return at, err
+}
+
+// back undoes one leave, by the time it was noted under. ok false: there is
+// nothing of it left to undo.
+func (m *Module) back(ctx context.Context, project, uid string, at time.Time) (ok bool, err error) {
+	now, puid, address := platdb.MS(m.now()), "", ""
+	var topics, noes []string
+	err = m.db.In(ctx, project, func(tx platdb.Tx) error {
+		p, err := onePerson(ctx, tx, `p.uid = $2 FOR UPDATE`, uid)
+		if err != nil {
 			return err
 		}
-		return note(ctx, tx, p.id, now, "left", topic, how, "", "")
+		puid, address = tx.Project, p.Email
+		rows, err := tx.Query(ctx, `UPDATE mail.joins SET left_at = NULL WHERE project_id = $1 AND person_id = $2 AND left_at = $3 RETURNING topic`, tx.Project, p.id, at)
+		if err != nil {
+			return err
+		}
+		if topics, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
+		}
+		noes = topics
+		if p.stopped != nil && p.stopped.Equal(at) {
+			if _, err := tx.Exec(ctx, `UPDATE mail.people SET stopped_at = NULL WHERE project_id = $1 AND id = $2`, tx.Project, p.id); err != nil {
+				return err
+			}
+			on, err := topicsOf(ctx, tx, p.id)
+			if err != nil {
+				return err
+			}
+			topics, noes = slices.Collect(maps.Keys(on)), append(noes, "")
+		}
+		if ok = len(noes) > 0; !ok {
+			return nil
+		}
+		slices.Sort(topics)
+		return note(ctx, tx, p.id, now, "back", strings.Join(topics, ", "), "link", "", "")
 	})
+	if err != nil || !ok {
+		return ok, err
+	}
+	for _, t := range noes {
+		if err := m.keepNo(ctx, puid, address, t, false); err != nil {
+			return ok, err
+		}
+	}
+	m.wake()
+	return ok, nil
 }
 
 // topicsOf are the topics a person is on.

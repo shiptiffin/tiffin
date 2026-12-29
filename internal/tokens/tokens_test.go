@@ -327,6 +327,10 @@ func TestRedact(t *testing.T) {
 	if got := Redact("key " + secret + " and tak_0123456789abcdef0123."); got != "key tfn_[redacted] and tak_[redacted]." {
 		t.Fatal(got)
 	}
+	app := "tmk_my-shop_0123456789abcdef0123456789abcdef0123456789abcdef"
+	if got := Redact("Bearer " + app + ", tvk_a_0123456789abcdef"); got != "Bearer tmk_[redacted], tvk_[redacted]" {
+		t.Fatal(got)
+	}
 	in := []byte(`{"a":"` + secret + `","b":"tfl_short"}`)
 	got := RedactBytes(in)
 	if len(got) != len(in) || string(got) != `{"a":"tfn_[redacted]**********************","b":"tfl_short"}` || string(in) == string(got) {
@@ -335,7 +339,7 @@ func TestRedact(t *testing.T) {
 	if b := []byte("nothing here"); &RedactBytes(b)[0] != &b[0] {
 		t.Fatal("copied without need")
 	}
-	for in, want := range map[string]int{"line\n": 5, "echo t": 5, "echo tf": 5, "echo tfn_ab": 5, "at": 2, "echo x_tfn_ab": 13, "echo " + strings.Repeat("tfn_a", 40): 205} {
+	for in, want := range map[string]int{"line\n": 5, "echo t": 5, "echo tf": 5, "echo tfn_ab": 5, "at": 2, "echo x_tfn_ab": 13, "k=" + app[:20]: 2, "my-tm": 3, "a-b": 3, "echo " + strings.Repeat("tfn_a", 40): 205} {
 		if got := RedactSafeLen([]byte(in)); got != want {
 			t.Errorf("RedactSafeLen(%q) = %d, want %d", in, got, want)
 		}

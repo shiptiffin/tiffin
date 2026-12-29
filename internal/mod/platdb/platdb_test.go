@@ -111,7 +111,7 @@ func TestEveryTableIsGuarded(t *testing.T) {
 		}
 		defer rows.Close()
 		// The box's own, about no project.
-		own := map[string]bool{"public.migrations": true, "core.moves": true}
+		own := map[string]bool{"public.migrations": true, "core.moves": true, "mail.mark": true}
 		n := 0
 		for rows.Next() {
 			var name string
