@@ -58,7 +58,8 @@ reads Stripe events that way.
 ## One source for many projects
 
 One Stripe account often sells several apps, and Stripe allows only so many endpoints.
-Make one box-wide source and let each project take its share:
+Make one box-wide source and let each project take its share. (To sell without webhook
+code of your own, use [payments](payments.md); it can share this source.)
 
 ```bash
 tiffin hooks sources create --name payments --verify stripe
