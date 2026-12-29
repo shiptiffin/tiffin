@@ -1046,3 +1046,36 @@ func TestBounced(t *testing.T) {
 	f.pass(time.Minute)
 	f.eq("why", f.why("welcome"), "of suppressed")
 }
+
+// A deleted project's people go with it, and a new project under its name
+// starts with nobody.
+func TestDeletedProject(t *testing.T) {
+	f := setup(t, school)
+	ctx := context.Background()
+	f.join("a@example.com", "tips", obj{"examDate": "2027-02-01"})
+	f.round()
+	f.went()
+	get[Announcement](f, "POST", "/v1/projects/school/mailroom/announcements", obj{"topic": "tips", "subject": "New", "words": "Hello."})
+	old := f.one(`SELECT $1::uuid::text`)
+	if err := f.p.DB.RetireProject(ctx, "school"); err != nil {
+		t.Fatal(err)
+	}
+	f.pass(4 * 24 * time.Hour)
+	f.eq("nothing after", f.went(), "")
+	if err := f.m.db.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"people", "forgotten", "joins", "history", "emails", "pauses", "announcements", "sends"} {
+		var n int
+		if err := f.m.db.Every(ctx, func(tx platdb.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM mail.`+table+` WHERE project_id = $1`, old).Scan(&n)
+		}); err != nil {
+			t.Errorf("%s: %v", table, err)
+		} else if n != 0 {
+			t.Errorf("%d rows left in %s", n, table)
+		}
+	}
+	if s := get[Status](f, "GET", "/v1/projects/school/mailroom", nil); s.People != 0 {
+		t.Errorf("%+v", s)
+	}
+}

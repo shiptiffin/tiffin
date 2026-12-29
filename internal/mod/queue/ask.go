@@ -48,6 +48,9 @@ func (e *Engine) ask(ctx context.Context, project, app, path string, body []byte
 	if err != nil {
 		return nil, fmt.Errorf("the answer was cut off: %w", err)
 	}
+	if res.StatusCode/100 == 3 {
+		return nil, fmt.Errorf("HTTP %d: the app redirected to %q, not followed", res.StatusCode, clip(res.Header.Get("Location"), 300))
+	}
 	if res.StatusCode/100 != 2 {
 		return nil, errors.New(responseError(res.StatusCode, raw, ""))
 	}
