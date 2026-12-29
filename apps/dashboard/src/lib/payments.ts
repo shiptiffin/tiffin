@@ -1,7 +1,9 @@
 import type { PaymentsOrder } from "@/api/modules";
 import { count } from "./format";
 import { money } from "./money";
-import { longDay } from "./time";
+
+const dated = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "long", year: "numeric" });
+const day = (iso: string) => dated.format(new Date(iso));
 
 /** An order's state as one word and how it should look. */
 export function orderState(o: PaymentsOrder): { word: string; tone: "ok" | "warn" | "bad" | "quiet" } {
@@ -20,10 +22,10 @@ export function orderState(o: PaymentsOrder): { word: string; tone: "ok" | "warn
 /** Until when: "Renews 3 March 2027", "Ends …", "For good". */
 export function orderSpan(o: PaymentsOrder): string {
   if (o.status !== "paid") return "";
-  if (!o.open) return o.endedAt ? `Closed ${longDay(o.endedAt)}` : o.closesAt ? `Ran out ${longDay(o.closesAt)}` : "";
-  if (o.cancelsAt) return `Ends ${longDay(o.cancelsAt)}`;
-  if (o.subscription) return o.paidUntil ? `Renews ${longDay(o.paidUntil)}` : "";
-  return o.closesAt ? `Until ${longDay(o.closesAt)}` : "For good";
+  if (!o.open) return o.endedAt ? `Closed ${day(o.endedAt)}` : o.closesAt ? `Ran out ${day(o.closesAt)}` : "";
+  if (o.cancelsAt) return `Ends ${day(o.cancelsAt)}`;
+  if (o.subscription) return o.paidUntil ? `Renews ${day(o.paidUntil)}` : "";
+  return o.closesAt ? `Until ${day(o.closesAt)}` : "For good";
 }
 
 /** What was paid: "$29.00", "$29.00, $5.00 back", "Given". */

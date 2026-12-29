@@ -86,7 +86,7 @@ export function PaymentsPage({ project }: { project: string }) {
       {s && offers.length === 0 && <Start onConnect={can("apply:reversible") ? () => setConnecting(true) : undefined} />}
 
       {offers.length > 0 && (
-        <Group label="On sale" id="offers" aside={s?.account ? `Through ${s.account}${s.live ? "" : ", test mode"}` : undefined}>
+        <Group label="On sale" id="offers" aside={s?.account ? `Stripe account “${s.account}”${s.live ? "" : ", test mode"}` : undefined}>
           <Rows>
             {offers.map((o) => (
               <OfferRow key={o.key} o={o} />
