@@ -22,8 +22,8 @@ import (
 )
 
 // Permissions are what a restricted Stripe key needs.
-var Permissions = []string{"Checkout Sessions: Write", "Customers: Write", "Customer portal: Write", "Products: Write", "Prices: Write", "Subscriptions: Write", "Webhook Endpoints: Write",
-	"Charges and Refunds: Write", "PaymentIntents: Read", "Disputes: Read", "Invoices: Read", "Events: Read", "Balance Transactions: Read"}
+var Permissions = []string{"Checkout Sessions: Write", "Customer portal: Write", "Products: Write", "Prices: Write", "Subscriptions: Write", "Webhook Endpoints: Write",
+	"Charges and Refunds: Write", "Customers: Read", "PaymentIntents: Read", "Disputes: Read", "Invoices: Read", "Events: Read", "Balance Transactions: Read"}
 
 // AccountInfo is a connected Stripe account.
 type AccountInfo struct {
@@ -33,6 +33,7 @@ type AccountInfo struct {
 	Key      string   `json:"key" doc:"The key's kind and last four characters"`
 	First    bool     `json:"first" doc:"Projects that name no account sell through this one"`
 	Projects []string `json:"projects" doc:"Projects that sell through it"`
+	Lacks    []string `json:"lacks,omitempty" doc:"Permissions that selling needs and the key does not have; told when it is connected"`
 }
 
 // OfferInfo is an offer as it is sold now.
@@ -76,6 +77,9 @@ func (m *Module) problems(ctx context.Context, project string, s *manifest.Payme
 	a, err := hooks.PeekAccount(ctx, project, s.Account, s.Test)
 	if err != nil {
 		return a, append(out, noAccount(err, s.Account, s.Test).Error())
+	}
+	if l := m.lacks(ctx, a); l != nil {
+		out = append(out, lacking(l))
 	}
 	if p := hooks.EndpointProblem(ctx, a); p != "" {
 		out = append(out, p)
@@ -230,6 +234,9 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			l, err := m.accounts(ctx)
 			for _, x := range l {
 				if x.Name == b.Existing && x.Live {
+					if a, err := hooks.Account(ctx, b.Existing); err == nil {
+						x.Lacks = m.lacks(ctx, a)
+					}
 					return &struct{ Body AccountInfo }{x}, nil
 				}
 			}
@@ -266,6 +273,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 		l, err := m.accounts(ctx)
 		for _, x := range l {
 			if x.Live == got.Live && x.Name == strings.TrimSuffix(got.Source, hooks.TestSuffix) {
+				x.Lacks = m.lacks(ctx, got)
 				return &struct{ Body AccountInfo }{x}, nil
 			}
 		}

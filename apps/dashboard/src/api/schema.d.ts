@@ -2631,7 +2631,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a Stripe account
-         * @description Keeps a Stripe API key on the box, encrypted, and makes the webhook endpoint in Stripe itself. Do this once: every project on the box can then sell. The command asks for the key, so it stays out of your shell's history. A key that starts with rk_test_ or sk_test_ connects the account's test mode beside it. Another key for the same account replaces the old one. A second Stripe account needs a --name, which a project's config gives as payments.account. A restricted key needs Checkout Sessions: Write, Customers: Write, Customer portal: Write, Products: Write, Prices: Write, Subscriptions: Write, Webhook Endpoints: Write, Charges and Refunds: Write, PaymentIntents: Read, Disputes: Read, Invoices: Read, Events: Read, Balance Transactions: Read. Needs a key for the whole box.
+         * @description Keeps a Stripe API key on the box, encrypted, and makes the webhook endpoint in Stripe itself. Do this once: every project on the box can then sell. The command asks for the key, so it stays out of your shell's history. A key that starts with rk_test_ or sk_test_ connects the account's test mode beside it. Another key for the same account replaces the old one. A second Stripe account needs a --name, which a project's config gives as payments.account. A restricted key needs Checkout Sessions: Write, Customer portal: Write, Products: Write, Prices: Write, Subscriptions: Write, Webhook Endpoints: Write, Charges and Refunds: Write, Customers: Read, PaymentIntents: Read, Disputes: Read, Invoices: Read, Events: Read, Balance Transactions: Read. Needs a key for the whole box.
          */
         post: operations["payments-connect"];
         delete?: never;
@@ -13069,6 +13069,8 @@ export interface components {
             first: boolean;
             /** @description The key's kind and last four characters */
             key: string;
+            /** @description Permissions that selling needs and the key does not have; told when it is connected */
+            lacks?: string[] | null;
             /** @description false: Stripe's test mode */
             live: boolean;
             /** @description What a project's config calls it; none is needed for the first */

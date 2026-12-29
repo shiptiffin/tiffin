@@ -339,7 +339,10 @@ function ConnectDialog({ open, onClose }: { open: boolean; onClose: () => void }
       setKey("");
       void qc.invalidateQueries({ queryKey: ["payments-accounts"] });
       void qc.invalidateQueries({ queryKey: ["payments"] });
-      toast({ title: a.live ? "Stripe is connected." : "Stripe’s test mode is connected.", detail: "Every project on this box can sell through it." });
+      toast({
+        title: a.live ? "Stripe is connected." : "Stripe’s test mode is connected.",
+        detail: a.lacks?.length ? `The key still needs ${a.lacks.join(", ")}. Add them to the key in Stripe.` : "Every project on this box can sell through it.",
+      });
       onClose();
     },
   });

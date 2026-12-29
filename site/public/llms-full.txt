@@ -6163,9 +6163,13 @@ To keep code of your own, take Stripe's events through a [webhook](https://shipt
 
 Make a restricted key in Stripe (Developers › API keys) with:
 
-- **Write:** Checkout Sessions, Customers, Customer portal, Products, Prices, Subscriptions,
-  Charges and Refunds, Webhook Endpoints
-- **Read:** PaymentIntents, Disputes, Invoices, Events, Balance Transactions
+- **Write:** Checkout Sessions, Customer portal, Products, Prices, Subscriptions, Charges and
+  Refunds, Webhook Endpoints
+- **Read:** Customers, PaymentIntents, Disputes, Invoices, Events, Balance Transactions
+
+`tiffin payments connect`, the plan of a project that starts to sell and `tiffin payments
+status` name what the key lacks. Add it to the key in Stripe: it counts at once, and nothing
+has to be connected again.
 
 Without write access to Charges and Refunds everything works but the refund button, which
 then says where to refund in Stripe.

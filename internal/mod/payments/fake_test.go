@@ -99,6 +99,10 @@ func (f *fakeStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "", "The provided key does not have the required permissions")
 		return
 	}
+	if r.Method == "POST" && (path == "products" && q.Get("name") == "" || path == "prices" && q.Get("currency") == "" || path == "billing_portal/configurations" && len(q) == 0) {
+		fail(w, 400, "parameter_missing", "Missing required param")
+		return
+	}
 	send := func(o any) { _ = json.NewEncoder(w).Encode(o) }
 	parts := strings.Split(path, "/")
 	get := func(id string) obj {

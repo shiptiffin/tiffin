@@ -73,6 +73,8 @@ type Module struct {
 	busy   locks
 	catMu  sync.Mutex
 	secret atomic.Value // []byte: what app keys are made with
+	fullMu sync.Mutex
+	full   map[string]time.Time // keys that may do everything, and when they were asked
 
 	// Replaced in tests.
 	who  func(ctx context.Context, project string, h http.Header, host string) (user, error)
@@ -229,7 +231,11 @@ func (m *Module) PlanWarnings(ctx context.Context, p *platform.Platform, project
 	if !a.Live {
 		how = "test mode, no real card is charged"
 	}
-	return []string{fmt.Sprintf("payments: sells %s through Stripe account %q: %s", strings.Join(keys, ", "), strings.TrimSuffix(a.Source, hooks.TestSuffix), how)}
+	out := []string{fmt.Sprintf("payments: sells %s through Stripe account %q: %s", strings.Join(keys, ", "), strings.TrimSuffix(a.Source, hooks.TestSuffix), how)}
+	if l := m.lacks(ctx, a); l != nil {
+		out = append(out, "payments: "+lacking(l))
+	}
+	return out
 }
 
 // EstimateLoss says what deleting a project means for people who bought.
