@@ -48,6 +48,11 @@ func TestKeyLacks(t *testing.T) {
 		t.Fatalf("lacks %v", got)
 	}
 
+	f.st.deny = "charges"
+	if got := f.m.lacks(ctx, a); !slices.Equal(got, []string{"Charges and Refunds: Write"}) {
+		t.Fatalf("lacks %v", got)
+	}
+
 	f.st.deny = "" // added in Stripe: it counts at once
 	if got := f.m.lacks(ctx, a); got != nil {
 		t.Fatalf("lacks %v", got)

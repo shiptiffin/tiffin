@@ -30,7 +30,8 @@ var tries = []struct {
 	{"Customer portal: Write", http.MethodPost, "/v1/billing_portal/configurations", nil},
 	{"Customer portal: Write", http.MethodPost, "/v1/billing_portal/sessions", url.Values{"customer": {nothing}}},
 	{"Subscriptions: Write", http.MethodDelete, "/v1/subscriptions/" + nothing, nil},
-	{"Charges and Refunds: Write", http.MethodPost, "/v1/refunds", url.Values{"charge": {nothing}}},
+	// Not /v1/refunds: that one looks the charge up first and says it is missing.
+	{"Charges and Refunds: Write", http.MethodPost, "/v1/charges/" + nothing, nil},
 	{"PaymentIntents: Read", http.MethodGet, "/v1/payment_intents/" + nothing, nil},
 	{"Disputes: Read", http.MethodGet, "/v1/disputes", url.Values{"limit": {"1"}}},
 	{"Invoices: Read", http.MethodGet, "/v1/invoices", url.Values{"limit": {"1"}}},
