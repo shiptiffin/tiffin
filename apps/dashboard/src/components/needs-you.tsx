@@ -4,7 +4,7 @@ import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { notOnBox } from "@/api/client";
 import { jq } from "@/api/jobs";
-import { hooksQ, mod2, mq } from "@/api/modules";
+import { hooksQ, mailroomQ, mod2, mq } from "@/api/modules";
 import { Skeleton } from "@/components/page";
 import { cn } from "@/lib/cn";
 import { count, int } from "@/lib/format";
@@ -16,7 +16,7 @@ const calm = { retry: false, refetchOnWindowFocus: false, staleTime: 15_000 } as
 
 /**
  * The first thing on a project's Overview: does anything need me today?
- * People waiting for a reply, open errors, jobs that gave up and webhooks
+ * People waiting for a reply, open errors, emails the box stopped, jobs that gave up and webhooks
  * that never arrived, experiments with a verdict, each a link to where it’s handled; one quiet line when
  * there is none. A check that can't be read is named, never taken for "fine".
  * A failed deploy isn't repeated here: the project's status line says it.
@@ -25,6 +25,7 @@ export function NeedsYou({ project }: { project: string }) {
   const issues = useQuery({ ...mq.issues(project, "unresolved"), ...calm });
   const desk = useQuery(mq.deskStatus);
   const tried = useQuery({ ...mq.experiments(project), ...calm });
+  const room = useQuery({ ...mailroomQ.status(project), ...calm });
   const queues = useQuery({ ...jq.stats(project), ...calm, refetchInterval: 60_000 });
   const sources = useQuery({ ...hooksQ.sources, ...calm, refetchInterval: 60_000 });
   // A shared source counts every project's events, so this project's failures are asked for by name.
@@ -36,11 +37,13 @@ export function NeedsYou({ project }: { project: string }) {
   const errors = issues.data?.length ?? 0;
   const jobs = (queues.data ?? []).reduce((n, s) => n + s.dead, 0);
   const verdicts = undecided(tried.data ?? []).length;
+  const stopped = room.data?.on && (room.data.held || (room.data.paused && room.data.why)) ? 1 : 0; // by the box, not by hand
   const events = failed.reduce((n, f) => n + (f.data?.length ?? 0), 0);
 
   const rows: Array<{ n: number; words: ReactNode; does: string; to: ProjectPage }> = [
     { n: waiting, words: `${count(waiting, "person", "people")} waiting for a reply`, does: "Reply", to: "/projects/$project/front-desk" as ProjectPage },
     { n: errors, words: `${errors >= 200 ? "200+ open errors" : count(errors, "open error")}`, does: "See what broke", to: "/projects/$project/monitoring/errors" as ProjectPage },
+    { n: stopped, words: "Your emails have stopped going out", does: "See why", to: "/projects/$project/mailroom" as ProjectPage },
     { n: jobs, words: `${count(jobs, "job")} gave up`, does: "Retry or discard", to: "/projects/$project/jobs/failed" as ProjectPage },
     { n: events, words: `${events >= 50 ? "50+ webhooks" : count(events, "webhook")} didn’t reach your app`, does: "Send again", to: "/projects/$project/webhooks" as ProjectPage },
     { n: verdicts, words: `${count(verdicts, "experiment has", "experiments have")} a verdict`, does: "See who won", to: "/projects/$project/experiments" as ProjectPage },
@@ -49,6 +52,7 @@ export function NeedsYou({ project }: { project: string }) {
   const checks = [
     { what: "errors", q: issues },
     { what: "conversations", q: desk },
+    { what: "emails", q: room },
     { what: "jobs", q: queues },
     { what: "webhooks", q: sources },
     { what: "experiments", q: tried },

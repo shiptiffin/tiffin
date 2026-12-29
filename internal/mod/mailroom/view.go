@@ -2,6 +2,7 @@ package mailroom
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -125,6 +126,23 @@ const boughtAfter = `(SELECT count(DISTINCT d.person_id) FROM mail.sends d JOIN 
 	JOIN sales.orders o ON o.project_id = $1 AND o.email = p.email AND o.live AND o.status = 'paid' AND o.source <> '' AND o.paid_at > d.done_at AND o.paid_at < d.done_at + interval '7 days'
 	WHERE d.project_id = $1 AND d.state = 'sent' AND NOT (o.total > 0 AND o.refunded >= o.total)`
 
+// notLeft drops what is planned for somebody who said no since. It stays in
+// the table, because they may undo that, but it does not go out. $%d is topics.
+const notLeft = ` AND NOT (d.state = 'planned' AND EXISTS (SELECT 1 FROM mail.people q WHERE q.project_id = $1 AND q.id = d.person_id AND (q.stopped_at IS NOT NULL
+	OR coalesce($%[1]d::jsonb ->> d.email, '') <> '' AND NOT EXISTS (SELECT 1 FROM mail.joins j WHERE j.project_id = $1 AND j.person_id = q.id AND j.topic = $%[1]d::jsonb ->> d.email AND j.joined_at IS NOT NULL AND j.left_at IS NULL))))`
+
+// topics is the topic of every email that has one.
+func (s *shop) topics() string {
+	out := map[string]string{}
+	for k, e := range s.room.Emails {
+		if t := s.room.TopicOf(e); t != "" {
+			out[k] = t
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
 func (m *Module) overview(ctx context.Context, project string) (*Status, error) {
 	s, err := m.spec(ctx, project)
 	if err != nil {
@@ -182,10 +200,10 @@ func (m *Module) overview(ctx context.Context, project string) (*Status, error) 
 		for i := range out.Emails {
 			e := &out.Emails[i]
 			err := tx.QueryRow(ctx, `SELECT e.since, EXISTS (SELECT 1 FROM mail.pauses x WHERE x.project_id = $1 AND x.name = $2),
-				(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.email = $2 AND d.state IN ('planned', 'handed')),
+				(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.email = $2 AND d.state IN ('planned', 'handed')`+fmt.Sprintf(notLeft, 3)+`),
 				(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.email = $2 AND d.state = 'sent'),
 				(SELECT count(*) FROM mail.sends d WHERE d.project_id = $1 AND d.email = $2 AND d.state = 'skipped'), `+boughtAfter+` AND d.email = $2)
-				FROM mail.emails e WHERE e.project_id = $1 AND e.name = $2`, tx.Project, e.Name).Scan(&e.Since, &e.Paused, &e.Waiting, &e.Sent, &e.Skipped, &e.Bought)
+				FROM mail.emails e WHERE e.project_id = $1 AND e.name = $2`, tx.Project, e.Name, s.topics()).Scan(&e.Since, &e.Paused, &e.Waiting, &e.Sent, &e.Skipped, &e.Bought)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
@@ -232,9 +250,17 @@ type SendInfo struct {
 
 func (m *Module) sends(ctx context.Context, project, cond string, args ...any) (out []SendInfo, err error) {
 	out = []SendInfo{}
+	s, err := m.spec(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	if s == nil {
+		s = m.bare(ctx, project)
+	}
+	cond, order, _ := strings.Cut(cond, " ORDER BY ")
 	err = m.db.In(ctx, project, func(tx platdb.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT d.uid, p.uid, p.email, p.name, d.email, CASE WHEN d.email = '' THEN d.cause ELSE '' END, d.state, d.next_try, d.at, d.done_at, d.subject, d.why, d.error
-			FROM mail.sends d JOIN mail.people p ON p.project_id = $1 AND p.id = d.person_id WHERE d.project_id = $1 AND `+cond, append([]any{tx.Project}, args...)...)
+			FROM mail.sends d JOIN mail.people p ON p.project_id = $1 AND p.id = d.person_id WHERE d.project_id = $1 AND `+cond+fmt.Sprintf(notLeft, len(args)+2)+` ORDER BY `+order, append(append([]any{tx.Project}, args...), s.topics())...)
 		if err != nil {
 			return err
 		}

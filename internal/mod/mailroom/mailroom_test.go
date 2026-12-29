@@ -547,6 +547,16 @@ func TestStop(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code)
 	}
+	for _, e := range f.person("one@example.com").Emails {
+		if e.State == "planned" {
+			t.Errorf("%s still looks as if it goes to somebody who left", e.Email)
+		}
+	}
+	for _, e := range get[Status](f, "GET", "/v1/projects/school/mailroom", nil).Emails {
+		if e.Waiting != 0 && e.Name != "welcome" { // that one is on its way
+			t.Errorf("%s waits for %d", e.Name, e.Waiting)
+		}
+	}
 	f.pass(4 * 24 * time.Hour)
 	f.eq("nothing after", f.went(), "")
 	f.eq("why", f.why("later"), "They unsubscribed.")
