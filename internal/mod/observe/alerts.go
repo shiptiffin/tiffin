@@ -456,7 +456,7 @@ func (a *Alerter) eval(ctx context.Context, r Rule, snap *Snapshot) ([]finding, 
 		return []finding{{Subject: "memory", Value: v, Bad: v > r.Threshold,
 			Summary: fmt.Sprintf("memory is %.1f%% used (%s available of %s)", v, bytesH(snap.MemAvail), bytesH(snap.MemTotal))}}, nil
 	case KindCertExpiry:
-		return a.certs(r)
+		return a.certs(ctx, r)
 	case KindBackupAge:
 		return a.backups(ctx, r)
 	case KindOffsiteAge:
@@ -604,7 +604,40 @@ func labelString(m map[string]string) string {
 	return b.String()
 }
 
-func (a *Alerter) certs(r Rule) ([]finding, error) {
+// servedNames reports whether a certificate's name is one the box still
+// serves: the dashboard, a route's host, the bare domains, and names under
+// the apps domain or a previous one in its grace period. A custom domain
+// counts while its app has it, also when its DNS broke and it cannot renew.
+func (a *Alerter) servedNames(ctx context.Context) (func(name string) bool, error) {
+	p := a.Platform
+	routes := p.LoadedRoutes()
+	if routes == nil {
+		return nil, errors.New("routes not loaded yet")
+	}
+	box, err := platform.LoadBoxDomain(ctx, p.DB)
+	if err != nil {
+		return nil, err
+	}
+	served := map[string]bool{p.DashboardHost(): true, p.Domain: true, p.AppsDomain(): true, "*." + p.AppsDomain(): true}
+	for _, r := range routes {
+		served[r.Host] = true
+	}
+	var previous []string
+	if box.PreviousUntil.IsZero() || time.Now().Before(box.PreviousUntil) {
+		previous = []string{box.Previous, box.PreviousApps}
+	}
+	return func(name string) bool {
+		name = strings.ToLower(name)
+		_, parent, ok := strings.Cut(name, ".")
+		return ok && (served[name] || slices.Contains(previous, name) || slices.Contains(previous, parent))
+	}, nil
+}
+
+func (a *Alerter) certs(ctx context.Context, r Rule) ([]finding, error) {
+	served, err := a.servedNames(ctx)
+	if err != nil {
+		return nil, err
+	}
 	root := filepath.Join(a.CertDir, "certificates")
 	var out []finding
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -621,6 +654,11 @@ func (a *Alerter) certs(r Rule) ([]finding, error) {
 		}
 		c, err := x509.ParseCertificate(blk.Bytes)
 		if err != nil {
+			return nil
+		}
+		// A certificate for a name that moved away or was removed stays on
+		// disk until it expires: nothing renews it and nothing needs it.
+		if !slices.ContainsFunc(c.DNSNames, served) {
 			return nil
 		}
 		left := time.Until(c.NotAfter).Hours()

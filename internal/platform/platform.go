@@ -436,7 +436,7 @@ func (p *Platform) RoutesStale() bool { return p.routesStale.Load() }
 func (p *Platform) refreshRoutes(ctx context.Context) error {
 	p.routesMu.Lock()
 	defer p.routesMu.Unlock()
-	var all []edge.Route
+	all := []edge.Route{} // not nil: see LoadedRoutes
 	for _, m := range Modules() {
 		if rp, ok := m.(RouteProvider); ok {
 			rs, err := rp.Routes(ctx, p)
