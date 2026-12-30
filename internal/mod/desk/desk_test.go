@@ -15,11 +15,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shiptiffin/tiffin/internal/api"
 	"github.com/shiptiffin/tiffin/internal/change"
+	"github.com/shiptiffin/tiffin/internal/edge"
 	"github.com/shiptiffin/tiffin/internal/llm"
 	"github.com/shiptiffin/tiffin/internal/manifest"
 	"github.com/shiptiffin/tiffin/internal/mod/platdb"
@@ -95,6 +98,7 @@ func setup(t *testing.T) *fixture {
 		}
 	}
 	f.m.setup(p, st)
+	f.m.proofs.bits = 8
 	f.m.ask = func(_ context.Context, key string, q question) (answer, error) {
 		if key != map[string]string{"anthropic": "sk-ant-test", "openai": "sk-proj-test"}[q.model.Provider] {
 			t.Errorf("key %q", key)
@@ -129,7 +133,19 @@ func (f *fixture) call(method, path string, body any) (int, map[string]any) {
 	return w.Code, out
 }
 
-func (f *fixture) visit(path, origin, ip string, body any) (int, map[string]any) {
+// visit sends a message the way the chat does, with the proof it has worked out.
+func (f *fixture) visit(path, origin, ip string, body map[string]any) (int, map[string]any) {
+	f.t.Helper()
+	body["proof"] = f.proof()
+	return f.post(path, origin, ip, body)
+}
+
+func (f *fixture) proof() string {
+	pass := f.m.proofs.pass("crisphours.test")
+	return pass + ":" + edge.SolveChallenge(pass, f.m.proofs.bits)
+}
+
+func (f *fixture) post(path, origin, ip string, body map[string]any) (int, map[string]any) {
 	f.t.Helper()
 	b, _ := json.Marshal(body)
 	r := httptest.NewRequest("POST", "https://crisphours.test"+basePath+path, strings.NewReader(string(b)))
@@ -305,7 +321,7 @@ func TestVisitorConversation(t *testing.T) {
 	if hosts := f.m.scriptHosts(); hosts != nil {
 		t.Fatalf("no key, no button: %v", hosts)
 	}
-	if c, _ := f.visit("/chat", home, "1.1.1.1", map[string]any{"text": "hi"}); c != 404 {
+	if c, _ := f.visit("/chat", home, "1.1.1.1", map[string]any{"text": "How much is it?"}); c != 404 {
 		t.Fatalf("a site without a front desk answered %d", c)
 	}
 	if c, b := f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"}); c >= 300 {
@@ -510,9 +526,9 @@ func TestLimitsAndFailures(t *testing.T) {
 	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"})
 	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true})
 	ask := func(ip string) (int, map[string]any) {
-		return f.visit("/chat", home, ip, map[string]any{"text": "hi"})
+		return f.visit("/chat", home, ip, map[string]any{"text": "How much is it?"})
 	}
-	if c, _ := f.visit("/chat", "https://elsewhere.test", "2.2.2.2", map[string]any{"text": "hi"}); c != 403 {
+	if c, _ := f.visit("/chat", "https://elsewhere.test", "2.2.2.2", map[string]any{"text": "How much is it?"}); c != 403 {
 		t.Fatalf("another site's page: %d", c)
 	}
 	for i := range visitorPerMinute {
@@ -545,6 +561,121 @@ func TestLimitsAndFailures(t *testing.T) {
 	}
 }
 
+// A script that posts messages without having opened the page gets nothing: no
+// answer, no conversation, no email to the owner.
+func TestNeedsAPageThatDidTheWork(t *testing.T) {
+	f := setup(t)
+	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"})
+	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true})
+	w := httptest.NewRecorder()
+	f.m.handler().ServeHTTP(w, httptest.NewRequest("GET", home+basePath+"/pass", nil))
+	var got struct {
+		Pass string
+		Bits int
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Bits != 8 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("pass: %s %v", w.Body, err)
+	}
+	good := got.Pass + ":" + edge.SolveChallenge(got.Pass, got.Bits)
+	lazy := ""
+	for n := 0; lazy == ""; n++ {
+		if s := strconv.Itoa(n); edge.LeadingZeroBits(got.Pass, s) < got.Bits {
+			lazy = got.Pass + ":" + s
+		}
+	}
+	other := f.m.proofs.pass("elsewhere.test")
+	old := f.m.proofs.pass("crisphours.test")
+	for name, p := range map[string]any{"none": nil, "made up": "abc.1.def:1", "no work": lazy, "another site's": other + ":" + edge.SolveChallenge(other, 8)} {
+		for _, path := range []string{"/chat", "/contact"} {
+			if c, _ := f.post(path, home, "1.1.1.1", map[string]any{"text": "How much is it?", "email": "a@example.com", "proof": p}); c != 428 {
+				t.Errorf("%s, %s: %d", path, name, c)
+			}
+		}
+	}
+	if _, out := f.call("GET", "/v1/desk/chats", nil); len(f.asked) != 0 || len(out["items"].([]any)) != 0 {
+		t.Fatalf("asked %d, kept %v", len(f.asked), out)
+	}
+	q := func(p string) int {
+		c, _ := f.post("/chat", home, "1.1.1.1", map[string]any{"text": "How much is it?", "proof": p})
+		return c
+	}
+	if c := q(good); c != 200 {
+		t.Fatalf("with the work done: %d", c)
+	}
+	if c := q(good); c != 428 {
+		t.Fatalf("the same proof twice: %d", c)
+	}
+	f.m.proofs.now = func() time.Time { return time.Now().Add(proofTTL + time.Second) }
+	if c := q(old + ":" + edge.SolveChallenge(old, 8)); c != 428 {
+		t.Fatalf("an old pass: %d", c)
+	}
+	if c := q(f.proof()); c != 200 || len(f.m.proofs.used) != 1 {
+		t.Fatalf("a new one: %d, %d remembered", c, len(f.m.proofs.used))
+	}
+}
+
+func TestSmallTalkNeedsNoModel(t *testing.T) {
+	for _, s := range []string{"hi", "Hi!", "hello there", "HEY", "heyyy", "Good morning.", "thanks", "Thank you so much!"} {
+		if smallTalk(s) == "" {
+			t.Errorf("%q went to the model", s)
+		}
+	}
+	for _, s := range []string{"What is free?", "What's the product", "pricing", "ok", "yes", "hi, is it free?", "Hello, what is Saylark?", "thanks but it still fails", "test"} {
+		if r := smallTalk(s); r != "" {
+			t.Errorf("%q got %q", s, r)
+		}
+	}
+	f := setup(t)
+	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"})
+	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true})
+	if c, r := f.visit("/chat", home, "1.1.1.1", map[string]any{"text": "hi"}); c != 200 || r["offer"] != false || len(f.asked) != 0 {
+		t.Fatalf("hi: %d %v, asked %d", c, r, len(f.asked))
+	}
+}
+
+// One site under a flood can't use up what the others answer with.
+func TestOneSiteGetsAShare(t *testing.T) {
+	for n, want := range map[int]float64{0: 2, 1: 2, 2: 1, 4: .5, 40: .5} {
+		if got := share(2, n); got != want {
+			t.Errorf("share of %d: %v", n, got)
+		}
+	}
+	f := setup(t)
+	f.call("PUT", "/v1/desk/key", map[string]any{"key": "sk-ant-test"})
+	f.call("PATCH", "/v1/projects/crisp/desk", map[string]any{"enabled": true})
+	f.call("PUT", "/v1/desk/limits", map[string]any{"dailyDollars": 0.008}) // an answer is $0.002
+	ask := func() bool {
+		_, r := f.visit("/chat", home, fmt.Sprintf("9.9.9.%d", len(f.asked)), map[string]any{"text": "How much is it?"})
+		return r["offer"] == false
+	}
+	for range 2 {
+		if !ask() {
+			t.Fatal("alone, a site may use it all")
+		}
+	}
+	man, err := manifest.Parse([]byte(`{"project":"other","apps":{"web":{"routes":["other.test"]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := f.p.Engine.Plan(t.Context(), man.Project, must(change.Resources(man)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.p.Engine.Apply(t.Context(), change.ApplyRequest{Plan: plan, Confirm: plan.Hash, Actor: change.Actor{Kind: "system", ID: "test"}, Authorize: func(*change.Plan) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.p.DB.KVPut(t.Context(), kvNS, "site/other", []byte(`{"enabled":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if ask() {
+		t.Fatal("with two sites, one went past its half")
+	}
+	// The other one still has its own.
+	if m := f.m.respond(t.Context(), &Chat{ID: "o", Project: "other"}, "/", "How much is it?"); !m.Answered {
+		t.Fatalf("the other site: %+v", m)
+	}
+}
+
 // Visitors are told that an AI answers, not whose model it is.
 func namesModel(js string) bool {
 	js = strings.ToLower(js)
@@ -561,7 +692,7 @@ func TestChoosingAModel(t *testing.T) {
 		return w.Body.String()
 	}
 	ask := func() string {
-		if c, r := f.visit("/chat", home, "1.1.1.1", map[string]any{"text": "hi"}); c != 200 || r["offer"] != false {
+		if c, r := f.visit("/chat", home, "1.1.1.1", map[string]any{"text": "How much is it?"}); c != 200 || r["offer"] != false {
 			t.Fatalf("chat: %d %v", c, r)
 		}
 		return f.asked[len(f.asked)-1].model.ID

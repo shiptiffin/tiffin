@@ -24,8 +24,8 @@
     "updated": "2026-12-12"
   },
   "limits": {
-    "sha": "bec06f2441648183",
-    "updated": "2026-12-29"
+    "sha": "aae5b72e5b50ccc9",
+    "updated": "2026-12-30"
   },
   "security": {
     "sha": "1d7dabe3ea26eb3c",
@@ -76,8 +76,8 @@
     "updated": "2026-12-29"
   },
   "front-desk": {
-    "sha": "64cecf11f87c52db",
-    "updated": "2026-12-29"
+    "sha": "1191aaf0de51c6ca",
+    "updated": "2026-12-30"
   },
   "experiments": {
     "sha": "455c49b3057ac56b",

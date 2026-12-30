@@ -127,8 +127,19 @@ Their answer arrives there, not in the Front Desk.
 
 A question costs a fraction of a cent with the default model. All front desks together spend at most $2 a day
 (`tiffin desk limits --daily-dollars 5`); each visitor gets 6 messages a minute and 40 a
-day, each project 400 a day, each conversation 30. Past a limit, and whenever the model can't be reached,
-visitors can still leave a message.
+day, each project 400 a day, each conversation 30. One project gets at most a quarter of the $2 (an even share when fewer than
+four have a front desk), so a flood at one site leaves the others theirs. Past a limit, and
+whenever the model can't be reached, visitors can still leave a message.
+
+A plain "hi" or "thanks" gets a fixed, friendly reply and never reaches the model.
+
+### Bots
+
+Before a message is sent, the visitor's browser solves a small puzzle in the background, in
+well under a second and with nothing to click. A script that posts messages without opening
+the page has no solution, so it gets no answer, costs nothing and can't have you emailed.
+Browsers that say they are automated (Playwright, Selenium) don't solve it either. A bot that
+runs a full browser and hides it can still get through; the limits above are what stop it.
 
 ## Privacy
 

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +74,7 @@ func (m *Module) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(scriptPath, m.script)
 	mux.HandleFunc(facePath, m.face)
+	mux.HandleFunc(basePath+"/pass", m.visitorPass)
 	mux.HandleFunc(basePath+"/chat", m.visitorChat)
 	mux.HandleFunc(basePath+"/contact", m.visitorContact)
 	return mux
@@ -146,6 +148,7 @@ type visitorMessage struct {
 	Page  string `json:"page"`
 	Text  string `json:"text"`
 	Email string `json:"email"`
+	Proof string `json:"proof"`
 }
 
 // visitor checks a request from a page: which project it is for, that it
@@ -183,6 +186,11 @@ func (m *Module) visitor(w http.ResponseWriter, r *http.Request) (c *Chat, in vi
 	}
 	in.Page, _, _ = strings.Cut(in.Page, "?")
 	in.Page = enrich.RedactPath(in.Page)
+	// 428 has the chat work out a new proof and send the message once more.
+	if !m.proofs.ok(r.Host, in.Proof) {
+		reply(w, http.StatusPreconditionRequired, map[string]string{"error": "Sorry, that didn't go through. Please reload the page and try again."})
+		return
+	}
 	if !m.limit.allow(clientIP(r)) {
 		reply(w, http.StatusTooManyRequests, map[string]string{"error": "You've sent quite a few messages in a short time. Please try again in a little while."})
 		return
@@ -258,11 +266,20 @@ func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Messag
 		msg.Reply = "Thanks for all your questions! This chat is full now, but we'd love to keep helping. Leave your email address below and we'll pick it up from there."
 		return msg
 	}
+	if s := smallTalk(text); s != "" {
+		msg.Reply, msg.Answered, msg.Topic = s, true, "greeting"
+		return msg
+	}
 	all, err := m.store.spent(ctx, "", today())
 	if err == nil {
 		var own usage
 		own, err = m.store.spent(ctx, c.Project, today())
-		if own.Calls >= projectPerDay || all.Dollars >= m.limits(ctx).DailyDollars {
+		daily := m.limits(ctx).DailyDollars
+		if err == nil && all.Dollars < daily && own.Dollars >= share(daily, m.desks(ctx)) {
+			m.failed(ctx, c.Project, "limit", errors.New("this site has used its share of today's limit for the front desks: its visitors can only leave a message until midnight UTC (tiffin desk status shows the spending)"))
+			return msg
+		}
+		if own.Calls >= projectPerDay || all.Dollars >= daily {
 			m.failed(ctx, c.Project, "limit", errors.New("today's limit for the front desk is reached: visitors can only leave a message until midnight UTC (tiffin desk status shows the spending)"))
 			return msg
 		}
@@ -322,6 +339,24 @@ func (m *Module) respond(ctx context.Context, c *Chat, page, text string) Messag
 		m.p.Report(ctx, pr)
 	}
 	return msg
+}
+
+// Greetings and thanks need no model. Only a message that is nothing else: "What
+// is free?" is as short, and a "yes" or "ok" may answer the assistant's question.
+var (
+	hello  = regexp.MustCompile(`(?i)^(hi+|hey+|hello+|hiya|yo|howdy|greetings|good (morning|afternoon|evening|day))( (there|all|everyone|team))?[\s!.,?]*$`)
+	thanks = regexp.MustCompile(`(?i)^(thanks|thank you|thankyou|thx|ty|cheers)( (so much|very much|a lot|again))?[\s!.,]*$`)
+)
+
+// smallTalk is the reply to a greeting or a thank you, "" for anything else.
+func smallTalk(text string) string {
+	switch {
+	case hello.MatchString(text):
+		return "Hey! What can I help you with?"
+	case thanks.MatchString(text):
+		return "You're very welcome! I'm here if anything else comes up."
+	}
+	return ""
 }
 
 func clip(s string, n int) string {

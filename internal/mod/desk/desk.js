@@ -199,9 +199,31 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
     log.scrollTop = log.scrollHeight
     return n
   }
+  // Each message carries a number that took this page a little work to find,
+  // which scripts that only post messages don't have (proof.go). It is looked
+  // for in the background from when the chat opens; nobody sees or waits for it.
+  // An automated browser says so itself, and gets none.
+  const work = async () => {
+    if (navigator.webdriver) return ''
+    const { pass, bits } = await (await fetch('/_tiffin/desk/pass', { cache: 'no-store' })).json()
+    const enc = new TextEncoder()
+    const hit = async n => new DataView(await crypto.subtle.digest('SHA-256', enc.encode(pass + n))).getUint32(0) >>> (32 - bits) === 0
+    for (let n = 0; ; n += 256) {
+      const at = (await Promise.all(Array.from({ length: 256 }, (_, i) => hit(n + i)))).indexOf(true)
+      if (at >= 0) return pass + ':' + (n + at)
+    }
+  }
+  let next
+  const prepare = () => next = next || work().catch(() => '')
+  const proof = () => { const p = prepare(); next = 0; return p }
   const post = async (path, body) => {
-    const r = await fetch('/_tiffin/desk/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat: state.chat, page: location.pathname, ...body }) })
+    const send = async () => fetch('/_tiffin/desk/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat: state.chat, page: location.pathname, ...body, proof: await proof() }) })
+    let r = await send()
+    // The one in hand had grown old, or the box restarted.
+    if (r.status === 428) r = await send()
+    if (r.status === 428) track('Front desk check failed')
     const j = await r.json().catch(() => ({}))
+    prepare()
     if (!r.ok) throw Error(j.error || 'Sorry, something went wrong on our side. Please try again.')
     state.chat = j.chat
     return j
@@ -301,6 +323,7 @@ header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(16px,env(
         log.append(sug)
       }
     }
+    prepare()
     // On a touch screen the keyboard waits until someone wants to type.
     touch.matches ? close.focus({ preventScroll: true }) : text.focus()
   }

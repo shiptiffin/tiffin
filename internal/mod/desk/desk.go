@@ -73,19 +73,21 @@ type Settings struct {
 	Only        []string `json:"only,omitempty" doc:"Show the button on these paths and nowhere else (hide still counts). For sites where some pages belong to your customers and their guests."`
 }
 
-// Limits hold for the whole box.
+// Limits hold for the whole box. One project gets at most a share of them
+// (share), so a flood at one site leaves the others their front desk.
 type Limits struct {
-	DailyDollars float64 `json:"dailyDollars" doc:"The most the front desks may spend on answers in a day (UTC). Reached, visitors can still leave a message."`
+	DailyDollars float64 `json:"dailyDollars" doc:"The most the front desks may spend on answers in a day (UTC). One project gets at most a quarter of it, or an even share when there are fewer than four. Reached, visitors can still leave a message."`
 }
 
 // Module implements the front desk.
 type Module struct {
-	p     *platform.Platform
-	store *store
-	sites *edgelog.Sites
-	limit limiter
-	ask   func(ctx context.Context, key string, q question) (answer, error) // the model; a stub in tests
-	fetch func(ctx context.Context, host, path string) (*http.Response, error)
+	p      *platform.Platform
+	store  *store
+	sites  *edgelog.Sites
+	limit  limiter
+	proofs proofs
+	ask    func(ctx context.Context, key string, q question) (answer, error) // the model; a stub in tests
+	fetch  func(ctx context.Context, host, path string) (*http.Response, error)
 
 	learning sync.Map // project -> struct{}: being read now
 	listErr  error
@@ -100,6 +102,7 @@ func (m *Module) setup(p *platform.Platform, st *store) {
 	m.ask = askModel
 	m.fetch = m.fetchLocal
 	m.limit.reset()
+	m.proofs.reset()
 }
 
 // Start opens the store, serves the visitors' side and keeps what the
@@ -152,6 +155,21 @@ func (m *Module) settings(ctx context.Context, project string) (Settings, error)
 		return s, err
 	}
 	return s, json.Unmarshal(b, &s)
+}
+
+// share is what one of n front desks may spend of the day's money: all of it
+// when it is the only one, never less than a quarter.
+func share(daily float64, n int) float64 { return daily / float64(min(max(n, 1), 4)) }
+
+// desks counts the projects whose front desk is on.
+func (m *Module) desks(ctx context.Context) (n int) {
+	projects, _ := m.p.DB.ListProjects(ctx)
+	for _, pr := range projects {
+		if s, err := m.settings(ctx, pr); err == nil && s.Enabled {
+			n++
+		}
+	}
+	return n
 }
 
 func (m *Module) limits(ctx context.Context) Limits {

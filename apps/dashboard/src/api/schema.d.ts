@@ -10632,7 +10632,7 @@ export interface components {
         DeskLimits: {
             /**
              * Format: double
-             * @description The most the front desks may spend on answers in a day (UTC). Reached, visitors can still leave a message.
+             * @description The most the front desks may spend on answers in a day (UTC). One project gets at most a quarter of it, or an even share when there are fewer than four. Reached, visitors can still leave a message.
              */
             dailyDollars: number;
         };
