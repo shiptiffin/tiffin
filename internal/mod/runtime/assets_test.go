@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -118,9 +119,16 @@ func TestRetireKeepsRecentReleases(t *testing.T) {
 	if len(l) != 2 || l[0].Deploy != "d3" || l[1].Deploy != "d2" {
 		t.Fatalf("rollback: %v", l)
 	}
+	// Several releases in one day don't push out one a tab may still need.
 	l = retire(l, "d1", "d4", now)
 	l = retire(l, "d4", "d5", now)
-	if len(l) != maxRetired || l[0].Deploy != "d4" {
+	if len(l) != 4 || l[0].Deploy != "d4" || l[3].Deploy != "d2" {
+		t.Fatalf("busy day: %v", l)
+	}
+	for i := range maxRetired {
+		l = retire(l, fmt.Sprint("busy", i), "d5", now)
+	}
+	if len(l) != maxRetired || l[0].Deploy != fmt.Sprint("busy", maxRetired-1) {
 		t.Fatalf("cap: %v", l)
 	}
 	l = retire(l, "d5", "d6", now.Add(assetsKept+time.Minute))
@@ -176,7 +184,7 @@ func TestClientAssetsThroughDeploys(t *testing.T) {
 		}
 		os.Chtimes(dir, time.Now().Add(-2*time.Hour), time.Now().Add(-2*time.Hour))
 	}
-	// Pruning keeps both; once d1 retired over a day ago, it goes.
+	// Pruning keeps both; once d1 retired longer ago than assetsKept, it goes.
 	h.r.pruneAssets(context.Background())
 	if exists(gone) || !exists(kept) {
 		t.Fatalf("build caches after the prune: gone %v, kept %v", exists(gone), exists(kept))
@@ -203,7 +211,7 @@ func TestClientAssetsThroughDeploys(t *testing.T) {
 	}
 	d1dir := filepath.Join(h.r.assetsDir("shop", "api", ""), d1.ID)
 	if !exists(d1dir) {
-		t.Fatal("pruned a retired release's assets within the day")
+		t.Fatal("pruned a retired release's assets too early")
 	}
 	st := h.state("api", "")
 	st.Retired[0].At = time.Now().Add(-assetsKept - time.Minute)

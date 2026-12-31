@@ -53,8 +53,10 @@ type AssetDir struct {
 	Pages bool `json:"pages,omitempty" doc:"Its .html files are prerendered pages, answered at their paths without the app"`
 }
 
-// AssetsKept is how long an earlier release's hashed files stay served.
-const AssetsKept = 24 * time.Hour
+// AssetsKept is how long an earlier release's hashed files stay served. A
+// browser can bring a tab back days later from its own copy of the page,
+// without asking for the page again: without its files it has no styles.
+const AssetsKept = 7 * 24 * time.Hour
 
 // MetaFile is a release's list of AssetDirs, next to its www directory.
 const MetaFile = "assets.json"

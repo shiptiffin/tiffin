@@ -30,11 +30,15 @@ import (
 type AssetDir = switchboard.AssetDir
 
 // assetsKept is how long an earlier release's hashed files stay served,
-// and maxRetired how many earlier releases at most.
+// and maxRetired how many earlier releases at most: enough for a few
+// releases a day, and a bound on the disk they take.
 const (
 	assetsKept = switchboard.AssetsKept
-	maxRetired = 3
+	maxRetired = 20
 )
+
+// assetsKeptText is assetsKept in deploy logs.
+var assetsKeptText = fmt.Sprintf("%d days", int(assetsKept.Hours()/24))
 
 // assetKind is a framework whose build output the box knows, found by a
 // dependency in package.json.
@@ -222,8 +226,8 @@ func (r *rt) ensureAssets(ctx context.Context, d *Deploy, log io.Writer) {
 	for _, a := range d.Assets {
 		where = append(where, a.Dir+" at "+a.Path)
 	}
-	fmt.Fprintf(log, "==> client assets: the box serves %d files (%s) from %s; pages of the previous release keep their hashed files for %s\n",
-		n, humanBytes(size), strings.Join(where, ", "), assetsKept)
+	fmt.Fprintf(log, "==> client assets: the box serves %d files (%s) from %s; pages of earlier releases keep their hashed files for %s\n",
+		n, humanBytes(size), strings.Join(where, ", "), assetsKeptText)
 }
 
 func (r *rt) extractAssets(ctx context.Context, d *Deploy, dir string) (int, int64, error) {

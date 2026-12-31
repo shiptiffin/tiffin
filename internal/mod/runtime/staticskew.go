@@ -51,7 +51,7 @@ func (r *rt) keepHashed(d *Deploy, log io.Writer) {
 	if err := os.WriteFile(filepath.Join(r.workDir(d), carriedFile), raw, 0o644); err != nil {
 		r.p.Log.Warn("runtime: record kept files", "deploy", d.ID, "err", err)
 	}
-	fmt.Fprintf(log, "==> pages of earlier releases keep their hashed files: %d kept for %s after their release\n", n, assetsKept)
+	fmt.Fprintf(log, "==> pages of earlier releases keep their hashed files: %d kept for %s after their release\n", n, assetsKeptText)
 }
 
 // keepHashedFiles links into root the hashed files of prevRoot that root

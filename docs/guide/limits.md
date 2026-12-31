@@ -678,8 +678,8 @@ Router, TanStack Start) cover the files the build wrote, as they are:
 
 **Static sites:**
 
-- The previous release's hashed files are kept for a day after it stopped being live,
-  counted from deploy to deploy: a file goes at the first deploy after its day is up. Only
+- Earlier releases' hashed files are kept for seven days after their release stopped being
+  live, counted from deploy to deploy: a file goes at the first deploy after that. Only
   hashed names are kept (a name with a content hash, or under `/_astro/`, `/_app/immutable/`
   or `/_next/static/`); other files are the live release's only.
 - Static sites built with Bun keep their build caches in a folder per app, started afresh

@@ -105,10 +105,15 @@ func TestServeAssetAcrossReleases(t *testing.T) {
 	if b.ServeAsset(w2, req, st, ""); w2.Code != http.StatusNotModified {
 		t.Errorf("If-None-Match: %d", w2.Code)
 	}
-	// A day later dep_1's files are gone from serving.
+	// A tab brought back days later still finds them; after AssetsKept they
+	// are gone from serving.
+	st.Retired[0].At = time.Now().Add(-6 * 24 * time.Hour)
+	if ok, _ := get("GET", "/_next/static/chunks/old.js", ""); !ok {
+		t.Error("a release retired six days ago no longer serves its hashed files")
+	}
 	st.Retired[0].At = time.Now().Add(-AssetsKept - time.Minute)
 	if ok, _ := get("GET", "/_next/static/chunks/old.js", ""); ok {
-		t.Error("a release retired over a day ago still serves")
+		t.Error("a release retired longer ago than AssetsKept still serves")
 	}
 }
 
@@ -388,7 +393,7 @@ func TestReleaseMetaKeptOnlyWhileServed(t *testing.T) {
 	if c := cached(); !c["dep_1"] || !c["dep_2"] || len(c) != 2 {
 		t.Fatalf("live and retired releases not cached: %v", c)
 	}
-	// dep_1 retired over a day ago: it goes; dep_2 (retired now) stays.
+	// dep_1 retired longer ago than AssetsKept: it goes; dep_2 (retired now) stays.
 	read(set("dep_3", Retired{Deploy: "dep_2", At: time.Now()}, Retired{Deploy: "dep_1", At: time.Now().Add(-AssetsKept - time.Minute)}))
 	if c := cached(); c["dep_1"] || !c["dep_2"] || !c["dep_3"] {
 		t.Fatalf("after a deploy: %v", c)

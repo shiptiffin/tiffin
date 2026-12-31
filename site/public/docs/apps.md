@@ -69,9 +69,9 @@ are sent instead of compressing on the fly; `.br` files the site ships are sent 
 `about.html`, and a folder from its `index.html` (asked for without its slash, it redirects
 there); a path with no file gets the site's `404.html` with status 404 when it has one.
 
-A deploy of a static site keeps the previous release's hashed files (a Vite SPA's
-`/assets/lazy-C2y8Rb3d.js`, Astro's `/_astro/…`) for a day after that release stopped
-being live, so a tab opened before the deploy still loads its lazy chunks. Missing hashed
+A deploy of a static site keeps earlier releases' hashed files (a Vite SPA's
+`/assets/lazy-C2y8Rb3d.js`, Astro's `/_astro/…`) for seven days after their release stopped
+being live, so a tab opened before the deploy still loads its styles and lazy chunks. Missing hashed
 files are a 404, never `index.html`, so Vite's `vite:preloadError` event fires; a page can
 reload on it:
 
@@ -137,7 +137,7 @@ failed build or health check leaves the old version serving.
   (`@astrojs/node`) apps, the box
   copies the build's browser files (JS, CSS, images) out of the image and serves them
   itself: hashed files with a year-long immutable cache, others with revalidation. Hashed files of the
-  previous releases stay served for a day, so a page loaded before a deploy keeps
+  previous releases (up to 20) stay served for seven days, so a page loaded before a deploy keeps
   finding its chunks. The box compresses them once at deploy (zstd and gzip); a `.br` copy the
   build wrote (SvelteKit's `precompress`, a Vite compression plugin) goes to browsers that take
   Brotli but not zstd. The box serves these files without running the app's middleware.
