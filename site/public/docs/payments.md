@@ -267,4 +267,4 @@ then says where to refund in Stripe.
 - **Tax.** Set up Stripe Tax, then pass `tax: true` to `checkout`.
 - **Card details** never touch the box.
 
-Where buyers came from and what they brought in is in [analytics](https://shiptiffin.com/docs/analytics.md#revenue-with-stripe).
+Where buyers came from and what they brought in is in [analytics](https://shiptiffin.com/docs/analytics.md#revenue).
