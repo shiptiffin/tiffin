@@ -872,7 +872,7 @@ func buildConfig(c Config) obj {
 		"automatic_https": obj{
 			"disable_redirects": true, // the http server above owns redirects
 		},
-		"tls_connection_policies": []obj{{}},
+		"tls_connection_policies": tlsPolicies(),
 		// Requests may take as long as the app's time limit, which the
 		// runtime's switchboard enforces (no read or write deadline here).
 		// Caddy's stall timeouts are off (negative): as of 2.11 they cut a

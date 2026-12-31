@@ -376,7 +376,22 @@
             }
           ],
           "tls_connection_policies": [
-            {}
+            {
+              "curves": [
+                "secp384r1"
+              ],
+              "match": {
+                "tiffin_p384_only": {}
+              }
+            },
+            {
+              "curves": [
+                "x25519mlkem768",
+                "secp384r1",
+                "x25519",
+                "secp256r1"
+              ]
+            }
           ],
           "write_idle_timeout": -1
         }

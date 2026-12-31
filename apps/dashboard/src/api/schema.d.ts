@@ -10808,7 +10808,7 @@ export interface components {
             dashboard?: string;
             /** @description e.g. example.com (or apps.example.com to keep the apex for something else). */
             domain: string;
-            /** @description A contact for the certificate authority (optional; also enables the ZeroSSL fallback). */
+            /** @description A contact for the certificate authority (optional). */
             email?: string;
             /** @description Switch even if DNS does not point here yet (certificates fail until it does). */
             force?: boolean;
@@ -10853,7 +10853,7 @@ export interface components {
             /** @description The ACME directory, when it is not Let's Encrypt. */
             ca?: string;
             /**
-             * @description acme: publicly trusted certificates (Let's Encrypt, ZeroSSL fallback); internal: the box's own CA (a local box).
+             * @description acme: publicly trusted certificates (Let's Encrypt); internal: the box's own CA (a local box).
              * @enum {string}
              */
             certificates: "acme" | "internal";

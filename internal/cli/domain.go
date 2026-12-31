@@ -126,7 +126,7 @@ func (a *app) domainCmd() *cobra.Command {
 	}
 	set.Flags().StringVar(&dashboard, "dashboard", "", "the dashboard's first-level name (default dashboard)")
 	set.Flags().StringVar(&appsDomain, "apps-domain", "", "a separate domain for apps and previews, e.g. example.app (default: <domain>)")
-	set.Flags().StringVar(&email, "email", "", "a contact for the certificate authority (optional; enables the ZeroSSL fallback)")
+	set.Flags().StringVar(&email, "email", "", "a contact for the certificate authority (optional)")
 	set.Flags().BoolVar(&createRecords, "create-records", false, "create the DNS records through the connected DNS provider")
 	set.Flags().BoolVar(&force, "force", false, "switch even if DNS does not point here yet")
 	set.Flags().BoolVar(&noWait, "no-wait", false, "return at once instead of waiting for the new certificates")

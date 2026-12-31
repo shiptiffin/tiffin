@@ -52,9 +52,6 @@ func edgeBuild(h edge.Hello) string {
 func caName(a *edge.ACME) string {
 	switch strings.TrimRight(a.CA, "/") {
 	case "", edge.LetsEncrypt:
-		if a.Email != "" {
-			return "Let's Encrypt (ZeroSSL as fallback)"
-		}
 		return "Let's Encrypt"
 	case edge.LetsEncryptStaging:
 		return "Let's Encrypt staging"

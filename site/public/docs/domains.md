@@ -311,8 +311,10 @@ about its pages after each deploy and shows which bots came. Names on `shiptiffi
 
 ## Behind the scenes
 
-- The edge (Caddy) gets certificates from Let's Encrypt, with ZeroSSL as a fallback
-  when you give an email (`--email`). They renew on their own, well before they expire.
+- The edge (Caddy) gets certificates from Let's Encrypt, with P-384 keys. They renew on
+  their own, well before they expire.
+- Connections use post-quantum key exchange (X25519MLKEM768) with every browser that has
+  it, and P-384 with clients that don't. Older clients without either still connect.
 - A certificate is only ever requested for a name the box serves. A project domain is
   handed over only once its DNS points here, so a domain you haven't set up yet never
   wastes Let's Encrypt's limits. Without a DNS provider, each app gets its certificate

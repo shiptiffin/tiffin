@@ -61,7 +61,7 @@ type BoxDomain struct {
 	Default      string `json:"default" doc:"The domain without tiffin domain set."`
 	Dashboard    string `json:"dashboard" doc:"The dashboard's host."`
 	DashboardURL string `json:"dashboardUrl"`
-	Certificates string `json:"certificates" enum:"acme,internal" doc:"acme: publicly trusted certificates (Let's Encrypt, ZeroSSL fallback); internal: the box's own CA (a local box)."`
+	Certificates string `json:"certificates" enum:"acme,internal" doc:"acme: publicly trusted certificates (Let's Encrypt); internal: the box's own CA (a local box)."`
 	CA           string `json:"ca,omitempty" doc:"The ACME directory, when it is not Let's Encrypt."`
 	// State: live (the dashboard has a public certificate), issuing,
 	// error, or internal (a local box with its own CA).
@@ -697,7 +697,7 @@ func (m *Module) RegisterAPI(a huma.API, p *platform.Platform) {
 			Domain        string `json:"domain" minLength:"3" maxLength:"253" doc:"e.g. example.com (or apps.example.com to keep the apex for something else)."`
 			Dashboard     string `json:"dashboard,omitempty" pattern:"^([a-z][a-z0-9-]{0,39})?$" doc:"The dashboard's first-level name. Default dashboard."`
 			AppsDomain    string `json:"appsDomain,omitempty" maxLength:"253" doc:"Serve apps and previews at <project>.<appsDomain> instead of <project>.<domain>, e.g. example.app beside example.com. Default: domain itself."`
-			Email         string `json:"email,omitempty" maxLength:"200" doc:"A contact for the certificate authority (optional; also enables the ZeroSSL fallback)."`
+			Email         string `json:"email,omitempty" maxLength:"200" doc:"A contact for the certificate authority (optional)."`
 			CreateRecords bool   `json:"createRecords,omitempty" doc:"Create the records through the connected DNS provider first (those in zones it holds)."`
 			Force         bool   `json:"force,omitempty" doc:"Switch even if DNS does not point here yet (certificates fail until it does)."`
 		}

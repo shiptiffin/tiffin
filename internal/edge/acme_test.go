@@ -2,6 +2,8 @@ package edge
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -107,6 +109,44 @@ func handshake(pool *x509.CertPool, port int, host string) (*x509.Certificate, e
 	return conn.ConnectionState().PeerCertificates[0], nil
 }
 
+// checkTLS: the certificate's key is P-384, and each kind of client gets the
+// best key exchange it has.
+func checkTLS(t *testing.T, pool *x509.CertPool, port int, host string) {
+	t.Helper()
+	leaf, err := handshake(pool, port, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k, ok := leaf.PublicKey.(*ecdsa.PublicKey); !ok || k.Curve != elliptic.P384() {
+		t.Errorf("%s: certificate key %T, want P-384", host, leaf.PublicKey)
+	}
+	for _, tc := range []struct {
+		name   string
+		max    uint16
+		client []tls.CurveID
+		want   tls.CurveID
+	}{
+		{"post-quantum", 0, []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384}, tls.X25519MLKEM768},
+		{"no post-quantum", 0, []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}, tls.CurveP384},
+		{"P-384 alone", 0, []tls.CurveID{tls.CurveP384}, tls.CurveP384},
+		{"no P-384", 0, []tls.CurveID{tls.X25519, tls.CurveP256}, tls.X25519},
+		{"P-256 alone", 0, []tls.CurveID{tls.CurveP256}, tls.CurveP256},
+		{"TLS 1.2", tls.VersionTLS12, []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}, tls.CurveP384},
+	} {
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", "127.0.0.1:"+strconv.Itoa(port),
+			&tls.Config{ServerName: host, RootCAs: pool, MaxVersion: tc.max, CurvePreferences: tc.client, NextProtos: []string{"h2", "http/1.1"}})
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		st := conn.ConnectionState()
+		conn.Close()
+		if st.CurveID != tc.want || st.NegotiatedProtocol != "h2" {
+			t.Errorf("%s: %v over %q, want %v over h2", tc.name, st.CurveID, st.NegotiatedProtocol, tc.want)
+		}
+	}
+}
+
 func TestACMEIssuanceAndAskGate(t *testing.T) {
 	isolate(t)
 	dns := dnstest.Start(t)
@@ -175,6 +215,7 @@ func TestACMEIssuanceAndAskGate(t *testing.T) {
 	if res.StatusCode != 200 || res.ProtoMajor != 3 || body != "hello from platform /h3" {
 		t.Errorf("HTTP/3: %d %s %q", res.StatusCode, res.Proto, body)
 	}
+	checkTLS(t, pb.pool, ports[1], "dashboard.box.test")
 	// On demand: the first visit gets the certificate (the gate allows it).
 	res, body = get(t, c, "https://app.box.test/hi")
 	if res.StatusCode != 200 || body != "hello from app /hi" {
@@ -403,16 +444,21 @@ func TestACMEConfigShape(t *testing.T) {
 			t.Errorf("allowed[%s] = %v", h, al[h])
 		}
 	}
-	iss := c.issuers(nil)
-	if len(iss) != 2 || iss[1]["ca"] != ZeroSSL {
-		t.Errorf("want Let's Encrypt then ZeroSSL with an email: %v", iss)
+	for _, p := range c.acmeTLS()["automation"].(obj)["policies"].([]obj) {
+		iss := p["issuers"].([]obj)
+		if len(iss) != 1 || iss[0]["ca"] != nil || iss[0]["email"] != "ops@example.com" {
+			t.Errorf("want Let's Encrypt alone, with the email: %v", iss)
+		}
+		if p["key_type"] != "p384" {
+			t.Errorf("key type = %v, want p384", p["key_type"])
+		}
 	}
 	if c.hstsMaxAge() != hstsPublic {
 		t.Errorf("public CA HSTS = %s", c.hstsMaxAge())
 	}
 	c.ACME.CA = LetsEncryptStaging
-	if c.hstsMaxAge() != 0 || len(c.issuers(nil)) != 1 {
-		t.Error("staging: no HSTS, no ZeroSSL fallback")
+	if c.hstsMaxAge() != 0 {
+		t.Error("staging: no HSTS")
 	}
 	if _, err := ConfigJSON(Config{Domain: "example.com", Upstream: "127.0.0.1:1", DataDir: "/x", ACME: &ACME{CA: "http://insecure"}}); err == nil {
 		t.Error("an http:// CA must be refused")

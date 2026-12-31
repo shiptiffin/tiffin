@@ -53,8 +53,7 @@ const (
 type ACME struct {
 	// CA is the ACME directory URL. Empty: Let's Encrypt.
 	CA string
-	// Email is the ACME account contact (optional). With an email and the
-	// default CA, ZeroSSL is tried when Let's Encrypt fails.
+	// Email is the ACME account contact (optional).
 	Email string
 	// TrustedRoots is a PEM file of roots for talking to a test CA (Pebble).
 	TrustedRoots string
@@ -176,15 +175,11 @@ func (c Config) issuer(ca string, dns *DNSChallenge) obj {
 	return iss
 }
 
-// issuers are the HTTP-01/TLS-ALPN issuers: the configured CA, plus
-// ZeroSSL as a fallback when the CA is Let's Encrypt and there is an email.
-func (c Config) issuers(dns *DNSChallenge) []obj {
-	a := c.ACME
-	out := []obj{c.issuer(a.CA, dns)}
-	if a.Email != "" && (a.CA == "" || strings.TrimRight(a.CA, "/") == LetsEncrypt) {
-		out = append(out, c.issuer(ZeroSSL, dns))
-	}
-	return out
+// certPolicy is one automation policy: P-384 keys from the configured CA.
+// There is no second CA to fall back on: ZeroSSL's ECC certificates can come
+// from a P-256 intermediate, which browsers reject from March 15, 2027.
+func (c Config) certPolicy(dns *DNSChallenge) obj {
+	return obj{"key_type": certKeyType, "issuers": []obj{c.issuer(c.ACME.CA, dns)}}
 }
 
 // isBoxHost: a one-label host under the apps domain (or an alias); every
@@ -245,16 +240,22 @@ func (c Config) acmeTLS() obj {
 	var policies []obj
 	var automate []string
 	if a.Wildcard != nil {
-		policies = append(policies, obj{"subjects": []string{"*." + c.appsDomain()}, "issuers": c.issuers(a.Wildcard)})
+		p := c.certPolicy(a.Wildcard)
+		p["subjects"] = []string{"*." + c.appsDomain()}
+		policies = append(policies, p)
 		automate = append(automate, "*."+c.appsDomain())
 	}
 	if hosts := c.proactiveHosts(); len(hosts) > 0 {
 		// A policy without subjects matches everything, so this one is only
 		// emitted with some.
-		policies = append(policies, obj{"subjects": hosts, "issuers": c.issuers(nil)})
+		p := c.certPolicy(nil)
+		p["subjects"] = hosts
+		policies = append(policies, p)
 		automate = append(automate, hosts...)
 	}
-	policies = append(policies, obj{"on_demand": true, "issuers": c.issuers(nil)})
+	onDemand := c.certPolicy(nil)
+	onDemand["on_demand"] = true
+	policies = append(policies, onDemand)
 	automation := obj{
 		"policies":  policies,
 		"on_demand": obj{"permission": obj{"module": permModuleName}},

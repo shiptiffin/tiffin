@@ -16,14 +16,14 @@ import (
 type Reach struct {
 	// PublicIPs are the server's public addresses (empty on a laptop VM).
 	PublicIPs []netip.Addr
-	// ACME: certificates come from a public CA (Let's Encrypt, ZeroSSL);
+	// ACME: certificates come from a public CA (Let's Encrypt);
 	// false: from the box's own internal CA.
 	ACME bool
 	// ACMEDirectory is the CA's directory URL ("" = Let's Encrypt).
 	ACMEDirectory string
 	// ACMERoots is a PEM file to trust a test CA's API (Pebble).
 	ACMERoots string
-	// ACMEEmail is the ACME account contact (also enables the ZeroSSL fallback).
+	// ACMEEmail is the ACME account contact.
 	ACMEEmail string
 	// Resolvers are the DNS servers (host:port) the box asks; empty means
 	// public resolvers (dnskit.DefaultServers).
@@ -49,11 +49,7 @@ func (r Reach) Resolver() *dnskit.Resolver { return &dnskit.Resolver{Servers: r.
 func (r Reach) CAAIdentities() []string {
 	switch strings.TrimRight(r.ACMEDirectory, "/") {
 	case "", "https://acme-v02.api.letsencrypt.org/directory", "https://acme-staging-v02.api.letsencrypt.org/directory":
-		ids := []string{"letsencrypt.org"}
-		if r.ACMEEmail != "" {
-			ids = append(ids, "sectigo.com") // ZeroSSL issues through Sectigo
-		}
-		return ids
+		return []string{"letsencrypt.org"}
 	case "https://acme.zerossl.com/v2/DV90":
 		return []string{"sectigo.com"}
 	}

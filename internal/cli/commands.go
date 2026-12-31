@@ -686,7 +686,7 @@ func (a *app) serveCmd() *cobra.Command {
 	cmd.Flags().StringSliceVar(&publicIPs, "public-ip", nil, "the server's public address(es); default: the global addresses on its interfaces [TIFFIN_PUBLIC_IP]")
 	cmd.Flags().StringVar(&acmeCA, "acme-ca", "", "ACME directory URL; default Let's Encrypt (tests: Pebble, or "+edge.LetsEncryptStaging+") [TIFFIN_ACME_CA]")
 	cmd.Flags().StringVar(&acmeRoots, "acme-ca-roots", "", "PEM file of roots to trust for the ACME directory itself (a test CA) [TIFFIN_ACME_CA_ROOTS]")
-	cmd.Flags().StringVar(&acmeEmail, "acme-email", "", "ACME account contact; also enables the ZeroSSL fallback [TIFFIN_ACME_EMAIL]")
+	cmd.Flags().StringVar(&acmeEmail, "acme-email", "", "ACME account contact [TIFFIN_ACME_EMAIL]")
 	cmd.Flags().StringSliceVar(&resolvers, "dns-resolver", nil, "DNS servers (host:port) for the box's DNS checks; default public resolvers [TIFFIN_DNS_RESOLVER]")
 	return cmd
 }
