@@ -6,7 +6,7 @@
       "name": "guestbook",
       "dependencies": {
         "hono": "4.13.28",
-        "postgres": "3.4.11",
+        "postgres": "3.4.12",
       },
       "devDependencies": {
         "@types/bun": "1.5.0",
@@ -22,7 +22,7 @@
 
     "hono": ["hono@4.13.28", "", {}, "sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw=="],
 
-    "postgres": ["postgres@3.4.11", "", {}, "sha512-Nq+91BoO4YpEuINyPO+Vq61gyZSqLnhYxxlmTM4yFnJNljC8awbwLlIfUyWlLFLb05Vkx3pPfv6FSvCu/CA2CA=="],
+    "postgres": ["postgres@3.4.12", "", {}, "sha512-IQukvvSRey4Lj1HgjK5cdqxMDdt+gmsWGTWudJn0wQc4C/RmokZZ0WouVlwbYCpXQadAPD1S16XTqWCGuDGWRg=="],
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
   }
