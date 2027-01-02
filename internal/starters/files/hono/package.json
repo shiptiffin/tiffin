@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "hono": "4.13.28",
-    "postgres": "3.4.11"
+    "postgres": "3.4.12"
   },
   "devDependencies": {
     "@types/bun": "1.5.0"

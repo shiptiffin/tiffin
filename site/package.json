@@ -10,13 +10,13 @@
   },
   "dependencies": {
     "@shiptiffin/sdk": "file:./vendor/shiptiffin-sdk-0.2.0.tgz",
-    "marked": "18.4.4",
+    "marked": "18.4.5",
     "next": "16.5.3",
-    "postgres": "3.4.11",
+    "postgres": "3.4.12",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-email": "6.11.23",
-    "shiki": "4.8.2"
+    "shiki": "4.8.3"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
